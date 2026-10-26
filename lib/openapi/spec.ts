@@ -70,7 +70,7 @@ const DESCRIPTION = `REST API of Creative-tool: AI Copywriter, Video Ads, Static
 - **Session cookie** (\`session\`): \`ct_session\`, set by \`POST /api/auth/login\` and cleared by \`POST /api/auth/logout\`. The browser sends it by itself, so "Try it out" on this page works once you are signed in to the app.
 - \`proxy.ts\` checks every request. Without a valid session or token an API call gets **401** \`{ "error": "Sign in first." }\`.
 - Roles: \`owner\` and \`member\`. The accounts, proxies, API keys, notifications, settings, plan sign-ins and user management routes are **owner only**: a member gets **403** \`{ "error": "Only the owner can do this." }\`.
-- Public, no session: \`/api/auth/state\`, \`/api/auth/setup\`, \`/api/auth/login\`, \`/api/auth/logout\` and the review links \`/api/share/*\`.`;
+- Public, no session: \`/api/health\`, \`/api/auth/state\`, \`/api/auth/setup\`, \`/api/auth/login\`, \`/api/auth/logout\` and the review links \`/api/share/*\`.`;
 
 /** Routes a token can never use (lib/auth/server.ts requireUser browserOnly), with their sub-paths. */
 const BROWSER_ONLY = ['/api/auth/users', '/api/auth/password', '/api/settings/tokens', '/api/settings/webhooks', '/api/settings/backup-db'];

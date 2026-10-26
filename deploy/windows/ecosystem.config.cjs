@@ -13,6 +13,7 @@
  * Settings come from .env.local in the project folder (Next reads it in
  * production too; the worker is given it with --env-file).
  */
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- PM2 loads this file as CommonJS
 const path = require('node:path');
 
 const root = path.resolve(__dirname, '..', '..');

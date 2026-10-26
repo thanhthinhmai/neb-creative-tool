@@ -1,0 +1,145 @@
+{
+  "tags": [],
+  "paths": {
+    "/api/health": {
+      "get": {
+        "summary": "Is the app up and the database answering?",
+        "operationId": "System_health",
+        "tags": [
+          "System"
+        ],
+        "security": [],
+        "description": "For uptime monitors (UptimeRobot) and deploywindowssetup.ps1 / update.ps1. Runs `select 1` on the database with a 5 s limit. Public: no session, and it says nothing beyond up or down.",
+        "responses": {
+          "200": {
+            "description": "Up.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "ms": {
+                      "type": "integer",
+                      "description": "How long the database took.",
+                      "example": 3
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database did not answer within 5 s.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "database"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/media/generated/{name}": {
+      "get": {
+        "summary": "A file the app made (behind /generated/{name})",
+        "operationId": "System_generatedFile",
+        "tags": [
+          "System"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "description": "Reads public/generated/{name} from disk. `next start` only serves public files that existed at build time, so next.config.ts rewrites /generated/{name} here (fallback rewrite) when no built file matches; use the /generated/{name} address, which is public like the other files under /generated (proxy.ts) — called directly at /api/media/... a session is needed. Supports Range (206 Partial Content, 416 when out of range) so videos can be scrubbed, ETag / If-None-Match (304), and HEAD. Content-Type from the extension. Cache-Control: public, max-age=86400 (names are random and never reused).",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "description": "A plain file name (no folders), e.g. 1d134aedd8d3e89d0e6fe033.mp4.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Range",
+            "in": "header",
+            "required": false,
+            "description": "bytes=start-end, bytes=start- or bytes=-suffix.",
+            "schema": {
+              "type": "string",
+              "example": "bytes=0-1048575"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The whole file.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "The requested part (Content-Range).",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not changed (If-None-Match)."
+          },
+          "401": {
+            "description": "Called at /api/media/... without a session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a plain file name, or no such file."
+          },
+          "416": {
+            "description": "The Range is outside the file."
+          }
+        }
+      }
+    }
+  },
+  "schemas": {}
+}
