@@ -1,0 +1,193 @@
+import { query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import type Anthropic from '@anthropic-ai/sdk';
+import { markNeedsLogin, noteFailure, noteStart, noteSuccess, orderOrWait, restNow } from '../accounts/health';
+import { applyPriority } from '../accounts/priority';
+import { claudeEnv, claudeExe, claudeId, claudeStatus, forgetClaudeStatus } from './auth';
+import { claudeFamily, claudeOrder, noteClaudeLimit, noteClaudeRateLimit } from './usage';
+import { logSwitch } from '../accounts/events';
+import { getSetting } from '../settings/general';
+
+/**
+ * Claude on the user's Claude plan (Pro/Max) instead of an API key — the
+ * Claude counterpart of "ChatGPT · direct" (lib/codex).
+ *
+ * Unlike Codex, the login is not copied into this app: Anthropic only allows
+ * a Claude plan to be used through Claude Code itself, so the request goes
+ * through the Claude Agent SDK, which runs Claude Code with the app's own
+ * sign-in (Accounts → Claude · plan, lib/claudeCode/auth.ts). No tools, no
+ * project settings, nothing saved: one turn, the answer held to the JSON
+ * schema. Usage counts against the plan's limits.
+ *
+ * Used whenever that account is signed in; CLAUDE_BACKEND=api keeps the API
+ * key anyway, CLAUDE_BACKEND=claude-code insists on the plan.
+ */
+
+export async function viaClaudeCode(): Promise<boolean> {
+  // Settings › General, else CLAUDE_BACKEND: 'auto' | 'claude-code' | 'api'.
+  const want = getSetting('CLAUDE_BACKEND');
+  if (want === 'api') return false;
+  if (want === 'claude-code') return true;
+  return (await claudeStatus()).signedIn;
+}
+
+type Block = Anthropic.ContentBlockParam | Anthropic.Beta.BetaContentBlockParam;
+
+/** What zodOutputFormat (or a lenient wrapper of it) returns. */
+export interface JsonFormat<T> {
+  schema: Record<string, unknown>;
+  parse: (content: string) => T;
+}
+
+export interface ClaudeCodeResult<T> {
+  parsed: T;
+  usage: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheCreationTokens: number };
+}
+
+/** Errors Claude Code itself calls transient: another process refreshing the shared sign-in. */
+const TRANSIENT = /refresh(ing)? (the )?OAuth token|usually transient/i;
+
+/** The account hit a usage limit: another account can take the call. */
+const LIMIT = /usage limit|rate.?limit|hit your (usage )?limit|limit (reached|will reset)|out of (extra )?usage|\b429\b/i;
+/** The account's sign-in no longer works: another account can take the call. */
+const AUTH = /\/login|not logged in|log ?in again|authenticat|oauth token (has )?(expired|revoked)|invalid api key|unauthori[sz]ed|\b401\b|\b403\b/i;
+
+/**
+ * One structured answer, on the Claude accounts in turn: claudeOrder (not at
+ * a limit, least used first), less the ones lib/accounts/health.ts holds back
+ * for this model family — resting (Opus's week used up rests Opus only), off,
+ * or needing a new sign-in. When every account rests and the first is back in
+ * a few seconds, the call waits for it; otherwise it fails saying when.
+ *
+ * When an account cannot take the call the next one does:
+ *   - at its limit → it rests until the window's reset time (from the call's
+ *     rate-limit event), else a growing wait (2s → 5 min);
+ *   - its sign-in is gone and Claude Code could not renew it → "needs sign-in"
+ *     until it is signed in again;
+ *   - its proxy is down → skipped (never run without it).
+ * An error about the prompt or the answer is not passed on.
+ *
+ * The worker and the app share each sign-in, and two processes refreshing it
+ * at once fail one call ("retry in a minute") — that call is tried again on
+ * the same account rather than reported as a failed check.
+ */
+export async function claudeCodeStructured<T>(args: Parameters<typeof once<T>>[0]): Promise<ClaudeCodeResult<T>> {
+  const family = claudeFamily(args.model);
+  // Least used first, or the user's order when set to Manual (lib/accounts/priority.ts).
+  const ranked = applyPriority('claude', await claudeOrder(), claudeId);
+  // None signed in: slot 1's own error says what to do.
+  const order = ranked.length ? await orderOrWait('Claude · plan', ranked, claudeId, family, args.signal) : [1];
+  let last: unknown = null;
+  for (const [i, slot] of order.entries()) {
+    const id = claudeId(slot);
+    try {
+      const out = await onSlot<T>(args, slot);
+      noteSuccess(id, family);
+      return out;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const proxyDown = err instanceof Error && err.name === 'ProxyDown';
+      const limit = !proxyDown && LIMIT.test(message);
+      const auth = !proxyDown && !limit && AUTH.test(message);
+      if (args.signal?.aborted || !(proxyDown || limit || auth)) throw err;
+      if (limit) {
+        await noteClaudeLimit(slot);
+        // The rate-limit event usually set the exact rest already; without one, a growing wait.
+        if (!restNow(id, family)) noteFailure(id, { kind: 'rate', reason: `Claude plan limit: ${message.slice(0, 120)}`, model: null });
+      } else if (auth) {
+        forgetClaudeStatus(slot);
+        markNeedsLogin(id, 'Claude sign-in expired: sign in again');
+      }
+      last = err;
+      if (i < order.length - 1) {
+        console.warn(`[claude-plan] account #${slot}: ${message.slice(0, 120)} — trying the next Claude account`);
+        logSwitch(`claude:${slot}`, message.slice(0, 160));
+      }
+    }
+  }
+  throw last;
+}
+
+async function onSlot<T>(args: Parameters<typeof once<T>>[0], slot: number): Promise<ClaudeCodeResult<T>> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      // Counted for the account's pace (lib/accounts/pacing.ts) as the call starts.
+      noteStart(claudeId(slot));
+      return await once<T>(args, slot);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (attempt >= 3 || !TRANSIENT.test(message) || args.signal?.aborted) throw err;
+      await new Promise((r) => setTimeout(r, attempt * 8000));
+    }
+  }
+}
+
+async function once<T>(
+  args: {
+    model: string;
+    system: string;
+    content: string | Block[];
+    format: JsonFormat<T>;
+    effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+    signal?: AbortSignal;
+  },
+  slot = 1,
+): Promise<ClaudeCodeResult<T>> {
+  async function* prompt(): AsyncIterable<SDKUserMessage> {
+    yield {
+      type: 'user',
+      parent_tool_use_id: null,
+      message: { role: 'user', content: args.content as Anthropic.MessageParam['content'] },
+    };
+  }
+
+  const abort = new AbortController();
+  const onAbort = () => abort.abort();
+  args.signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    for await (const m of query({
+      prompt: prompt(),
+      options: {
+        model: args.model,
+        systemPrompt: args.system,
+        tools: [],
+        settingSources: [],
+        persistSession: false,
+        maxTurns: 3,
+        effort: args.effort ?? 'high',
+        outputFormat: { type: 'json_schema', schema: args.format.schema },
+        abortController: abort,
+        // Without the key Claude Code uses the plan; with it, it would bill the key.
+        // The slot's proxy, if any (throws ProxyDown rather than run without it).
+        env: await claudeEnv(slot),
+        pathToClaudeCodeExecutable: claudeExe(),
+      },
+    })) {
+      // The plan's 5-hour and weekly windows, as this call left them (Accounts card, banner).
+      if (m.type === 'rate_limit_event') void noteClaudeRateLimit(m.rate_limit_info, slot);
+      if (m.type !== 'result') continue;
+      if (m.subtype !== 'success') {
+        throw new Error(`Claude · plan (${m.subtype}): ${('errors' in m && m.errors?.join('; ')) || 'no result'}`);
+      }
+      const out = (m as { structured_output?: unknown }).structured_output;
+      if (out === undefined) {
+        const said = String((m as { result?: unknown }).result ?? '')
+          .replace(/\s+/g, ' ')
+          .slice(0, 300);
+        throw new Error(`Claude Code returned no structured output${said ? `: "${said}"` : '.'}`);
+      }
+      const u = m.usage;
+      return {
+        parsed: args.format.parse(JSON.stringify(out)),
+        usage: {
+          inputTokens: u.input_tokens,
+          outputTokens: u.output_tokens,
+          cacheReadTokens: u.cache_read_input_tokens ?? 0,
+          cacheCreationTokens: u.cache_creation_input_tokens ?? 0,
+        },
+      };
+    }
+    throw new Error('Claude Code ended without a result.');
+  } finally {
+    args.signal?.removeEventListener('abort', onAbort);
+  }
+}

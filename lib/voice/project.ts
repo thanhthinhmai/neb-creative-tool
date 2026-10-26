@@ -1,0 +1,71 @@
+import { eq } from 'drizzle-orm';
+import { db } from '../db';
+import { socialProjects } from '../db/schema';
+import { transcribe } from '../providers/transcribe';
+import type { DetectedShot } from '../social/video';
+import { adaptVoiceLines, type AdKind } from './adapt';
+import { hasSpeech, linesFromWords } from './lines';
+import { defaultVoiceFor } from './speak';
+
+/**
+ * The voice of a project made from a reference video: what the reference
+ * says, written down once, and our lines in its places, rewritten whenever
+ * the plan is. Not fatal: a project without them keeps the reference's sound
+ * as before, and the page offers to try again.
+ */
+
+type Shot = { refIndex: number; overlayText?: string };
+
+/** Our lines for the project's plan, from the reference's transcript. */
+export async function rewriteVoice(id: string): Promise<void> {
+  const [p] = await db.select().from(socialProjects).where(eq(socialProjects.id, id));
+  if (!p?.referenceTranscript || !hasSpeech(p.referenceTranscript.words)) return;
+  const detected = ((p.analysis as { detected?: DetectedShot[] } | null)?.detected ?? []);
+  const shots = ((p.plan as { shots?: Shot[] } | null)?.shots ?? []);
+  const overlays = shots.flatMap((s) => {
+    const d = detected.find((x) => x.index === s.refIndex);
+    return d && s.overlayText ? [{ start: d.startS, end: d.endS, text: s.overlayText }] : [];
+  });
+  const lines = await adaptVoiceLines({
+    lines: linesFromWords(p.referenceTranscript.words),
+    productName: p.productName,
+    brief: p.brief,
+    facts: p.productFacts,
+    kind: p.adKind as AdKind,
+    overlays,
+  });
+  await db
+    .update(socialProjects)
+    .set({
+      voiceLines: lines,
+      // The reference's own voice names its own product: once our lines exist
+      // they are what the clone says, unless the user already chose a sound.
+      ...(p.voiceLines == null && p.audioSource === 'reference' ? { audioSource: 'voice' as const } : {}),
+      voiceId: p.voiceId ?? defaultVoiceFor(p.adKind),
+      updatedAt: new Date(),
+    })
+    .where(eq(socialProjects.id, id));
+}
+
+/** Write down what the reference says. Returns the error instead of throwing. */
+export async function transcribeReference(id: string): Promise<string | null> {
+  const [p] = await db.select({ url: socialProjects.referenceVideoUrl }).from(socialProjects).where(eq(socialProjects.id, id));
+  if (!p?.url) return 'No reference video.';
+  try {
+    const t = await transcribe(p.url);
+    await db.update(socialProjects).set({ referenceTranscript: t, updatedAt: new Date() }).where(eq(socialProjects.id, id));
+    return null;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+}
+
+/** Both, after an analysis: never fails the project. */
+export async function prepareVoice(id: string): Promise<void> {
+  const [p] = await db.select({ t: socialProjects.referenceTranscript }).from(socialProjects).where(eq(socialProjects.id, id));
+  if (!p?.t) {
+    const error = await transcribeReference(id);
+    if (error) console.warn(`[voice] transcript of project ${id}: ${error}`);
+  }
+  await rewriteVoice(id).catch((err) => console.warn(`[voice] lines of project ${id}:`, err instanceof Error ? err.message : err));
+}

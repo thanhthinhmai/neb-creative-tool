@@ -1,0 +1,3804 @@
+{
+  "tags": [
+    {
+      "name": "Static Ads",
+      "description": "Static (image) ads: upload overlays, clone reference ads with Claude, edit, render, check, share, export and import Meta results."
+    },
+    {
+      "name": "Share",
+      "description": "Public review links: a reviewer approves or asks for changes using only the share token, no sign-in."
+    }
+  ],
+  "paths": {
+    "/api/static": {
+      "get": {
+        "summary": "List the brand's static ads",
+        "description": "Reads static_ads of the current brand, most recently changed first, with the count of all matching rows. Before reading it marks ads left \"working\" for more than 10 minutes as failed (reapStale) and puts every queued clone back in the in-process clone queue (kickQueue) — which, after a restart, resumes clones and so can spend Claude usage. With no brand configured it answers { ads: [], total: 0 }.",
+        "operationId": "StaticAds_list",
+        "tags": [
+          "Static Ads"
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "How many to return: default 48, clamped to 1–500 (\"Load more\" asks for more).",
+            "schema": {
+              "type": "integer",
+              "example": 48
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "description": "Case-insensitive search in the ad name or the product title (trimmed, at most 100 characters).",
+            "schema": {
+              "type": "string",
+              "example": "book nook"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "ready, working, failed or queued filter on status; review = ads with a reviewer verdict (approved or changes). Other values are ignored.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ready",
+                "working",
+                "failed",
+                "queued",
+                "review"
+              ],
+              "example": "ready"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The ads and the total.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaticAdListResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Create an overlay ad from an uploaded picture",
+        "description": "Saves the picture under public/generated/ (content-addressed) and inserts a static_ads row of kind overlay, status ready, with an empty layout. Nothing is rendered and nothing paid is called.",
+        "operationId": "StaticAds_upload",
+        "tags": [
+          "Static Ads"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/StaticAdUploadFormDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The new ad.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaticAdResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No brand exists yet. Message: \"No brand configured.\" Or no image: \"Add a picture.\" Or a wrong type: \"\\\"<file>\\\" is not PNG, JPEG or WebP.\" Or too large: \"\\\"<file>\\\" is over 15MB.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/static/{id}": {
+      "get": {
+        "summary": "Get one static ad",
+        "description": "Reads the ad. When it is working, stale working ads of its brand (not updated for 10 minutes) are first marked failed, and the ad is read again.",
+        "operationId": "StaticAds_get",
+        "tags": [
+          "Static Ads"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id (UUID) of the static ad. It must belong to the current brand (lib/api/guard.ts staticInBrand); anything that is not a UUID, a missing ad, or an ad of another brand answers 404.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f6c1a52-8d7e-4b8a-9a51-2c0d7e9b4f11"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The ad.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaticAdResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No static ad with this id belongs to the current brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "summary": "Edit a static ad",
+        "description": "Writes only the fields sent (layout, spec, name, language, sizes, product) and bumps updatedAt. spec is completed with defaults; language \"en\" is stored as null; sizes are filtered to valid ids, de-duplicated and capped at 16; product merges title/facts/example into the stored product, keeping its photos and scenes. Nothing is rendered and the check is not rerun.",
+        "operationId": "StaticAds_update",
+        "tags": [
+          "Static Ads"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id (UUID) of the static ad. It must belong to the current brand (lib/api/guard.ts staticInBrand); anything that is not a UUID, a missing ad, or an ad of another brand answers 404.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f6c1a52-8d7e-4b8a-9a51-2c0d7e9b4f11"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StaticAdUpdateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The ad after the edit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaticAdResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "sizes was sent but holds no valid size id. Message: \"Pick at least one size.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No static ad with this id belongs to the current brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "summary": "Delete a static ad and its files",
+        "description": "Deletes the static_ads row and removes its exported PNGs from disk — the current ones and those of every version. Reference images and product photos are not deleted.",
+        "operationId": "StaticAds_delete",
+        "tags": [
+          "Static Ads"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id (UUID) of the static ad. It must belong to the current brand (lib/api/guard.ts staticInBrand); anything that is not a UUID, a missing ad, or an ad of another brand answers 404.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f6c1a52-8d7e-4b8a-9a51-2c0d7e9b4f11"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No static ad with this id belongs to the current brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The ad is still working. Message: \"It is still being made — delete it once it finishes.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/static/{id}/copy": {
+      "post": {
+        "summary": "Suggest words for an overlay ad",
+        "description": "Claude reads the ad's picture and writes headline options, a supporting line, a badge, a button label and feature callouts, in the ad's language, claiming only the facts given: the product facts typed on the ad, else the source video's Social project (productFacts, brief), else the run's brief. Nothing is saved. Spends Claude usage (Claude plan via the Agent SDK when \"Claude · plan\" is signed in, else paid Anthropic API tokens). No request body.",
+        "operationId": "StaticAds_suggestCopy",
+        "tags": [
+          "Static Ads"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id (UUID) of the static ad. It must belong to the current brand (lib/api/guard.ts staticInBrand); anything that is not a UUID, a missing ad, or an ad of another brand answers 404.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f6c1a52-8d7e-4b8a-9a51-2c0d7e9b4f11"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Word options.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaticCopyResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No static ad with this id belongs to the current brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Claude failed (signed out, rate limited …); the message is the error's.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/static/{id}/do": {
+      "post": {
+        "summary": "Run an action on a static ad",
+        "description": "Action dispatcher, chosen by the body's `action`:\n- redesign — Claude's different take on the same reference; re-renders. Spends Claude usage.\n- undo — back to previousSpec; re-renders.\n- headlines — 6 more headline/subhead pairs; nothing saved. Spends Claude usage.\n- check — the QC check of the current files again. Spends Claude usage.\n- variants { pairs } — one rendered copy per pair (max 6), in the background. Spends Claude usage (checks).\n- restore { versionId } — put an earlier version back.\n- retry — a failed or stuck clone back in the queue, carrying on where it stopped. Spends Claude usage when it runs.\n- duplicate { layout? } — a copy named \"<base> · V<n>\", not rendered.\n- qcfix — Claude proposes a fix for the check's issues; nothing saved. Spends Claude usage.\n- useCard { url } — redesign from another carousel card; re-renders. Spends Claude usage.\nRe-rendering actions (redesign, undo, useCard) render every size in headless Chrome synchronously (the request waits), turn the current files into a version, clear qc and review, and start the Claude check in the background. Spends Claude usage (Claude plan via the Agent SDK when \"Claude · plan\" is signed in, else paid Anthropic API tokens). Errors are answered by kind: an unknown version 404, a state that does not allow the action 409, a bad request 400; only Claude, Chrome or another outside service failing answers 502 with its message.",
+        "operationId": "StaticAds_doAction",
+        "tags": [
+          "Static Ads"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id (UUID) of the static ad. It must belong to the current brand (lib/api/guard.ts staticInBrand); anything that is not a UUID, a missing ad, or an ad of another brand answers 404.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f6c1a52-8d7e-4b8a-9a51-2c0d7e9b4f11"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StaticAdActionRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The action's result (see StaticAdActionResponseDto).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaticAdActionResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The action cannot apply. Messages: \"unknown action\" (also when action is missing); retry on a non-composite ad: \"Nothing to retry on this ad.\"; useCard with a url not in referenceOptions (or no product): \"That card is not part of this reference.\"; check with no files or no product: \"Export the ad first, and give the product facts.\"; headlines without reference/product/spec: \"Only a cloned ad has headline options.\"; redesign without them: \"Only a cloned ad can be redesigned.\"; undo without previousSpec: \"Nothing to undo.\"; variants without spec/product: \"Only a cloned ad has variants.\"; variants with no pairs: \"Pick at least one headline.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No static ad with this id belongs to the current brand: \"not found\". restore with a versionId the ad does not have: \"No such version.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The ad is not in a state for the action. retry on an ad that is working and was updated less than 10 minutes ago: \"It is still being made.\"; qcfix when the last check has no issues: \"The check found nothing to fix.\"; undo on an ad without a product (nothing is changed): \"This ad has no design to render.\"; retry whose reference or product went missing: \"The reference ad is missing — clone it again.\" / \"The product is missing — clone it again.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "An outside service failed while running the action (Claude, Chrome rendering, fetching the reference or product page). The message is the error's.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/static/{id}/export": {
+      "post": {
+        "summary": "Upload the PNGs drawn by the overlay editor",
+        "description": "Reads only the four Meta sizes (form fields \"1:1\", \"4:5\", \"9:16\", \"1.91:1\"; custom sizes of the ad are not taken here). Every file is checked first; then each is saved under public/generated/ and merged into exports. The current files, check and review become a version (at most 15 kept; files of older ones are deleted), qc and review are cleared, exportedAt is set. A form with none of these files is refused and changes nothing. When the ad has a product, the Claude check then runs in the background. Spends Claude usage (Claude plan via the Agent SDK when \"Claude · plan\" is signed in, else paid Anthropic API tokens).",
+        "operationId": "StaticAds_export",
+        "tags": [
+          "Static Ads"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id (UUID) of the static ad. It must belong to the current brand (lib/api/guard.ts staticInBrand); anything that is not a UUID, a missing ad, or an ad of another brand answers 404.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f6c1a52-8d7e-4b8a-9a51-2c0d7e9b4f11"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/StaticAdExportFormDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The ad with its new files.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaticAdResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is not a form: \"bad form\". A file is not a PNG or over 12MB: \"<size>: not a PNG under 12MB\" (e.g. \"9:16: not a PNG under 12MB\"); nothing is saved. No file for any of the four sizes: \"Nothing to export.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No static ad with this id belongs to the current brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/static/{id}/photos": {
+      "post": {
+        "summary": "Add product photos to an ad",
+        "description": "Checks every uploaded photo (at most 10 are taken) first, then converts each to JPEG (ffmpeg) under public/generated/ and appends it to product.photos; the list is capped at 20 (photos past 20 are dropped). Nothing is re-rendered.",
+        "operationId": "StaticAds_addPhotos",
+        "tags": [
+          "Static Ads"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id (UUID) of the static ad. It must belong to the current brand (lib/api/guard.ts staticInBrand); anything that is not a UUID, a missing ad, or an ad of another brand answers 404.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f6c1a52-8d7e-4b8a-9a51-2c0d7e9b4f11"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/StaticAdPhotosFormDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The ad with the new photos.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaticAdResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No photo: \"Add a photo.\" Or a bad file: \"\\\"<file>\\\" is not a PNG, JPEG or WebP under 15MB.\" — nothing is saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No static ad with this id belongs to the current brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The ad has no product. Message: \"This ad has no product to add photos to.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/static/{id}/render": {
+      "post": {
+        "summary": "Render a cloned ad again from its design",
+        "description": "Renders every size of the ad (its sizes, else the four Meta sizes) from its current spec in headless Chrome, synchronously. The current files, check and review become a version, qc and review are cleared, and the Claude check starts in the background. Use after editing the spec. Spends Claude usage (Claude plan via the Agent SDK when \"Claude · plan\" is signed in, else paid Anthropic API tokens). No request body.",
+        "operationId": "StaticAds_render",
+        "tags": [
+          "Static Ads"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id (UUID) of the static ad. It must belong to the current brand (lib/api/guard.ts staticInBrand); anything that is not a UUID, a missing ad, or an ad of another brand answers 404.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f6c1a52-8d7e-4b8a-9a51-2c0d7e9b4f11"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The ad with its new files.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaticAdResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a composite ad, or no spec or product. Message: \"This ad has no design to render.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No static ad with this id belongs to the current brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Rendering failed; the message is the error's.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/static/{id}/scene": {
+      "post": {
+        "summary": "Make a scene photo of the product with an image model",
+        "description": "Spends image-model credits: asks the chosen image model (Flow, ChatGPT, Codex, OpenAI … — default from Settings) for a 4:5 photorealistic photo of the product from one of its real photos in a new setting, keeping the product identical and adding no text or logo. Takes about a minute (the request waits). A remote result is downloaded under public/generated/. Claude then checks it against the real photo; a failed check is stored as null. Spends Claude usage (Claude plan via the Agent SDK when \"Claude · plan\" is signed in, else paid Anthropic API tokens). The photo is appended to product.photos and to product.scenes with its check. Nothing is re-rendered.",
+        "operationId": "StaticAds_makeScene",
+        "tags": [
+          "Static Ads"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id (UUID) of the static ad. It must belong to the current brand (lib/api/guard.ts staticInBrand); anything that is not a UUID, a missing ad, or an ad of another brand answers 404.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f6c1a52-8d7e-4b8a-9a51-2c0d7e9b4f11"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StaticSceneRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The ad and the new scene.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaticSceneResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An image model this process does not know, checked before anything is paid for: \"Unknown image model \\\"<choice>\\\" — restart the worker (npm run worker) so it knows the newer models.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No static ad with this id belongs to the current brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The ad has no product photos. Message: \"This ad has no product photos to start from.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The image model failed: \"The image model returned no picture.\", a link that would not download (\"The image came back as a link that would not download (<status>).\"), or the provider's own error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/static/batch": {
+      "post": {
+        "summary": "Clone many reference × product pairs at once",
+        "description": "Every reference (links plus library entries of this brand) × every product link becomes its own composite ad, status queued, named \"Batch MM-DD HH:MM · n\", and is put in the in-process clone queue, which makes one at a time. Each clone fetches the reference (headless Chrome for Ad Library links) and the product page, then Claude designs it (keeping a library entry's proven design when it has one, after a Claude template-fit check), Chrome renders every size, and Claude checks it. Spends Claude usage for every ad. Library use counts go up by the number of products. Answers at once.",
+        "operationId": "StaticAds_batchClone",
+        "tags": [
+          "Static Ads"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StaticBatchRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Ids of the queued ads.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaticIdsResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No brand exists yet. Message: \"No brand configured.\" No reference: \"Add at least one reference ad.\" No product: \"Add at least one product link.\" Too many: \"That is <n> ads — at most 12 per batch.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/static/clone": {
+      "post": {
+        "summary": "Clone a reference static ad for a product",
+        "description": "Saves the uploads (reference image content-addressed, product photos converted to JPEG) under public/generated/, inserts a composite ad with status queued and puts it in the in-process clone queue (one clone at a time). The clone, in the background: fetches the reference (Meta Ad Library pages are opened in headless Chrome; a carousel keeps every card in referenceOptions), fetches the product page when no photos were uploaded, runs a Claude template-fit check when a library design is kept, has Claude design it (CompositeSpec, in the chosen language, using the headline ideas), renders every size in Chrome, then runs the Claude check; status becomes ready or failed. Spends Claude usage. A library reference's use count goes up by 1. Answers at once; follow GET /api/static/{id}.",
+        "operationId": "StaticAds_clone",
+        "tags": [
+          "Static Ads"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/StaticCloneFormDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Id of the queued ad.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaticIdResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No brand exists yet. Message: \"No brand configured.\" Messages: \"bad form\"; a referenceId not in the library: \"That library reference is gone.\"; a bad reference file: \"The reference must be a PNG, JPEG or WebP under 15MB.\"; no reference: \"Paste the reference ad link, or upload its image.\"; photos without a name: \"Name the product.\"; a bad photo: \"\\\"<file>\\\" is not a PNG, JPEG or WebP under 15MB.\"; no product: \"Paste the product page link, or upload its photos.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/static/file": {
+      "get": {
+        "summary": "Download one exported PNG, as PNG or JPEG",
+        "description": "Streams a file from public/generated/ as an attachment. Only paths of the form /generated/<hex>.png that belong to the current brand are served: a current or earlier-version export, the picture, reference or a product photo of one of its static ads, or the picture of one of its static references (exact match on the stored URL). With format=jpg the PNG is converted to JPEG on the way out. The download name keeps letters of any language in filename*= (UTF-8) and an accent-free copy in filename=.",
+        "operationId": "StaticAds_downloadFile",
+        "tags": [
+          "Static Ads"
+        ],
+        "parameters": [
+          {
+            "name": "u",
+            "in": "query",
+            "required": true,
+            "description": "Public URL of the PNG, matching ^/generated/[0-9a-f]+\\.png$.",
+            "schema": {
+              "type": "string",
+              "example": "/generated/1a2b3c4d5e.png"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "description": "jpg for a JPEG; anything else gives the PNG.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "png",
+                "jpg"
+              ],
+              "example": "jpg"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "description": "File name without extension (letters, digits, \"-\", \".\" and spaces kept; at most 100 characters). Default \"static-ad\".",
+            "schema": {
+              "type": "string",
+              "example": "Áo thun 1x1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file, with content-disposition: attachment.",
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "u does not match the pattern, the file is not one of the current brand's static ads or references (or there is no brand), or it is not on disk. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/static/references": {
+      "get": {
+        "summary": "List the reference library",
+        "description": "Reads static_references of the current brand, newest first, at most 200. With no brand configured it answers { references: [] }.",
+        "operationId": "StaticAds_listReferences",
+        "tags": [
+          "Static Ads"
+        ],
+        "responses": {
+          "200": {
+            "description": "The library.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaticReferenceListResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Keep a reference ad in the library",
+        "description": "With adId: inserts the ad's stored reference image and link, and with withDesign its spec as a proven design (fromAdId set). With link: fetches the reference image (a Meta Ad Library page is opened in headless Chrome and its first card kept; any other link is downloaded as an image) and stores it under public/generated/. No paid calls.",
+        "operationId": "StaticAds_createReference",
+        "tags": [
+          "Static Ads"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StaticReferenceCreateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The new library entry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaticReferenceResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No brand exists yet. Message: \"No brand configured.\" adId of an ad (of another brand, or unknown) with no reference: \"That ad has no reference to keep.\" Neither adId nor an http(s) link: \"Give an ad or a link.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The link could not be fetched (e.g. \"The reference link is not an image.\", \"No ad image on that Ad Library page …\"); the message is the error's.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "summary": "Edit a library entry",
+        "description": "Updates name, note and productKind of a reference of the current brand; only the fields sent change. Empty note/productKind clear them (null); an empty name is ignored.",
+        "operationId": "StaticAds_updateReference",
+        "tags": [
+          "Static Ads"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StaticReferenceUpdateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The entry after the edit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaticReferenceResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Nothing to change (no non-empty name, and neither note nor productKind as a string). Message: \"Nothing to change.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No brand, no id in the body, an id that is not a UUID, or no such entry of the current brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "summary": "Delete a library entry",
+        "description": "Deletes the reference row of the current brand. The image file and the ads cloned from it are kept.",
+        "operationId": "StaticAds_deleteReference",
+        "tags": [
+          "Static Ads"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "description": "Reference id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "9d8c7b6a-5e4f-4a3b-2c1d-0e9f8a7b6c5d"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No brand, no id query parameter, an id that is not a UUID, or no such entry of the current brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/static/results": {
+      "post": {
+        "summary": "Import Meta results onto the ads",
+        "description": "Two forms. multipart \"file\": an Ads Manager CSV — each row is matched to an ad of the current brand by the 8-character id prefix in its name, else by name (accent-insensitive, the longest fitting name wins); rows of one ad are added up (CTR and cost per result recomputed) and stored in results; unmatched rows come back (at most 100). JSON { assign }: rows matched by hand are stored on the given ads (ads of other brands skipped). Each matched ad's results are replaced, not added to. No paid calls.",
+        "operationId": "StaticAds_importResults",
+        "tags": [
+          "Static Ads"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/StaticResultsUploadFormDto"
+              }
+            },
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StaticResultsAssignDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What was matched and what was not.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaticResultsResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No brand exists yet. Message: \"No brand configured.\" Multipart with no file: \"Add the CSV exported from Ads Manager.\" A CSV with no ad-name column: \"No \\\"Ad name\\\" column — export from Ads Manager at the Ads level.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/static/share": {
+      "post": {
+        "summary": "Share static ads for review, or unshare them",
+        "description": "Gives each ad of the current brand a secret share token (24 hex characters; an existing one is reused) and answers the review page path showing them all. With revoke: true the ads' tokens are cleared instead, which makes their links (and POST /api/share/static/{token}) answer 404. Repeated ids count once (at most 30). Every id must be an ad of the current brand; otherwise nothing is shared or unshared.",
+        "operationId": "StaticAds_share",
+        "tags": [
+          "Static Ads"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StaticShareRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Tokens and the review path.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaticShareResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No string ids. Message: \"Pick the ads to share.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "An id is not a UUID, or not an ad of the current brand (which ones is not said). Message: \"Some of these ads were not found.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/static/zip": {
+      "get": {
+        "summary": "Download every exported size of ads as one ZIP",
+        "description": "Builds a ZIP of the current exports of each ad (of the current brand) in a folder per ad, files named \"<name>-<id8>-<size>.png|jpg\" (UTF-8 names). Ads of other brands and missing files are skipped. With format=jpg the PNGs are converted to JPEG.",
+        "operationId": "StaticAds_downloadZip",
+        "tags": [
+          "Static Ads"
+        ],
+        "parameters": [
+          {
+            "name": "ids",
+            "in": "query",
+            "required": true,
+            "description": "Comma-separated ad ids (at most 50 used).",
+            "schema": {
+              "type": "string",
+              "example": "3f6c1a52-8d7e-4b8a-9a51-2c0d7e9b4f11,5b2d9e10-1c3a-4f7e-8d6b-0a9c8e7f6d5e"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "description": "jpg for JPEGs; anything else gives PNGs.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "png",
+                "jpg"
+              ],
+              "example": "png"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The ZIP, as attachment \"static-ads-YYYY-MM-DD.zip\".",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No file to put in it. Message: \"Nothing exported to download yet.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/share/static/{token}": {
+      "post": {
+        "summary": "Give a verdict on a shared static ad",
+        "description": "Public: needs only the share token, no session. Stores the verdict (with the time) in static_ads.review of the ad carrying the token, replacing any earlier one. It is cleared again when the ad's files are replaced. No paid calls.",
+        "operationId": "Share_reviewStaticAd",
+        "tags": [
+          "Share"
+        ],
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "description": "Share token of the static ad (24 lower-case hex characters).",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{24}$",
+              "example": "0123456789abcdef01234567"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareReviewRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The stored verdict.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareReviewResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "status is not approved or changes: \"bad verdict\". changes with a blank comment: \"Say what to change.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The token is not 24 hex characters: \"not found\". No ad carries it (never shared, or unshared): \"This link is no longer shared.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/share/video/{token}": {
+      "post": {
+        "summary": "Give a verdict on a shared video",
+        "description": "Public: needs only the share token, no session. Stores the verdict (with the time) in runs.review of the run carrying the token, replacing any earlier one. No paid calls.",
+        "operationId": "Share_reviewVideo",
+        "tags": [
+          "Share"
+        ],
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "description": "Share token of the video run (24 lower-case hex characters).",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{24}$",
+              "example": "0123456789abcdef01234567"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareReviewRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The stored verdict.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareReviewResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "status is not approved or changes: \"bad verdict\". changes with a blank comment: \"Say what to change.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The token is not 24 hex characters: \"not found\". No video carries it (never shared, or unshared): \"This link is no longer shared.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    }
+  },
+  "schemas": {
+    "ShareReviewDto": {
+      "type": "object",
+      "description": "A reviewer's verdict from a public share link.",
+      "properties": {
+        "status": {
+          "type": "string",
+          "description": "The reviewer's verdict.",
+          "example": "changes",
+          "enum": [
+            "approved",
+            "changes"
+          ]
+        },
+        "comment": {
+          "type": "string",
+          "description": "What the reviewer wrote (trimmed, at most 2000 characters). Required to be non-empty for \"changes\"; may be empty for \"approved\".",
+          "example": "Make the headline bigger on the story size."
+        },
+        "by": {
+          "type": "string",
+          "description": "Name the reviewer typed (at most 80 characters), \"Reviewer\" when none was given.",
+          "example": "Linh"
+        },
+        "at": {
+          "type": "string",
+          "description": "When the verdict was given (ISO 8601).",
+          "example": "2026-10-20T09:15:00.000Z",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "status",
+        "comment",
+        "by",
+        "at"
+      ]
+    },
+    "StaticAdSceneDto": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "Public URL of the generated scene photo (under /generated/).",
+          "example": "/generated/9b1f0c2d4e.png"
+        },
+        "prompt": {
+          "type": "string",
+          "description": "The setting it was asked for.",
+          "example": "on a walnut desk by a window, morning light"
+        },
+        "from": {
+          "type": "integer",
+          "description": "Index of the real product photo it was made from.",
+          "example": 0
+        },
+        "qc": {
+          "type": "object",
+          "description": "Claude's check of the scene against the real photo; null when the check itself failed.",
+          "properties": {
+            "ok": {
+              "type": "boolean",
+              "description": "true when the product is unchanged and no text/logo was added.",
+              "example": true
+            },
+            "issues": {
+              "type": "array",
+              "description": "Problems found; empty when ok.",
+              "items": {
+                "type": "string",
+                "description": "One problem in one sentence."
+              },
+              "example": []
+            }
+          },
+          "required": [
+            "ok",
+            "issues"
+          ],
+          "nullable": true
+        }
+      },
+      "required": [
+        "url",
+        "prompt",
+        "from",
+        "qc"
+      ]
+    },
+    "StaticAdProductDto": {
+      "type": "object",
+      "description": "The product the ad sells; null on an overlay ad made from an upload.",
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "The product page link, when the product came from a link (empty string for uploaded photos).",
+          "example": "https://shop.example.com/products/book-nook-kit"
+        },
+        "title": {
+          "type": "string",
+          "description": "Product name (at most 200 characters when edited). Empty while a queued clone has not fetched its page yet.",
+          "example": "Midnight Library Book Nook Kit"
+        },
+        "facts": {
+          "type": "string",
+          "description": "What is true of the product (description, price …) — the only claims the ad may make. At most 6000 characters when edited.",
+          "example": "DIY miniature kit, 3D wooden puzzle with LED light, about 6 hours to build."
+        },
+        "photos": {
+          "type": "array",
+          "description": "The product's photos, in order (the scene photos are appended). At most 20.",
+          "items": {
+            "type": "string",
+            "description": "Public URL of a product photo."
+          },
+          "example": [
+            "/generated/a1b2c3.jpg",
+            "/generated/d4e5f6.jpg"
+          ]
+        },
+        "example": {
+          "type": "string",
+          "description": "A personalised product's example personalisation, used instead of the store photos' placeholders.",
+          "example": "team BLADES, name JORDAN, number 17"
+        },
+        "scenes": {
+          "type": "array",
+          "description": "Scene photos made by an image model from the real ones (POST /api/static/{id}/scene).",
+          "items": {
+            "$ref": "#/components/schemas/StaticAdSceneDto"
+          }
+        }
+      },
+      "required": [
+        "title",
+        "facts",
+        "photos"
+      ],
+      "nullable": true
+    },
+    "StaticAdResultsDto": {
+      "type": "object",
+      "description": "Meta results imported from an Ads Manager CSV (POST /api/static/results); null until imported.",
+      "properties": {
+        "impressions": {
+          "type": "integer",
+          "description": "Impressions, summed over the matched rows.",
+          "example": 12450
+        },
+        "clicks": {
+          "type": "integer",
+          "description": "Link clicks (or clicks), summed.",
+          "example": 311
+        },
+        "ctr": {
+          "type": "number",
+          "description": "Click-through rate in percent, worked out from the totals.",
+          "example": 2.5
+        },
+        "spend": {
+          "type": "number",
+          "description": "Amount spent, summed, 2 decimals.",
+          "example": 84.2
+        },
+        "results": {
+          "type": "integer",
+          "description": "Results, summed.",
+          "example": 9
+        },
+        "costPerResult": {
+          "type": "number",
+          "description": "Spend / results, 2 decimals.",
+          "example": 9.36
+        },
+        "adName": {
+          "type": "string",
+          "description": "The Ads Manager ad name(s) of the matched rows, joined with \" + \" (at most 200 characters).",
+          "example": "Book nook · V2 + Book nook · V2 story"
+        },
+        "importedAt": {
+          "type": "string",
+          "description": "When the results were imported (ISO 8601).",
+          "example": "2026-10-21T08:00:00.000Z",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "adName",
+        "importedAt"
+      ],
+      "nullable": true
+    },
+    "StaticAdQcDto": {
+      "type": "object",
+      "description": "The last Claude check of the rendered files (lib/static/qc.ts). Cleared to null whenever new files replace the current ones; reports only, never changes the ad.",
+      "properties": {
+        "verdict": {
+          "type": "string",
+          "description": "pass; warn (only minor issues); fail (a severe issue); error (the check itself could not run — Claude signed out, rate limited …).",
+          "example": "warn",
+          "enum": [
+            "pass",
+            "warn",
+            "fail",
+            "error"
+          ]
+        },
+        "issues": {
+          "type": "array",
+          "description": "Problems found; empty on pass and on error.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "severity": {
+                "type": "string",
+                "description": "severe makes the verdict fail; minor makes it warn.",
+                "example": "minor",
+                "enum": [
+                  "severe",
+                  "minor"
+                ]
+              },
+              "size": {
+                "type": "string",
+                "description": "The size it is in (\"1:1\", \"9:16\" …) or \"all\".",
+                "example": "9:16"
+              },
+              "note": {
+                "type": "string",
+                "description": "What is wrong and where, and the fix.",
+                "example": "The headline sits in the top 14% of the story, under the Reels buttons."
+              }
+            },
+            "required": [
+              "severity",
+              "note"
+            ]
+          }
+        },
+        "checkedAt": {
+          "type": "string",
+          "description": "When the check ran (ISO 8601).",
+          "example": "2026-10-20T09:00:00.000Z",
+          "format": "date-time"
+        },
+        "error": {
+          "type": "string",
+          "description": "Why the check could not run (verdict error only, at most 300 characters).",
+          "example": "Claude is rate limited — try again in a minute."
+        }
+      },
+      "required": [
+        "verdict",
+        "issues",
+        "checkedAt"
+      ],
+      "nullable": true
+    },
+    "StaticAdVersionDto": {
+      "type": "object",
+      "description": "An earlier render kept so approved or running files are never lost and can be put back. At most 15 are kept; files of older ones are deleted.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Version id (UUID), used by the \"restore\" action.",
+          "example": "c0a8012e-5b6f-4d0e-9a3b-7f1e2d3c4b5a",
+          "format": "uuid"
+        },
+        "at": {
+          "type": "string",
+          "description": "When those files were exported (ISO 8601).",
+          "example": "2026-10-19T14:30:00.000Z",
+          "format": "date-time"
+        },
+        "spec": {
+          "type": "object",
+          "additionalProperties": true,
+          "nullable": true,
+          "description": "The composite design at the time (see StaticCompositeSpecDto)."
+        },
+        "layout": {
+          "type": "object",
+          "additionalProperties": true,
+          "nullable": true,
+          "description": "The overlay layout at the time (overlay ads only; see StaticLayoutDto)."
+        },
+        "exports": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Size id → public PNG URL of that version's files.",
+          "example": {
+            "1:1": "/generated/1a2b3c.png"
+          }
+        },
+        "qc": {
+          "type": "object",
+          "additionalProperties": true,
+          "nullable": true,
+          "description": "The check it had (see StaticAdQcDto)."
+        },
+        "review": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/ShareReviewDto"
+            }
+          ],
+          "nullable": true,
+          "description": "The reviewer verdict those files had."
+        },
+        "note": {
+          "type": "string",
+          "description": "Why it became a version (\"before a redesign\", \"before re-exporting\" …).",
+          "example": "before a redesign"
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "exports"
+      ]
+    },
+    "StaticSlotDto": {
+      "type": "object",
+      "properties": {
+        "photo": {
+          "type": "integer",
+          "description": "Index into the product's photos.",
+          "example": 0
+        },
+        "x": {
+          "type": "number",
+          "description": "Which part of the photo stays in view horizontally, 0–100.",
+          "example": 50
+        },
+        "y": {
+          "type": "number",
+          "description": "Which part stays in view vertically, 0–100.",
+          "example": 55
+        },
+        "zoom": {
+          "type": "number",
+          "description": "1 = just covers the slot; more zooms in (clamped 1–2.5 when written by Claude).",
+          "example": 1
+        },
+        "fit": {
+          "type": "boolean",
+          "description": "Show the whole photo inside the slot (rest filled) instead of covering it; zoom and position then do not apply.",
+          "example": false
+        },
+        "fitFill": {
+          "type": "string",
+          "description": "What surrounds a fitted photo.",
+          "example": "card",
+          "enum": [
+            "card",
+            "blur"
+          ]
+        }
+      },
+      "required": [
+        "photo",
+        "x",
+        "y",
+        "zoom"
+      ]
+    },
+    "StaticCompositeSpecDto": {
+      "type": "object",
+      "description": "A cloned (composite) ad's design (lib/static/compose.ts CompositeSpec). Missing parts are completed with DEFAULT_SPEC by withSpecDefaults whenever it is written.",
+      "properties": {
+        "template": {
+          "type": "string",
+          "description": "Layout template (lib/static/compose.ts TEMPLATES). An unknown one falls back to hero-right.",
+          "example": "hero-right",
+          "enum": [
+            "hero-right",
+            "hero-left",
+            "hero-top",
+            "hero-only",
+            "grid-4",
+            "split",
+            "callouts",
+            "comparison",
+            "notes",
+            "testimonial"
+          ]
+        },
+        "background": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "description": "blur = a blurred product photo behind everything; solid = a flat colour.",
+              "example": "blur",
+              "enum": [
+                "blur",
+                "solid"
+              ]
+            },
+            "photo": {
+              "type": "integer",
+              "description": "Photo to blur behind.",
+              "example": 0
+            },
+            "color": {
+              "type": "string",
+              "description": "#rrggbb (invalid values fall back to the default).",
+              "example": "#2a1d14"
+            }
+          },
+          "required": [
+            "kind",
+            "photo",
+            "color"
+          ]
+        },
+        "card": {
+          "type": "object",
+          "properties": {
+            "on": {
+              "type": "boolean",
+              "description": "A panel behind the words and photos.",
+              "example": true
+            },
+            "color": {
+              "type": "string",
+              "description": "#rrggbb",
+              "example": "#f4ecdc"
+            }
+          },
+          "required": [
+            "on",
+            "color"
+          ]
+        },
+        "fonts": {
+          "type": "object",
+          "properties": {
+            "headline": {
+              "type": "string",
+              "description": "Headline font kind.",
+              "example": "serif",
+              "enum": [
+                "serif",
+                "sans",
+                "display"
+              ]
+            },
+            "body": {
+              "type": "string",
+              "description": "Body font kind.",
+              "example": "serif",
+              "enum": [
+                "serif",
+                "sans",
+                "display"
+              ]
+            }
+          },
+          "required": [
+            "headline",
+            "body"
+          ]
+        },
+        "colors": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string",
+              "description": "#rrggbb",
+              "example": "#1f1a15"
+            },
+            "accent": {
+              "type": "string",
+              "description": "#rrggbb",
+              "example": "#a2442c"
+            },
+            "muted": {
+              "type": "string",
+              "description": "#rrggbb",
+              "example": "#6b5f52"
+            }
+          },
+          "required": [
+            "text",
+            "accent",
+            "muted"
+          ]
+        },
+        "words": {
+          "type": "object",
+          "properties": {
+            "headline": {
+              "type": "string",
+              "description": "Headline.",
+              "example": "Build a tiny library after dark"
+            },
+            "subhead": {
+              "type": "string",
+              "description": "Line under the headline.",
+              "example": "A DIY book nook with its own LED glow"
+            },
+            "footLeft": {
+              "type": "string",
+              "description": "Usually the store's website in capitals.",
+              "example": "SHOP.EXAMPLE.COM"
+            },
+            "footLeftSub": {
+              "type": "string",
+              "description": "Line under footLeft.",
+              "example": ""
+            },
+            "footRight": {
+              "type": "string",
+              "description": "Right footer text.",
+              "example": "DIY kit"
+            },
+            "cta": {
+              "type": "string",
+              "description": "Button label, only when the reference has one.",
+              "example": ""
+            },
+            "bullets": {
+              "type": "array",
+              "description": "callouts / notes templates: one feature per line.",
+              "items": {
+                "type": "string"
+              },
+              "example": []
+            },
+            "rows": {
+              "type": "array",
+              "description": "comparison template rows.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string",
+                    "description": "Row label.",
+                    "example": "LED light included"
+                  },
+                  "us": {
+                    "type": "boolean",
+                    "description": "Ours has it.",
+                    "example": true
+                  },
+                  "them": {
+                    "type": "boolean",
+                    "description": "The usual kind has it.",
+                    "example": false
+                  }
+                },
+                "required": [
+                  "label",
+                  "us",
+                  "them"
+                ]
+              },
+              "example": []
+            },
+            "usLabel": {
+              "type": "string",
+              "description": "comparison: our column name.",
+              "example": "Ours"
+            },
+            "themLabel": {
+              "type": "string",
+              "description": "comparison: the other column (never a real competitor).",
+              "example": "The usual"
+            },
+            "quote": {
+              "type": "string",
+              "description": "testimonial: a real customer quote, verbatim from the facts.",
+              "example": ""
+            },
+            "author": {
+              "type": "string",
+              "description": "testimonial: the reviewer name from the facts.",
+              "example": ""
+            }
+          },
+          "required": [
+            "headline",
+            "subhead"
+          ]
+        },
+        "useBrand": {
+          "type": "boolean",
+          "description": "Use the brand kit's logo, colours and fonts.",
+          "example": false
+        },
+        "slots": {
+          "type": "array",
+          "description": "Slot 0 is the hero; the rest are details in the template's order.",
+          "items": {
+            "$ref": "#/components/schemas/StaticSlotDto"
+          }
+        }
+      },
+      "required": [
+        "template",
+        "words",
+        "slots"
+      ]
+    },
+    "StaticLayoutDto": {
+      "type": "object",
+      "description": "An overlay ad's words and look (components/static/layout.ts StaticLayout). Stored free-form; on a composite ad the same column instead holds clone hints: baseSpec and templateKind (a library design to keep), headlineIdeas, and fitNote ({ fit: good|stretch|poor, note }) from the template-fit check.",
+      "properties": {
+        "preset": {
+          "type": "string",
+          "description": "Where the words sit.",
+          "example": "top",
+          "enum": [
+            "top",
+            "card",
+            "badge",
+            "callouts"
+          ]
+        },
+        "headline": {
+          "type": "string",
+          "description": "Headline.",
+          "example": "Your name. Your number."
+        },
+        "sub": {
+          "type": "string",
+          "description": "Supporting line.",
+          "example": "Custom jerseys made to order"
+        },
+        "badge": {
+          "type": "string",
+          "description": "Badge text.",
+          "example": "Custom name"
+        },
+        "cta": {
+          "type": "string",
+          "description": "Button label.",
+          "example": "Shop now"
+        },
+        "bullets": {
+          "type": "array",
+          "description": "Callouts (callouts preset).",
+          "items": {
+            "type": "string"
+          },
+          "example": []
+        },
+        "accent": {
+          "type": "string",
+          "description": "Accent colour.",
+          "example": "#e11d48"
+        },
+        "font": {
+          "type": "string",
+          "description": "System font name.",
+          "example": "Arial Black"
+        },
+        "focusY": {
+          "type": "number",
+          "description": "0 = keep the top of the picture in the crops, 1 = the bottom.",
+          "example": 0.35
+        },
+        "textScale": {
+          "type": "number",
+          "description": "Words larger or smaller than the preset size (0.7–1.4).",
+          "example": 1
+        }
+      },
+      "additionalProperties": true
+    },
+    "StaticAdDto": {
+      "type": "object",
+      "description": "A static (image) ad — a row of static_ads.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Ad id.",
+          "example": "3f6c1a52-8d7e-4b8a-9a51-2c0d7e9b4f11",
+          "format": "uuid"
+        },
+        "brandId": {
+          "type": "string",
+          "description": "Brand it belongs to.",
+          "example": "7a1e0c9b-2d3f-4e5a-8b6c-1d2e3f4a5b6c",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "description": "Name (at most 160 characters). Variants are named \"<base> · V<n>\"; batch clones start as \"Batch MM-DD HH:MM · n\" and take the product's name once fetched.",
+          "example": "Midnight Library Book Nook Kit · V2"
+        },
+        "imageUrl": {
+          "type": "string",
+          "description": "The picture under the words (overlay) or the first product photo (composite). Empty string while a queued clone has no photos yet.",
+          "example": "/generated/a1b2c3.jpg"
+        },
+        "sourceRunId": {
+          "type": "string",
+          "description": "The video run it was taken from, when it was.",
+          "example": null,
+          "format": "uuid",
+          "nullable": true
+        },
+        "sourceSegmentId": {
+          "type": "string",
+          "description": "The video shot it was taken from, when it was.",
+          "example": null,
+          "format": "uuid",
+          "nullable": true
+        },
+        "kind": {
+          "type": "string",
+          "description": "overlay: words set on one picture (layout); composite: a reference ad rebuilt from the product's own photos (spec).",
+          "example": "composite",
+          "enum": [
+            "overlay",
+            "composite"
+          ]
+        },
+        "spec": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/StaticCompositeSpecDto"
+            }
+          ],
+          "nullable": true,
+          "description": "Composite design; null on overlay ads and on clones not designed yet."
+        },
+        "referenceUrl": {
+          "type": "string",
+          "description": "Stored copy of the reference ad image.",
+          "example": "/generated/ref9f8e7d.jpg",
+          "nullable": true
+        },
+        "referenceLink": {
+          "type": "string",
+          "description": "Link the reference came from (Meta Ad Library or image link).",
+          "example": "https://www.facebook.com/ads/library/?id=1234567890",
+          "nullable": true
+        },
+        "product": {
+          "$ref": "#/components/schemas/StaticAdProductDto"
+        },
+        "referenceOptions": {
+          "type": "array",
+          "description": "Every card of a carousel reference (stored copies); null for single-image references. Used by the \"useCard\" action.",
+          "items": {
+            "type": "string"
+          },
+          "example": null,
+          "nullable": true
+        },
+        "results": {
+          "$ref": "#/components/schemas/StaticAdResultsDto"
+        },
+        "review": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/ShareReviewDto"
+            }
+          ],
+          "nullable": true,
+          "description": "Reviewer verdict from the share link; cleared when new files replace the current ones."
+        },
+        "shareToken": {
+          "type": "string",
+          "description": "Secret of the share link (24 hex characters); null = not shared.",
+          "example": "0123456789abcdef01234567",
+          "nullable": true
+        },
+        "previousSpec": {
+          "type": "object",
+          "additionalProperties": true,
+          "nullable": true,
+          "description": "The design before the last redesign / card switch / undo, for \"undo\"."
+        },
+        "versions": {
+          "type": "array",
+          "description": "Earlier renders, newest first (at most 15).",
+          "items": {
+            "$ref": "#/components/schemas/StaticAdVersionDto"
+          }
+        },
+        "language": {
+          "type": "string",
+          "description": "Language of the ad's words; null = English.",
+          "example": "vi",
+          "nullable": true,
+          "enum": [
+            "vi",
+            "es",
+            "fr",
+            "de",
+            "pt",
+            "ja",
+            "th",
+            "id"
+          ]
+        },
+        "sizes": {
+          "type": "array",
+          "description": "Sizes it renders at; null = the four Meta sizes (1:1, 4:5, 9:16, 1.91:1).",
+          "items": {
+            "type": "string"
+          },
+          "example": [
+            "1:1",
+            "9:16",
+            "300x250"
+          ],
+          "nullable": true
+        },
+        "qc": {
+          "$ref": "#/components/schemas/StaticAdQcDto"
+        },
+        "status": {
+          "type": "string",
+          "description": "queued (waiting its turn in the clone queue); working (being fetched/designed/rendered); ready; failed (see error). Working ads not updated for 10 minutes are marked failed.",
+          "example": "ready",
+          "enum": [
+            "queued",
+            "working",
+            "ready",
+            "failed"
+          ]
+        },
+        "error": {
+          "type": "string",
+          "description": "Why it failed.",
+          "example": null,
+          "nullable": true
+        },
+        "layout": {
+          "$ref": "#/components/schemas/StaticLayoutDto"
+        },
+        "exports": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The last export: size id → public PNG URL.",
+          "example": {
+            "1:1": "/generated/1a2b3c.png",
+            "9:16": "/generated/4d5e6f.png"
+          }
+        },
+        "exportedAt": {
+          "type": "string",
+          "description": "When the current files were made.",
+          "example": "2026-10-20T08:59:00.000Z",
+          "format": "date-time",
+          "nullable": true
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Created at.",
+          "example": "2026-10-20T08:55:00.000Z",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last changed at (the list is sorted on it).",
+          "example": "2026-10-20T09:00:00.000Z",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "brandId",
+        "name",
+        "imageUrl",
+        "kind",
+        "versions",
+        "status",
+        "layout",
+        "exports",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StaticAdResponseDto": {
+      "type": "object",
+      "properties": {
+        "ad": {
+          "$ref": "#/components/schemas/StaticAdDto"
+        }
+      },
+      "required": [
+        "ad"
+      ]
+    },
+    "StaticAdListResponseDto": {
+      "type": "object",
+      "properties": {
+        "ads": {
+          "type": "array",
+          "description": "Ads, most recently changed first.",
+          "items": {
+            "$ref": "#/components/schemas/StaticAdDto"
+          }
+        },
+        "total": {
+          "type": "integer",
+          "description": "How many ads match the filters (not only the ones returned).",
+          "example": 132
+        }
+      },
+      "required": [
+        "ads",
+        "total"
+      ]
+    },
+    "StaticIdResponseDto": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Id of the new ad (status queued).",
+          "example": "3f6c1a52-8d7e-4b8a-9a51-2c0d7e9b4f11",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "StaticIdsResponseDto": {
+      "type": "object",
+      "properties": {
+        "ids": {
+          "type": "array",
+          "description": "Ids of the new ads, in order.",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "example": [
+            "3f6c1a52-8d7e-4b8a-9a51-2c0d7e9b4f11",
+            "5b2d9e10-1c3a-4f7e-8d6b-0a9c8e7f6d5e"
+          ]
+        }
+      },
+      "required": [
+        "ids"
+      ]
+    },
+    "StaticAdUploadFormDto": {
+      "type": "object",
+      "properties": {
+        "image": {
+          "description": "The picture: PNG, JPEG or WebP, at most 15MB. Kept at full size. Or an http(s) URL instead of the file: the server downloads it with the same type and size limits (public hosts only, at most 3 redirects, 30 s).",
+          "oneOf": [
+            {
+              "type": "string",
+              "format": "binary"
+            },
+            {
+              "type": "string",
+              "format": "uri",
+              "description": "An http(s) URL the server downloads (same limits as the file).",
+              "example": "https://example.com/photo.jpg"
+            }
+          ]
+        },
+        "name": {
+          "type": "string",
+          "description": "Name; defaults to the file name without extension, else \"Static ad\". Cut to 160 characters.",
+          "example": "Jersey flat lay"
+        }
+      },
+      "required": [
+        "image"
+      ]
+    },
+    "StaticCloneFormDto": {
+      "type": "object",
+      "description": "Multipart form of POST /api/static/clone. Give one reference (referenceId, reference or referenceLink) and one product (photos + productName, or productLink).",
+      "properties": {
+        "referenceId": {
+          "type": "string",
+          "description": "A library reference (GET /api/static/references) of this brand. Takes precedence over reference and referenceLink; its image, link and (when present) its proven design are used, and its use count goes up by 1.",
+          "example": "9d8c7b6a-5e4f-4a3b-2c1d-0e9f8a7b6c5d"
+        },
+        "reference": {
+          "description": "The reference ad image: PNG, JPEG or WebP, at most 15MB. Used when no referenceId is given. Or an http(s) URL instead of the file: the server downloads it with the same type and size limits (public hosts only, at most 3 redirects, 30 s).",
+          "oneOf": [
+            {
+              "type": "string",
+              "format": "binary"
+            },
+            {
+              "type": "string",
+              "format": "uri",
+              "description": "An http(s) URL the server downloads (same limits as the file).",
+              "example": "https://example.com/photo.jpg"
+            }
+          ]
+        },
+        "referenceLink": {
+          "type": "string",
+          "description": "A Meta Ad Library link or an image link (http/https). Required when neither referenceId nor reference is given.",
+          "example": "https://www.facebook.com/ads/library/?id=1234567890"
+        },
+        "productLink": {
+          "type": "string",
+          "description": "The product page (http/https). Required when no photos are uploaded. Fetched when the clone runs (Shopify .json, Etsy, Open Graph / JSON-LD; up to 10 photos).",
+          "example": "https://shop.example.com/products/book-nook-kit"
+        },
+        "photos": {
+          "type": "array",
+          "description": "Product photos instead of a link: PNG, JPEG or WebP, each at most 15MB; only the first 10 are used. Or an http(s) URL instead of the file: the server downloads it with the same type and size limits (public hosts only, at most 3 redirects, 30 s).",
+          "items": {
+            "oneOf": [
+              {
+                "type": "string",
+                "format": "binary"
+              },
+              {
+                "type": "string",
+                "format": "uri",
+                "description": "An http(s) URL the server downloads (same limits as the file).",
+                "example": "https://example.com/photo.jpg"
+              }
+            ]
+          }
+        },
+        "productName": {
+          "type": "string",
+          "description": "Product name; required when photos are uploaded.",
+          "example": "Midnight Library Book Nook Kit"
+        },
+        "facts": {
+          "type": "string",
+          "description": "What is true of the product (used with uploaded photos).",
+          "example": "DIY miniature kit with LED light, about 6 hours to build."
+        },
+        "example": {
+          "type": "string",
+          "description": "A personalised product's example personalisation (at most 300 characters).",
+          "example": "team BLADES, name JORDAN, number 17"
+        },
+        "language": {
+          "type": "string",
+          "description": "Language of the words. \"en\" or an unknown value means English (stored as null).",
+          "example": "vi",
+          "enum": [
+            "en",
+            "vi",
+            "es",
+            "fr",
+            "de",
+            "pt",
+            "ja",
+            "th",
+            "id"
+          ]
+        },
+        "sizes": {
+          "type": "string",
+          "description": "Comma-separated size ids. A size id: one of 1:1, 4:5, 9:16, 1.91:1, 2:3, 300x250, 336x280, 300x600, 728x90, 320x50, 160x600 (lib/static/compose.ts SIZES), or \"custom:WxH\" with W and H 100–4000 px. Unknown ids are dropped. None valid = the four Meta sizes.",
+          "example": "1:1,4:5,9:16,custom:1200x1200"
+        },
+        "headlines": {
+          "type": "string",
+          "description": "Newline-separated headline ideas (e.g. from the AI Copywriter); at most 12 are kept.",
+          "example": "Build a tiny library after dark\nYour shelf, but magical"
+        }
+      }
+    },
+    "StaticBatchRequestDto": {
+      "type": "object",
+      "description": "Every reference (links + library entries) × every product becomes its own clone. At most 12 ads per batch.",
+      "properties": {
+        "references": {
+          "type": "array",
+          "description": "Reference ad links (http/https, no spaces). Other values are dropped.",
+          "items": {
+            "type": "string"
+          },
+          "example": [
+            "https://www.facebook.com/ads/library/?id=1234567890"
+          ]
+        },
+        "libraryIds": {
+          "type": "array",
+          "description": "Library reference ids of this brand; unknown ids are ignored. Each one's use count goes up by the number of products.",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "example": [
+            "9d8c7b6a-5e4f-4a3b-2c1d-0e9f8a7b6c5d"
+          ]
+        },
+        "products": {
+          "type": "array",
+          "description": "Product page links (http/https). At least one is required.",
+          "items": {
+            "type": "string"
+          },
+          "example": [
+            "https://shop.example.com/products/book-nook-kit",
+            "https://shop.example.com/products/garden-nook"
+          ]
+        },
+        "example": {
+          "type": "string",
+          "description": "Example personalisation applied to every product.",
+          "example": "team BLADES, name JORDAN, number 17",
+          "nullable": true
+        },
+        "language": {
+          "type": "string",
+          "description": "Language of the words; \"en\" or unknown = English.",
+          "example": "en",
+          "enum": [
+            "en",
+            "vi",
+            "es",
+            "fr",
+            "de",
+            "pt",
+            "ja",
+            "th",
+            "id"
+          ]
+        },
+        "sizes": {
+          "type": "array",
+          "description": "A size id: one of 1:1, 4:5, 9:16, 1.91:1, 2:3, 300x250, 336x280, 300x600, 728x90, 320x50, 160x600 (lib/static/compose.ts SIZES), or \"custom:WxH\" with W and H 100–4000 px. Unknown ids are dropped.",
+          "items": {
+            "type": "string"
+          },
+          "example": [
+            "1:1",
+            "4:5",
+            "9:16",
+            "1.91:1"
+          ]
+        },
+        "headlines": {
+          "type": "array",
+          "description": "Headline ideas for every clone; blank ones dropped, at most 12.",
+          "items": {
+            "type": "string"
+          },
+          "example": [
+            "Build a tiny library after dark"
+          ]
+        }
+      },
+      "required": [
+        "products"
+      ]
+    },
+    "StaticAdUpdateDto": {
+      "type": "object",
+      "description": "Only the fields sent are changed. Nothing is re-rendered and the check is not rerun.",
+      "properties": {
+        "layout": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Overlay words and look (StaticLayoutDto); replaces the stored layout as sent."
+        },
+        "spec": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "A clone's design (StaticCompositeSpecDto); completed with defaults (withSpecDefaults) before it is stored. Does not re-render — call POST /api/static/{id}/render."
+        },
+        "name": {
+          "type": "string",
+          "description": "New name; blank is ignored. Cut to 160 characters.",
+          "example": "Book nook · winter"
+        },
+        "language": {
+          "type": "string",
+          "description": "Language of the words; \"en\" or null stores null (English). An unknown value is ignored.",
+          "example": "vi",
+          "nullable": true,
+          "enum": [
+            "en",
+            "vi",
+            "es",
+            "fr",
+            "de",
+            "pt",
+            "ja",
+            "th",
+            "id"
+          ]
+        },
+        "sizes": {
+          "type": "array",
+          "description": "Sizes to render at. A size id: one of 1:1, 4:5, 9:16, 1.91:1, 2:3, 300x250, 336x280, 300x600, 728x90, 320x50, 160x600 (lib/static/compose.ts SIZES), or \"custom:WxH\" with W and H 100–4000 px. Unknown ids are dropped. De-duplicated, at most 16. A list with no valid id answers 400.",
+          "items": {
+            "type": "string"
+          },
+          "example": [
+            "1:1",
+            "300x250",
+            "custom:1200x1200"
+          ]
+        },
+        "product": {
+          "type": "object",
+          "description": "What is true of the product. Photos and scenes are kept as they are.",
+          "properties": {
+            "title": {
+              "type": "string",
+              "description": "Product name (at most 200 characters); missing = keep the current one (or the ad name).",
+              "example": "Midnight Library Book Nook Kit"
+            },
+            "facts": {
+              "type": "string",
+              "description": "What is true of the product (at most 6000 characters); missing = keep.",
+              "example": "DIY miniature kit with LED light."
+            },
+            "example": {
+              "type": "string",
+              "description": "Example personalisation (trimmed, at most 300 characters); missing = keep the current one.",
+              "example": "team BLADES, name JORDAN, number 17"
+            }
+          }
+        }
+      }
+    },
+    "StaticAdExportFormDto": {
+      "type": "object",
+      "description": "One PNG per size, the form field named by the size id. Only these four sizes are read; other fields are ignored. Sizes not sent keep their current file.",
+      "properties": {
+        "1:1": {
+          "description": "PNG of the square size (at most 12MB). Or an http(s) URL instead of the file: the server downloads it with the same type and size limits (public hosts only, at most 3 redirects, 30 s).",
+          "oneOf": [
+            {
+              "type": "string",
+              "format": "binary"
+            },
+            {
+              "type": "string",
+              "format": "uri",
+              "description": "An http(s) URL the server downloads (same limits as the file).",
+              "example": "https://example.com/photo.jpg"
+            }
+          ]
+        },
+        "4:5": {
+          "description": "PNG of the portrait size (at most 12MB). Or an http(s) URL instead of the file: the server downloads it with the same type and size limits (public hosts only, at most 3 redirects, 30 s).",
+          "oneOf": [
+            {
+              "type": "string",
+              "format": "binary"
+            },
+            {
+              "type": "string",
+              "format": "uri",
+              "description": "An http(s) URL the server downloads (same limits as the file).",
+              "example": "https://example.com/photo.jpg"
+            }
+          ]
+        },
+        "9:16": {
+          "description": "PNG of the story size (at most 12MB). Or an http(s) URL instead of the file: the server downloads it with the same type and size limits (public hosts only, at most 3 redirects, 30 s).",
+          "oneOf": [
+            {
+              "type": "string",
+              "format": "binary"
+            },
+            {
+              "type": "string",
+              "format": "uri",
+              "description": "An http(s) URL the server downloads (same limits as the file).",
+              "example": "https://example.com/photo.jpg"
+            }
+          ]
+        },
+        "1.91:1": {
+          "description": "PNG of the landscape size (at most 12MB). Or an http(s) URL instead of the file: the server downloads it with the same type and size limits (public hosts only, at most 3 redirects, 30 s).",
+          "oneOf": [
+            {
+              "type": "string",
+              "format": "binary"
+            },
+            {
+              "type": "string",
+              "format": "uri",
+              "description": "An http(s) URL the server downloads (same limits as the file).",
+              "example": "https://example.com/photo.jpg"
+            }
+          ]
+        }
+      }
+    },
+    "StaticAdPhotosFormDto": {
+      "type": "object",
+      "properties": {
+        "photos": {
+          "type": "array",
+          "description": "PNG, JPEG or WebP files, each at most 15MB; only the first 10 are read. Or an http(s) URL instead of the file: the server downloads it with the same type and size limits (public hosts only, at most 3 redirects, 30 s).",
+          "items": {
+            "oneOf": [
+              {
+                "type": "string",
+                "format": "binary"
+              },
+              {
+                "type": "string",
+                "format": "uri",
+                "description": "An http(s) URL the server downloads (same limits as the file).",
+                "example": "https://example.com/photo.jpg"
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "photos"
+      ]
+    },
+    "StaticSceneRequestDto": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "integer",
+          "description": "Index of the product photo to start from (clamped to the photos there are). Default 0.",
+          "example": 0
+        },
+        "setting": {
+          "type": "string",
+          "description": "The new setting (at most 500 characters). Empty = \"a warm, softly lit lifestyle setting that suits the product\".",
+          "example": "on a walnut desk by a window, morning light"
+        },
+        "model": {
+          "type": "string",
+          "description": "Image model choice as \"vendor\" or \"vendor:model\" (lib/providers/catalog.ts): flow:<model>, chatgpt, codex, openai … Null or \"default\" = the default image model from Settings › General.",
+          "example": "default",
+          "nullable": true
+        }
+      }
+    },
+    "StaticSceneResponseDto": {
+      "type": "object",
+      "properties": {
+        "ad": {
+          "$ref": "#/components/schemas/StaticAdDto"
+        },
+        "scene": {
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string",
+              "description": "Public URL of the new photo, now appended to product.photos.",
+              "example": "/generated/9b1f0c2d4e.png"
+            },
+            "qc": {
+              "type": "object",
+              "description": "Claude's check of the scene against the real photo; null when the check itself failed.",
+              "properties": {
+                "ok": {
+                  "type": "boolean",
+                  "description": "true when the product is unchanged and no text/logo was added.",
+                  "example": true
+                },
+                "issues": {
+                  "type": "array",
+                  "description": "Problems found; empty when ok.",
+                  "items": {
+                    "type": "string",
+                    "description": "One problem in one sentence."
+                  },
+                  "example": []
+                }
+              },
+              "required": [
+                "ok",
+                "issues"
+              ],
+              "nullable": true
+            }
+          },
+          "required": [
+            "url",
+            "qc"
+          ]
+        }
+      },
+      "required": [
+        "ad",
+        "scene"
+      ]
+    },
+    "StaticCopyOptionsDto": {
+      "type": "object",
+      "properties": {
+        "headlines": {
+          "type": "array",
+          "description": "5 headline options, each at most 7 words, different angles.",
+          "items": {
+            "type": "string"
+          },
+          "example": [
+            "Your name. Your number.",
+            "Made for game day"
+          ]
+        },
+        "sub": {
+          "type": "string",
+          "description": "One supporting line, at most 12 words.",
+          "example": "Custom jerseys printed to order"
+        },
+        "badge": {
+          "type": "string",
+          "description": "A true 1–3 word badge, or empty.",
+          "example": "Custom name"
+        },
+        "cta": {
+          "type": "string",
+          "description": "A 2–3 word button label.",
+          "example": "Shop now"
+        },
+        "bullets": {
+          "type": "array",
+          "description": "4 short feature callouts, each a stated product fact.",
+          "items": {
+            "type": "string"
+          },
+          "example": [
+            "Any name and number",
+            "Breathable mesh"
+          ]
+        }
+      },
+      "required": [
+        "headlines",
+        "sub",
+        "badge",
+        "cta",
+        "bullets"
+      ]
+    },
+    "StaticCopyResponseDto": {
+      "type": "object",
+      "properties": {
+        "options": {
+          "$ref": "#/components/schemas/StaticCopyOptionsDto"
+        }
+      },
+      "required": [
+        "options"
+      ]
+    },
+    "StaticAdActionRedesignDto": {
+      "type": "object",
+      "description": "Claude makes a different take on the same reference (other template, photos or headline angle); the old design goes to previousSpec, every size is rendered again in Chrome, the old files become a version, and the check reruns in the background. Composite ads with a reference, product and spec only. Spends Claude usage.",
+      "properties": {
+        "action": {
+          "type": "string",
+          "description": "The action.",
+          "example": "redesign",
+          "enum": [
+            "redesign"
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    "StaticAdActionUndoDto": {
+      "type": "object",
+      "description": "Swap spec and previousSpec back (undo the last redesign / card switch), render again and rerun the check in the background. Spends Claude usage (the check).",
+      "properties": {
+        "action": {
+          "type": "string",
+          "description": "The action.",
+          "example": "undo",
+          "enum": [
+            "undo"
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    "StaticAdActionHeadlinesDto": {
+      "type": "object",
+      "description": "Claude writes 6 more headline/subhead pairs in the reference's shape. Nothing is saved. Answers { options }. Spends Claude usage.",
+      "properties": {
+        "action": {
+          "type": "string",
+          "description": "The action.",
+          "example": "headlines",
+          "enum": [
+            "headlines"
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    "StaticAdActionCheckDto": {
+      "type": "object",
+      "description": "Run the Claude QC check of the current files again (synchronously) and store it in qc. Spends Claude usage.",
+      "properties": {
+        "action": {
+          "type": "string",
+          "description": "The action.",
+          "example": "check",
+          "enum": [
+            "check"
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    "StaticAdActionVariantsDto": {
+      "type": "object",
+      "description": "One new composite ad per pair (at most 6), named \"<base> · V<n>\" with the next free numbers, created with status working and rendered one after another in the background (each then ready or failed, with its check). Answers { ids } at once. Spends Claude usage (the check of each).",
+      "properties": {
+        "action": {
+          "type": "string",
+          "description": "The action.",
+          "example": "variants",
+          "enum": [
+            "variants"
+          ]
+        },
+        "pairs": {
+          "type": "array",
+          "description": "Headline/subhead pairs, one variant each; only the first 6 are used. A missing subhead keeps the current one.",
+          "items": {
+            "$ref": "#/components/schemas/StaticHeadlinePairDto"
+          }
+        }
+      },
+      "required": [
+        "action",
+        "pairs"
+      ]
+    },
+    "StaticAdActionRestoreDto": {
+      "type": "object",
+      "description": "Put an earlier version back (spec, overlay layout, files, check and review); the current state becomes a version.",
+      "properties": {
+        "action": {
+          "type": "string",
+          "description": "The action.",
+          "example": "restore",
+          "enum": [
+            "restore"
+          ]
+        },
+        "versionId": {
+          "type": "string",
+          "description": "Id of a version in versions[].",
+          "example": "c0a8012e-5b6f-4d0e-9a3b-7f1e2d3c4b5a"
+        }
+      },
+      "required": [
+        "action",
+        "versionId"
+      ]
+    },
+    "StaticAdActionRetryDto": {
+      "type": "object",
+      "description": "Put a failed or stuck composite clone back in the clone queue; it carries on from the step where it stopped (reference, product, design, files). A working ad updated less than 10 minutes ago answers 409. Spends Claude usage when it runs.",
+      "properties": {
+        "action": {
+          "type": "string",
+          "description": "The action.",
+          "example": "retry",
+          "enum": [
+            "retry"
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    "StaticAdActionDuplicateDto": {
+      "type": "object",
+      "description": "Copy the ad (any kind) as \"<base> · V<n>\", optionally with a different overlay layout. Nothing is rendered; answers { ad } with the copy.",
+      "properties": {
+        "action": {
+          "type": "string",
+          "description": "The action.",
+          "example": "duplicate",
+          "enum": [
+            "duplicate"
+          ]
+        },
+        "layout": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Layout for the copy (StaticLayoutDto); missing = the original's layout."
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    "StaticAdActionQcfixDto": {
+      "type": "object",
+      "description": "Claude proposes a fix for the issues of the last check (changing as little as possible). Nothing is saved: answers { proposal } for the editor to apply or not. Spends Claude usage.",
+      "properties": {
+        "action": {
+          "type": "string",
+          "description": "The action.",
+          "example": "qcfix",
+          "enum": [
+            "qcfix"
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    "StaticAdActionUseCardDto": {
+      "type": "object",
+      "description": "Design the ad again from another card of a carousel reference: the card becomes referenceUrl, the old design goes to previousSpec, every size is rendered again and the check reruns in the background. Spends Claude usage.",
+      "properties": {
+        "action": {
+          "type": "string",
+          "description": "The action.",
+          "example": "useCard",
+          "enum": [
+            "useCard"
+          ]
+        },
+        "url": {
+          "type": "string",
+          "description": "One of the ad's referenceOptions.",
+          "example": "/generated/ref2card.jpg"
+        }
+      },
+      "required": [
+        "action",
+        "url"
+      ]
+    },
+    "StaticHeadlinePairDto": {
+      "type": "object",
+      "properties": {
+        "headline": {
+          "type": "string",
+          "description": "Headline.",
+          "example": "Your shelf, but magical"
+        },
+        "subhead": {
+          "type": "string",
+          "description": "Subhead.",
+          "example": "A DIY book nook that glows at night"
+        }
+      },
+      "required": [
+        "headline",
+        "subhead"
+      ]
+    },
+    "StaticAdActionRequestDto": {
+      "description": "A cloned ad's action, chosen by `action`. Any other value (or no body) answers 400 \"unknown action\".",
+      "oneOf": [
+        {
+          "$ref": "#/components/schemas/StaticAdActionRedesignDto"
+        },
+        {
+          "$ref": "#/components/schemas/StaticAdActionUndoDto"
+        },
+        {
+          "$ref": "#/components/schemas/StaticAdActionHeadlinesDto"
+        },
+        {
+          "$ref": "#/components/schemas/StaticAdActionCheckDto"
+        },
+        {
+          "$ref": "#/components/schemas/StaticAdActionVariantsDto"
+        },
+        {
+          "$ref": "#/components/schemas/StaticAdActionRestoreDto"
+        },
+        {
+          "$ref": "#/components/schemas/StaticAdActionRetryDto"
+        },
+        {
+          "$ref": "#/components/schemas/StaticAdActionDuplicateDto"
+        },
+        {
+          "$ref": "#/components/schemas/StaticAdActionQcfixDto"
+        },
+        {
+          "$ref": "#/components/schemas/StaticAdActionUseCardDto"
+        }
+      ],
+      "discriminator": {
+        "propertyName": "action",
+        "mapping": {
+          "redesign": "#/components/schemas/StaticAdActionRedesignDto",
+          "undo": "#/components/schemas/StaticAdActionUndoDto",
+          "headlines": "#/components/schemas/StaticAdActionHeadlinesDto",
+          "check": "#/components/schemas/StaticAdActionCheckDto",
+          "variants": "#/components/schemas/StaticAdActionVariantsDto",
+          "restore": "#/components/schemas/StaticAdActionRestoreDto",
+          "retry": "#/components/schemas/StaticAdActionRetryDto",
+          "duplicate": "#/components/schemas/StaticAdActionDuplicateDto",
+          "qcfix": "#/components/schemas/StaticAdActionQcfixDto",
+          "useCard": "#/components/schemas/StaticAdActionUseCardDto"
+        }
+      }
+    },
+    "StaticHeadlineOptionsResponseDto": {
+      "type": "object",
+      "properties": {
+        "options": {
+          "type": "array",
+          "description": "New pairs (blank headlines dropped).",
+          "items": {
+            "$ref": "#/components/schemas/StaticHeadlinePairDto"
+          }
+        }
+      },
+      "required": [
+        "options"
+      ]
+    },
+    "StaticQcFixProposalResponseDto": {
+      "type": "object",
+      "properties": {
+        "proposal": {
+          "type": "object",
+          "properties": {
+            "spec": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/StaticCompositeSpecDto"
+                }
+              ],
+              "description": "Proposed design (composite ads)."
+            },
+            "layout": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/StaticLayoutDto"
+                }
+              ],
+              "description": "Proposed layout (overlay ads)."
+            },
+            "changes": {
+              "type": "array",
+              "description": "Each change and the issue it answers.",
+              "items": {
+                "type": "string"
+              },
+              "example": [
+                "Moved slot 1 to photo 3 so the details differ."
+              ]
+            }
+          },
+          "required": [
+            "changes"
+          ]
+        }
+      },
+      "required": [
+        "proposal"
+      ]
+    },
+    "StaticAdActionResponseDto": {
+      "description": "Depends on the action: { ad } for redesign, undo, check, restore, retry, useCard (the ad after the action) and duplicate (the new copy); { options } for headlines; { ids } for variants; { proposal } for qcfix.",
+      "oneOf": [
+        {
+          "$ref": "#/components/schemas/StaticAdResponseDto"
+        },
+        {
+          "$ref": "#/components/schemas/StaticHeadlineOptionsResponseDto"
+        },
+        {
+          "$ref": "#/components/schemas/StaticIdsResponseDto"
+        },
+        {
+          "$ref": "#/components/schemas/StaticQcFixProposalResponseDto"
+        }
+      ]
+    },
+    "StaticReferenceDto": {
+      "type": "object",
+      "description": "A reference ad kept in the swipe file (static_references row).",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Reference id.",
+          "example": "9d8c7b6a-5e4f-4a3b-2c1d-0e9f8a7b6c5d",
+          "format": "uuid"
+        },
+        "brandId": {
+          "type": "string",
+          "description": "Brand it belongs to.",
+          "example": "7a1e0c9b-2d3f-4e5a-8b6c-1d2e3f4a5b6c",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "description": "Name (at most 120 characters).",
+          "example": "Cream card, 3 photos"
+        },
+        "imageUrl": {
+          "type": "string",
+          "description": "Stored copy of the reference image.",
+          "example": "/generated/ref9f8e7d.jpg"
+        },
+        "link": {
+          "type": "string",
+          "description": "Link it came from.",
+          "example": "https://www.facebook.com/ads/library/?id=1234567890",
+          "nullable": true
+        },
+        "note": {
+          "type": "string",
+          "description": "Free note (at most 2000 characters).",
+          "example": "Works best with warm photos.",
+          "nullable": true
+        },
+        "productKind": {
+          "type": "string",
+          "description": "What kind of product it suits; a clone of a very different product gets a fit warning.",
+          "example": "book nook kit",
+          "nullable": true
+        },
+        "spec": {
+          "type": "object",
+          "additionalProperties": true,
+          "nullable": true,
+          "description": "A proven design (StaticCompositeSpecDto) kept as it is by clones; null = a plain reference, designed afresh each time."
+        },
+        "fromAdId": {
+          "type": "string",
+          "description": "The ad it was saved from.",
+          "example": null,
+          "format": "uuid",
+          "nullable": true
+        },
+        "uses": {
+          "type": "integer",
+          "description": "How many clones used it.",
+          "example": 4
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Created at.",
+          "example": "2026-10-01T10:00:00.000Z",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "brandId",
+        "name",
+        "imageUrl",
+        "uses",
+        "createdAt"
+      ]
+    },
+    "StaticReferenceListResponseDto": {
+      "type": "object",
+      "properties": {
+        "references": {
+          "type": "array",
+          "description": "Newest first, at most 200.",
+          "items": {
+            "$ref": "#/components/schemas/StaticReferenceDto"
+          }
+        }
+      },
+      "required": [
+        "references"
+      ]
+    },
+    "StaticReferenceResponseDto": {
+      "type": "object",
+      "properties": {
+        "reference": {
+          "$ref": "#/components/schemas/StaticReferenceDto"
+        }
+      },
+      "required": [
+        "reference"
+      ]
+    },
+    "StaticReferenceCreateDto": {
+      "type": "object",
+      "description": "Give adId or link.",
+      "properties": {
+        "adId": {
+          "type": "string",
+          "description": "Keep the reference of this ad (of the current brand). Takes precedence over link.",
+          "example": "3f6c1a52-8d7e-4b8a-9a51-2c0d7e9b4f11"
+        },
+        "withDesign": {
+          "type": "boolean",
+          "description": "With adId: also keep the ad's design as a proven template.",
+          "example": true
+        },
+        "link": {
+          "type": "string",
+          "description": "Fetch a new reference from this link (http/https): a Meta Ad Library page (opened in headless Chrome, first card) or an image link.",
+          "example": "https://www.facebook.com/ads/library/?id=1234567890"
+        },
+        "name": {
+          "type": "string",
+          "description": "Name (at most 120 characters). Default: \"<ad name> (design)\" / \"Reference of <ad name>\" for adId, \"Reference ad\" for link.",
+          "example": "Cream card, 3 photos"
+        }
+      }
+    },
+    "StaticReferenceUpdateDto": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Reference id.",
+          "example": "9d8c7b6a-5e4f-4a3b-2c1d-0e9f8a7b6c5d"
+        },
+        "name": {
+          "type": "string",
+          "description": "New name; blank ignored, cut to 120 characters.",
+          "example": "Cream card, 3 photos"
+        },
+        "note": {
+          "type": "string",
+          "description": "Note (at most 2000 characters); empty string clears it.",
+          "example": "Works best with warm photos."
+        },
+        "productKind": {
+          "type": "string",
+          "description": "Kind of product it suits (at most 2000 characters); empty string clears it.",
+          "example": "book nook kit"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "StaticResultRowDto": {
+      "type": "object",
+      "description": "One row of an Ads Manager export.",
+      "properties": {
+        "adName": {
+          "type": "string",
+          "description": "Ad name as in Ads Manager.",
+          "example": "Book nook · V2"
+        },
+        "impressions": {
+          "type": "integer",
+          "description": "Impressions.",
+          "example": 5400
+        },
+        "clicks": {
+          "type": "integer",
+          "description": "Link clicks.",
+          "example": 120
+        },
+        "ctr": {
+          "type": "number",
+          "description": "CTR in percent.",
+          "example": 2.22
+        },
+        "spend": {
+          "type": "number",
+          "description": "Amount spent.",
+          "example": 31.5
+        },
+        "results": {
+          "type": "integer",
+          "description": "Results.",
+          "example": 3
+        },
+        "costPerResult": {
+          "type": "number",
+          "description": "Cost per result.",
+          "example": 10.5
+        }
+      },
+      "required": [
+        "adName"
+      ]
+    },
+    "StaticResultsUploadFormDto": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "description": "The CSV exported from Ads Manager at the Ads level (needs an \"Ad name\" column; comma, semicolon or tab separated), at most 20MB. Or an http(s) URL instead of the file: the server downloads it (public hosts only, at most 3 redirects, 30 s).",
+          "oneOf": [
+            {
+              "type": "string",
+              "format": "binary"
+            },
+            {
+              "type": "string",
+              "format": "uri",
+              "description": "An http(s) URL the server downloads (same limits as the file).",
+              "example": "https://example.com/photo.jpg"
+            }
+          ]
+        }
+      },
+      "required": [
+        "file"
+      ]
+    },
+    "StaticResultsAssignDto": {
+      "type": "object",
+      "properties": {
+        "assign": {
+          "type": "array",
+          "description": "Rows matched by hand.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "adId": {
+                "type": "string",
+                "description": "An ad of the current brand; others are skipped.",
+                "example": "3f6c1a52-8d7e-4b8a-9a51-2c0d7e9b4f11"
+              },
+              "rows": {
+                "type": "array",
+                "description": "Rows to put on it (as returned in unmatched).",
+                "items": {
+                  "$ref": "#/components/schemas/StaticResultRowDto"
+                }
+              }
+            },
+            "required": [
+              "adId",
+              "rows"
+            ]
+          }
+        }
+      },
+      "required": [
+        "assign"
+      ]
+    },
+    "StaticResultsResponseDto": {
+      "type": "object",
+      "properties": {
+        "matched": {
+          "type": "integer",
+          "description": "How many ads got results.",
+          "example": 5
+        },
+        "matchedNames": {
+          "type": "array",
+          "description": "Names of those ads.",
+          "items": {
+            "type": "string"
+          },
+          "example": [
+            "Book nook · V2"
+          ]
+        },
+        "unmatched": {
+          "type": "array",
+          "description": "CSV rows no ad matched (at most 100), to match by hand; always empty for the JSON form.",
+          "items": {
+            "$ref": "#/components/schemas/StaticResultRowDto"
+          }
+        }
+      },
+      "required": [
+        "matched",
+        "matchedNames",
+        "unmatched"
+      ]
+    },
+    "StaticShareRequestDto": {
+      "type": "object",
+      "properties": {
+        "ids": {
+          "type": "array",
+          "description": "Ads to share (at most 30 used). Ids not of the current brand are skipped.",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "example": [
+            "3f6c1a52-8d7e-4b8a-9a51-2c0d7e9b4f11"
+          ]
+        },
+        "revoke": {
+          "type": "boolean",
+          "description": "true = unshare these ads (their tokens are cleared).",
+          "example": false
+        }
+      },
+      "required": [
+        "ids"
+      ]
+    },
+    "StaticShareResponseDto": {
+      "type": "object",
+      "properties": {
+        "tokens": {
+          "type": "array",
+          "description": "Share token of each shared ad (24 hex characters). Empty when revoking.",
+          "items": {
+            "type": "string"
+          },
+          "example": [
+            "0123456789abcdef01234567"
+          ]
+        },
+        "path": {
+          "type": "string",
+          "description": "The review page showing them all (/share/static/<token>,<token>…); null when no token.",
+          "example": "/share/static/0123456789abcdef01234567",
+          "nullable": true
+        }
+      },
+      "required": [
+        "tokens",
+        "path"
+      ]
+    },
+    "ShareReviewRequestDto": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "description": "The verdict.",
+          "example": "changes",
+          "enum": [
+            "approved",
+            "changes"
+          ]
+        },
+        "comment": {
+          "type": "string",
+          "description": "What to change; required (non-blank) for \"changes\". Trimmed, cut to 2000 characters.",
+          "example": "Make the headline bigger on the story size."
+        },
+        "by": {
+          "type": "string",
+          "description": "Reviewer name (cut to 80 characters); default \"Reviewer\".",
+          "example": "Linh"
+        }
+      },
+      "required": [
+        "status"
+      ]
+    },
+    "ShareReviewResponseDto": {
+      "type": "object",
+      "properties": {
+        "review": {
+          "$ref": "#/components/schemas/ShareReviewDto"
+        }
+      },
+      "required": [
+        "review"
+      ]
+    }
+  }
+}

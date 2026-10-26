@@ -1,0 +1,59 @@
+import { NextResponse } from 'next/server';
+import { and, asc, eq, notInArray } from 'drizzle-orm';
+import { db } from '@/lib/db';
+import { runs, segments } from '@/lib/db/schema';
+import { currentPriceSheet } from '@/lib/domain/priceSheet';
+import { discardAtReview } from '@/lib/queue/orchestrator';
+import { shotCosts } from '@/lib/queue/shotCosts';
+import { runHome } from '@/lib/social/runHome';
+import { reapStranded } from '@/lib/queue/recover';
+import { notFound, runInBrand } from '@/lib/api/guard';
+
+/** A run in one of these has finished: there is nothing left to stop. */
+const FINISHED = ['ready', 'failed', 'cancelled'];
+
+export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const { id } = await ctx.params;
+  // A run a dead worker left 'running' shows as failed with Retry, even with no worker up (throttled).
+  await reapStranded().catch(() => null);
+
+  const run = await runInBrand(id);
+  if (!run) return notFound('not found');
+
+  const rows = await db
+    .select()
+    .from(segments)
+    .where(eq(segments.runId, id))
+    .orderBy(asc(segments.index));
+
+  // Prices travel with the run so the review can quote a redraw and the
+  // videos from the same figures the server charges.
+  // What each shot has cost and whether it keeps failing the same way (lib/queue/shotCosts.ts).
+  const costs = await shotCosts(id).catch(() => ({}));
+  return NextResponse.json({ run, segments: rows, prices: currentPriceSheet(), costs, home: await runHome(run) });
+}
+
+/** Stop run. Cancellation is cooperative — the worker checks between stages. */
+export async function DELETE(_req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const { id } = await ctx.params;
+  const run = await runInBrand(id);
+  if (!run) return notFound('not found');
+  if (FINISHED.includes(run.status)) {
+    return NextResponse.json(
+      { error: `This run is already ${run.status === 'ready' ? 'finished' : run.status === 'failed' ? 'failed' : 'stopped'} — there is nothing to stop.` },
+      { status: 409 },
+    );
+  }
+  // A run parked at the review has no worker to notice the cancellation, so
+  // it is closed out — and what was spent settled — right here.
+  if (['awaiting_frame_review', 'awaiting_prompt_review'].includes(run.status)) {
+    await discardAtReview(id);
+    return NextResponse.json({ ok: true });
+  }
+  await db
+    .update(runs)
+    .set({ status: 'cancelled', updatedAt: new Date() })
+    // Conditional, so a run that finished meanwhile keeps its own status.
+    .where(and(eq(runs.id, id), notInArray(runs.status, FINISHED)));
+  return NextResponse.json({ ok: true });
+}

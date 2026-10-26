@@ -1,0 +1,1287 @@
+{
+  "tags": [
+    {
+      "name": "Videos",
+      "description": "The video library: rename, delete, download, zip, share and remake finished videos."
+    },
+    {
+      "name": "Templates",
+      "description": "Save a finished video as a reusable template and check whether a template suits a product."
+    }
+  ],
+  "paths": {
+    "/api/videos/{id}": {
+      "delete": {
+        "summary": "Delete a video and free its files",
+        "description": "Deletes the run (its segments, timeline, characters and jobs go with it through foreign-key cascades) and every Social project (social_projects row) made for it. Templates saved from it keep their own copy of the recipe and are not touched. The run must belong to the current brand. The owner may delete any video; a member only the videos they made (runs.created_by); rows with no created_by belong to the owner. Allowed only when the run is resting (status ready, failed, cancelled, awaiting_frame_review or awaiting_prompt_review) and no segment is queued, frame_working or video_working. A run left in draft for more than 15 minutes with no busy segment and no queued or running job is treated as stuck and may be deleted too. A run parked at a review (awaiting_frame_review / awaiting_prompt_review) is first cancelled through the orchestrator so what the vendors already billed is settled on it before it goes. After the answer is sent, the generated files the run mentioned (clips, frames, voice, exports…) that no row of any table still mentions and that are not cache entries are moved from public/generated to .trash/library-<date>/; trash folders older than 7 days are emptied for good.",
+        "operationId": "Videos_delete",
+        "tags": [
+          "Videos"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Run id of the video (runs.id)",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "f3b2c1d0-1a2b-4c3d-8e9f-0a1b2c3d4e5f"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The video was deleted. files is how many generated file names the run mentioned (candidates for the trash, not necessarily all moved).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoDeleteResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member tried to delete a video someone else made. Message: \"Only the owner, or the person who made it, can change or delete this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No run with this id in the current brand (or no brand is configured). Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The video is still being made (not resting and not a stuck draft, or a segment is still working). Message: \"This video is still being made — stop it on its page first, then delete it.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "summary": "Rename a video",
+        "description": "Sets runs.name (and bumps runs.updated_at) and gives every Social project linked to the run the same name. The name has runs of whitespace collapsed to one space, is trimmed and is cut to 140 characters. Other body properties are ignored. The run must belong to the current brand. The owner may rename any video; a member only the videos they made.",
+        "operationId": "Videos_rename",
+        "tags": [
+          "Videos"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Run id of the video (runs.id)",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "f3b2c1d0-1a2b-4c3d-8e9f-0a1b2c3d4e5f"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VideoRenameDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The new name, as stored after cleanup",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoRenameResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The name is missing or empty after trimming (an unparsable body counts as empty). Message: \"Give it a name.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member tried to rename a video someone else made. Message: \"Only the owner, or the person who made it, can change or delete this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No run with this id in the current brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/videos/{id}/download": {
+      "get": {
+        "summary": "Download a video's export",
+        "description": "Streams the video's current export (projects.export_url, a file under public/) as video/mp4, named after the video: content-disposition carries an ASCII fallback name (accents stripped) and the UTF-8 name (RFC 5987), so Vietnamese names are kept. Characters not allowed in file names become spaces and the name is cut to 120 characters (\"video\" when empty). The export is outdated when there is no export, the project or any segment changed after exported_at, or the export speed differs from the project speed. An outdated export is refused with 409 { outdated: true } unless ?any is present; the library then renders it again (POST /api/editor/{id}/export) and asks again. Nothing is written. Responses carry cache-control: no-store.",
+        "operationId": "Videos_download",
+        "tags": [
+          "Videos"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Run id of the video (runs.id)",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "f3b2c1d0-1a2b-4c3d-8e9f-0a1b2c3d4e5f"
+            }
+          },
+          {
+            "name": "any",
+            "in": "query",
+            "required": false,
+            "description": "When present (any value, even empty), the file is sent even when it is outdated. A video that was never exported still answers 409.",
+            "schema": {
+              "type": "string",
+              "example": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The MP4 file of the current export",
+            "headers": {
+              "content-disposition": {
+                "description": "attachment; filename=\"<ascii>\"; filename*=UTF-8''<encoded name>.mp4",
+                "schema": {
+                  "type": "string",
+                  "example": "attachment; filename=\"Ao thun.mp4\"; filename*=UTF-8''%C3%81o%20thun.mp4"
+                }
+              }
+            },
+            "content": {
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No video with this id in the current brand (or no brand is configured). Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Never exported (message \"Not exported yet.\") or the video changed since it was exported and ?any was not sent (message \"The video changed since it was exported.\"). Both carry outdated: true.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoOutdatedResponseDto"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The export URL is not a local file or the file is gone from disk. Message: \"The export file is missing — export it again from the editor.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/videos/{id}/remake": {
+      "get": {
+        "summary": "Get what \"Remake for another product\" starts from",
+        "description": "Reads the latest Social project made for the run and returns its kind, format, reference video, voice, words-on-screen mode, talent and name, so /create can open on the product step with all of it filled in. When the video was saved as a template (social_templates.source_run_id, current brand), templateId is the latest such template, and the caller can start from it with no new analysis. Read-only; nothing is spent. Videos made from a script (the VSL wizard) have no Social project and answer 409.",
+        "operationId": "Videos_remakeSource",
+        "tags": [
+          "Videos"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Run id of the video (runs.id)",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "f3b2c1d0-1a2b-4c3d-8e9f-0a1b2c3d4e5f"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The settings to prefill the remake with",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoRemakeResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No run with this id in the current brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The run has no Social project. Message: \"This video was made from a script, not a reference video — it cannot be remade from here yet.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/videos/share": {
+      "post": {
+        "summary": "Share videos for review, or stop sharing them",
+        "description": "Gives each selected run of the current brand a secret share token (runs.share_token, 24 hex characters) and returns one link showing them all: /share/video/<token>,<token>… (a public page; /api/share/* needs no session). A run that already has a token keeps it, so links sent earlier keep working; tokens come back in the order of ids. With revoke: true the tokens of the selected runs are cleared instead, which breaks every link that showed them; other videos on the same links keep working. Only string ids are kept and at most 30 are used; ids that are not runs of the current brand are skipped silently.",
+        "operationId": "Videos_share",
+        "tags": [
+          "Videos"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VideoShareDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Without revoke: the tokens and the review link (path is null when none of the ids matched). With revoke: how many runs were unshared.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/VideoShareResponseDto"
+                    },
+                    {
+                      "$ref": "#/components/schemas/VideoShareRevokeResponseDto"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "ids is missing, empty or holds no string. Message: \"Pick the videos to share.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No brand is configured. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/videos/variants": {
+      "get": {
+        "summary": "Get the A/B hook test of library videos",
+        "description": "For the library cards: which of the given runs belong to an A/B hook test (runs.variant_group), their letter (A for the original, B, C… for variants) and how many runs the test has. Runs that are in no test are left out of the map. Ids that are not UUIDs are dropped and at most 100 are used; an empty or missing ids answers { variants: {} }. Read-only. Only runs of the current brand are looked up; an id of another brand is left out of the map like a run in no test.",
+        "operationId": "Videos_variants",
+        "tags": [
+          "Videos"
+        ],
+        "parameters": [
+          {
+            "name": "ids",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated run ids (max 100 used)",
+            "schema": {
+              "type": "string",
+              "example": "f3b2c1d0-1a2b-4c3d-8e9f-0a1b2c3d4e5f,0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Test membership per run id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoVariantsResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/videos/zip": {
+      "post": {
+        "summary": "Download the selected videos' exports as a ZIP",
+        "description": "Builds a ZIP (in memory, nothing written to disk) of the current exports of the selected runs of the current brand, named videos-<YYYY-MM-DD>.zip. Each file is named after its video (\"Name.mp4\"); two files with the same name are numbered \"Name (2).mp4\". Videos never exported, whose export file is missing, or whose export is outdated (unless includeOutdated is true) are left out, and their names are listed in the x-skipped header (URI-encoded JSON array). With ratios: true the latest export of each video in each of its other formats (export_versions rows with native = false, e.g. 4:5, 1:1, 16:9) is added too, named \"Name · 4x5.mp4\"; these are added regardless of includeOutdated. Only string ids are kept and at most 50 are used; ids that are not UUIDs or not runs of the brand are ignored.",
+        "operationId": "Videos_zip",
+        "tags": [
+          "Videos"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VideoZipDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The ZIP archive",
+            "headers": {
+              "x-skipped": {
+                "description": "encodeURIComponent(JSON.stringify(names of the videos left out))",
+                "schema": {
+                  "type": "string",
+                  "example": "%5B%22Old%20ad%22%5D"
+                }
+              },
+              "content-disposition": {
+                "description": "attachment; filename=\"videos-<date>.zip\"",
+                "schema": {
+                  "type": "string",
+                  "example": "attachment; filename=\"videos-2026-10-26.zip\""
+                }
+              }
+            },
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "ids is missing, empty or holds no string. Message: \"Pick the videos to download.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No brand is configured. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No file could go in the archive. Message: \"None of these has an up-to-date export. Export them from the editor first.\" skipped lists the names left out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoZipEmptyResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/templates/fit": {
+      "post": {
+        "summary": "Check whether a template suits a product",
+        "description": "Asks Claude (one structured call — billed on the Anthropic API key, or on the Claude plan when the Claude Code backend is signed in) whether a template made for one product suits another: good (same kind of product), stretch (the concept carries but some shots or lines need care) or poor (the template relies on something the product does not have or cannot do). It is a warning only; nothing is written. kind \"image\" looks the template up in static_references (product kind, name, note); any other kind looks it up in social_templates (product kind, example product, description). The template must belong to the current brand. facts is used only when it is a string, cut to 2000 characters. In mock mode, or when the template has nothing to describe it, the answer is { fit: \"good\", note: \"\" } without a model call.",
+        "operationId": "Templates_checkFit",
+        "tags": [
+          "Templates"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TemplateFitDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The verdict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemplateFitResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No brand is configured (message \"No brand configured.\") or productName is empty (message \"Name the product.\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No template (or static reference, for kind image) with this id in the current brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The model call failed; error is its message.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/templates/save": {
+      "post": {
+        "summary": "Save a finished video as a template, in the background",
+        "description": "Starts saving the video of a Social project as a reusable template (social_templates) and answers at once with a template_saves row in status working; the page polls GET /api/templates/save. Checked first, before anything is spent (400 with the reason): the project exists in the current brand and has a run, the run has shots, every shot has its clip, and the run lasts the same as the reference (within 0.1 s, i.e. no shots added or removed). When a save is already working for this project (and is not older than 25 minutes) it is returned with already: true instead of starting another. In the background the save makes Claude calls: one per shot that has no scene image of its own (which reference moment it was drawn from and whether its staging was kept), plus one for what every frame shows of the product and one for the framing of every copied frame — billed on the Anthropic API key, or on the Claude plan when the Claude Code backend is signed in — and extracts frames from the reference video with ffmpeg. When the run has no up-to-date export, an export job is queued for the worker and the preview is filled in when it is done. The new template is stamped with the signed-in user as its maker, its previewFrozenUrl is set to the preview as saved, and the save row becomes done (templateId) or failed (error, cut to 500 characters). name is trimmed and cut to 120 characters, productKind to 200, description to 1000 (empty becomes null).",
+        "operationId": "Templates_save",
+        "tags": [
+          "Templates"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TemplateSaveDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A save is already working for this project; it is returned and nothing new is started.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemplateSaveStartResponseDto"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The save was started; status is working.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemplateSaveStartResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "projectId missing (\"Which video?\"), name empty (\"Give the template a name.\"), or the video cannot be a template: \"Video not found.\", \"Create the video first: a template is saved from a finished video.\", \"The video has no shots.\", \"Every shot needs its clip before the video can be a template.\", \"This video does not follow its reference shot for shot (shots added or removed), so it cannot be a template.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No brand is configured. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "get": {
+        "summary": "Get the latest template save of a video",
+        "description": "Returns the latest template_saves row of the Social project in the current brand: working, done (templateId set) or failed (error set). A save still working after 25 minutes is reported as failed with \"The save was interrupted (the app restarted). Save it again.\" (the row itself is not changed). Answers { save: null } when projectId is missing, no brand is configured, or the project was never saved. Read-only.",
+        "operationId": "Templates_saveStatus",
+        "tags": [
+          "Templates"
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": true,
+            "description": "Social project id (social_projects.id) of the video. When missing the answer is { save: null }, not an error.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The latest save, or null",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemplateSaveStatusResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    }
+  },
+  "schemas": {
+    "VideoDeleteResponseDto": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "description": "Always true",
+          "example": true
+        },
+        "files": {
+          "type": "integer",
+          "description": "How many generated file names the run mentioned; those no other row uses go to the trash after the answer",
+          "example": 42
+        }
+      },
+      "required": [
+        "ok",
+        "files"
+      ]
+    },
+    "VideoRenameDto": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "New name. Whitespace collapsed, trimmed, cut to 140 characters; must not be empty.",
+          "example": "Áo thun summer · v2",
+          "maxLength": 140
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "VideoRenameResponseDto": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "description": "Always true",
+          "example": true
+        },
+        "name": {
+          "type": "string",
+          "description": "The name as stored",
+          "example": "Áo thun summer · v2"
+        }
+      },
+      "required": [
+        "ok",
+        "name"
+      ]
+    },
+    "VideoOutdatedResponseDto": {
+      "type": "object",
+      "properties": {
+        "error": {
+          "type": "string",
+          "description": "\"Not exported yet.\" or \"The video changed since it was exported.\"",
+          "example": "The video changed since it was exported."
+        },
+        "outdated": {
+          "type": "boolean",
+          "description": "Always true: render the video again (POST /api/editor/{id}/export), or ask with ?any",
+          "example": true
+        }
+      },
+      "required": [
+        "error",
+        "outdated"
+      ]
+    },
+    "VideoRemakeResponseDto": {
+      "type": "object",
+      "properties": {
+        "templateId": {
+          "type": "string",
+          "description": "Latest template saved from this video in the brand; null when it was never saved as one",
+          "example": null,
+          "format": "uuid",
+          "nullable": true
+        },
+        "adKind": {
+          "type": "string",
+          "description": "Kind of ad the reference was turned into",
+          "example": "social",
+          "enum": [
+            "social",
+            "ugc",
+            "vsl"
+          ]
+        },
+        "aspectRatio": {
+          "type": "string",
+          "description": "Format of the video",
+          "example": "9:16",
+          "enum": [
+            "9:16",
+            "1:1",
+            "16:9"
+          ]
+        },
+        "referenceVideoUrl": {
+          "type": "string",
+          "description": "The reference video, under public/",
+          "example": "/generated/ref-3f2a9c.mp4"
+        },
+        "sourceUrl": {
+          "type": "string",
+          "description": "The link the reference was downloaded from (Instagram, TikTok…), when it came from a link",
+          "example": "https://www.tiktok.com/@example/video/1234567890",
+          "nullable": true
+        },
+        "voiceId": {
+          "type": "string",
+          "description": "Catalogue voice that read the lines (lib/domain/voices.ts)",
+          "example": "vi-female-warm",
+          "nullable": true
+        },
+        "textMode": {
+          "type": "string",
+          "description": "Words on screen: the reference's text rewritten, captions following the voice, or none",
+          "example": "onscreen",
+          "enum": [
+            "onscreen",
+            "captions",
+            "none"
+          ]
+        },
+        "talent": {
+          "type": "string",
+          "description": "Description of who stands in for the reference's person; null = the default talent",
+          "example": null,
+          "nullable": true
+        },
+        "name": {
+          "type": "string",
+          "description": "Name of the Social project",
+          "example": "Summer hoodie try-on"
+        }
+      },
+      "required": [
+        "templateId",
+        "adKind",
+        "aspectRatio",
+        "referenceVideoUrl",
+        "sourceUrl",
+        "voiceId",
+        "textMode",
+        "talent",
+        "name"
+      ]
+    },
+    "VideoShareDto": {
+      "type": "object",
+      "properties": {
+        "ids": {
+          "type": "array",
+          "description": "Run ids to share (non-strings dropped, at most 30 used)",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "maxItems": 30,
+          "example": [
+            "f3b2c1d0-1a2b-4c3d-8e9f-0a1b2c3d4e5f"
+          ]
+        },
+        "revoke": {
+          "type": "boolean",
+          "description": "When truthy, clear the share tokens of these runs instead",
+          "example": false
+        }
+      },
+      "required": [
+        "ids"
+      ]
+    },
+    "VideoShareResponseDto": {
+      "type": "object",
+      "properties": {
+        "tokens": {
+          "type": "array",
+          "description": "Share token of each matched run, in the order of ids",
+          "items": {
+            "type": "string"
+          },
+          "example": [
+            "a1b2c3d4e5f6a7b8c9d0e1f2"
+          ]
+        },
+        "path": {
+          "type": "string",
+          "description": "Public review page showing them all; null when no id matched",
+          "example": "/share/video/a1b2c3d4e5f6a7b8c9d0e1f2",
+          "nullable": true
+        }
+      },
+      "required": [
+        "tokens",
+        "path"
+      ]
+    },
+    "VideoShareRevokeResponseDto": {
+      "type": "object",
+      "properties": {
+        "revoked": {
+          "type": "integer",
+          "description": "How many runs of the brand had their token cleared",
+          "example": 2
+        }
+      },
+      "required": [
+        "revoked"
+      ]
+    },
+    "VideoVariantDto": {
+      "type": "object",
+      "properties": {
+        "group": {
+          "type": "string",
+          "description": "runs.variant_group: the id of the original run of the test",
+          "example": "f3b2c1d0-1a2b-4c3d-8e9f-0a1b2c3d4e5f",
+          "format": "uuid"
+        },
+        "label": {
+          "type": "string",
+          "description": "Letter of this run in the test (A = the original); \"?\" when unset",
+          "example": "B"
+        },
+        "count": {
+          "type": "integer",
+          "description": "How many runs the test has",
+          "example": 3
+        }
+      },
+      "required": [
+        "group",
+        "label",
+        "count"
+      ]
+    },
+    "VideoVariantsResponseDto": {
+      "type": "object",
+      "properties": {
+        "variants": {
+          "type": "object",
+          "description": "Keyed by run id; runs in no test are absent",
+          "additionalProperties": {
+            "$ref": "#/components/schemas/VideoVariantDto"
+          },
+          "example": {
+            "f3b2c1d0-1a2b-4c3d-8e9f-0a1b2c3d4e5f": {
+              "group": "f3b2c1d0-1a2b-4c3d-8e9f-0a1b2c3d4e5f",
+              "label": "A",
+              "count": 3
+            }
+          }
+        }
+      },
+      "required": [
+        "variants"
+      ]
+    },
+    "VideoZipDto": {
+      "type": "object",
+      "properties": {
+        "ids": {
+          "type": "array",
+          "description": "Run ids to put in (non-strings dropped, at most 50 used)",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "maxItems": 50,
+          "example": [
+            "f3b2c1d0-1a2b-4c3d-8e9f-0a1b2c3d4e5f"
+          ]
+        },
+        "includeOutdated": {
+          "type": "boolean",
+          "description": "Also put in exports made before the video last changed",
+          "example": false
+        },
+        "ratios": {
+          "type": "boolean",
+          "description": "Only true (strictly) adds each video's latest export in its other formats",
+          "example": false
+        }
+      },
+      "required": [
+        "ids"
+      ]
+    },
+    "VideoZipEmptyResponseDto": {
+      "type": "object",
+      "properties": {
+        "error": {
+          "type": "string",
+          "description": "Fixed message",
+          "example": "None of these has an up-to-date export. Export them from the editor first."
+        },
+        "skipped": {
+          "type": "array",
+          "description": "Names of the videos left out",
+          "items": {
+            "type": "string"
+          },
+          "example": [
+            "Old ad"
+          ]
+        }
+      },
+      "required": [
+        "error",
+        "skipped"
+      ]
+    },
+    "TemplateFitDto": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "image = a static ad reference (static_references); anything else, or missing, = a video template (social_templates)",
+          "example": "video",
+          "enum": [
+            "video",
+            "image"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "description": "Id of the template or static reference",
+          "example": "9b2d7e1a-3c4f-4a5b-8d6e-7f8091a2b3c4",
+          "format": "uuid"
+        },
+        "productName": {
+          "type": "string",
+          "description": "The new product; must not be empty after trimming",
+          "example": "Hockey jersey"
+        },
+        "facts": {
+          "type": "string",
+          "description": "Confirmed facts about the product, one per line (used only when a string; cut to 2000 characters)",
+          "example": "Rigid shoulder pads\nNumber printed on the back",
+          "nullable": true
+        }
+      },
+      "required": [
+        "id",
+        "productName"
+      ]
+    },
+    "TemplateFitResponseDto": {
+      "type": "object",
+      "properties": {
+        "fit": {
+          "type": "object",
+          "description": "The model's verdict",
+          "properties": {
+            "fit": {
+              "type": "string",
+              "description": "good = same kind of product; stretch = different but the concept carries; poor = the template shows things this product cannot do or be",
+              "example": "stretch",
+              "enum": [
+                "good",
+                "stretch",
+                "poor"
+              ]
+            },
+            "note": {
+              "type": "string",
+              "description": "One or two sentences: what carries over and what will need changing (empty in mock mode)",
+              "example": "The try-on concept carries, but the twirl shots rely on a flowing skirt."
+            }
+          },
+          "required": [
+            "fit",
+            "note"
+          ]
+        }
+      },
+      "required": [
+        "fit"
+      ]
+    },
+    "TemplateSaveDto": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "description": "Social project (social_projects.id) whose finished video becomes the template",
+          "example": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "description": "Template name; trimmed, cut to 120 characters, must not be empty",
+          "example": "Try-on hoodie",
+          "maxLength": 120
+        },
+        "productKind": {
+          "type": "string",
+          "description": "What kind of product the template suits; trimmed, cut to 200 characters, empty = null",
+          "example": "Loose tops worn by a person",
+          "maxLength": 200,
+          "nullable": true
+        },
+        "description": {
+          "type": "string",
+          "description": "What the template is about; trimmed, cut to 1000 characters, empty = null",
+          "example": "Mirror try-on with three outfit changes.",
+          "maxLength": 1000,
+          "nullable": true
+        }
+      },
+      "required": [
+        "projectId",
+        "name"
+      ]
+    },
+    "TemplateSaveViewDto": {
+      "type": "object",
+      "description": "A template save as the page sees it",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "template_saves.id",
+          "example": "1b4e28ba-2fa1-41d2-883f-0016d3cca427",
+          "format": "uuid"
+        },
+        "projectId": {
+          "type": "string",
+          "description": "Social project the template is saved from",
+          "example": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "description": "Template name given",
+          "example": "Try-on hoodie"
+        },
+        "status": {
+          "type": "string",
+          "description": "working while the background save runs; failed also when it was still working after 25 minutes",
+          "example": "working",
+          "enum": [
+            "working",
+            "done",
+            "failed"
+          ]
+        },
+        "templateId": {
+          "type": "string",
+          "description": "The template made (social_templates.id), set when done",
+          "example": null,
+          "format": "uuid",
+          "nullable": true
+        },
+        "error": {
+          "type": "string",
+          "description": "Why it failed, when failed",
+          "example": null,
+          "nullable": true
+        },
+        "startedAt": {
+          "type": "string",
+          "description": "When the save was started (ISO 8601)",
+          "example": "2026-10-26T09:15:00.000Z",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "name",
+        "status",
+        "templateId",
+        "error",
+        "startedAt"
+      ]
+    },
+    "TemplateSaveStartResponseDto": {
+      "type": "object",
+      "properties": {
+        "save": {
+          "$ref": "#/components/schemas/TemplateSaveViewDto"
+        },
+        "already": {
+          "type": "boolean",
+          "description": "Present (true) only when a save already working was returned instead of a new one",
+          "example": true
+        }
+      },
+      "required": [
+        "save"
+      ]
+    },
+    "TemplateSaveStatusResponseDto": {
+      "type": "object",
+      "properties": {
+        "save": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/TemplateSaveViewDto"
+            }
+          ],
+          "nullable": true,
+          "description": "The latest save of the project; null when there is none"
+        }
+      },
+      "required": [
+        "save"
+      ]
+    }
+  }
+}

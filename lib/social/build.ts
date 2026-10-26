@@ -1,0 +1,706 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { eq } from 'drizzle-orm';
+import { db } from '../db';
+import { characters, runs, segments, socialProjects, socialTemplates } from '../db/schema';
+import * as credits from '../db/credits';
+import { composeAnimationPrompt, composeFramePrompt } from '../domain/compose';
+import { actionWindow, composeReplicaMotion } from './replica';
+import { clipSecondsFor } from '../providers';
+import { framingOfFrames } from './analyze';
+import { freeLengthFor, socialPipeline } from './pipeline';
+import type { OverlayStyle } from '../domain/captions';
+import { currentPriceSheet } from '../domain/priceSheet';
+import { usableGenLengths, RUN_STAGES, type GenLength } from '../domain/types';
+import { run as ffmpeg, frameSize } from '../render/ffmpeg';
+import { localPath, save } from '../storage';
+import { transcribeRunSound } from '../providers/transcribe';
+import { defaultVoiceFor, speakLines } from '../voice/speak';
+import type { PlacedLine, VoiceLine } from '../voice/lines';
+import type { ClonePlan, ReferenceAnalysis, ShotSpecT, SocialPhoto } from './schema';
+import { modelChoiceProblem, normalizeImageChoice, normalizeVideoChoice } from '../providers/catalog';
+import { templateFrameInstruction } from './templateFrame';
+import type { DetectedShot } from './video';
+import { audioCuts, retimeLines, spansFor, type Span } from './timeline';
+import { stampCreator } from '../library/creator';
+
+/**
+ * A Social plan becomes an ordinary run — the editor, speed and export all
+ * work on it unchanged. What differs is where the timing comes from: the
+ * reference video's cuts, not a voiceover. So this writes everything the
+ * voiceover and planning stages would have, and hands the run to the worker
+ * straight into the Images stage, stopping at the frame review.
+ */
+
+/** Optional scenes the planner offered; the user ticks the ones to include. */
+const EXTRA_SCENE_SECONDS = 1.5;
+const CARD_COLOUR = '0x111111';
+
+export interface StoredPlan extends ClonePlan {
+  /** Shots the user removed in the UI. */
+  skipped?: number[];
+  /** Indexes into extraScenes the user chose to include. */
+  includedExtras?: number[];
+}
+
+type Spec = ShotSpecT;
+
+const generated = (m: Spec['method']) => m === 'ai' || m === 'replicate';
+
+/**
+ * The overlay of a shot, in the social caption look. Where the plan still has
+ * the reference's own placement, its measured centre and letter height are
+ * used; a placement changed on the plan page uses the coarse value instead.
+ */
+
+/**
+ * The person in our copied shots that show a face. The copy route recreates
+ * the reference frame, person included, and a clone of an Oodie try-on ad came
+ * back with the creator's own face, hair and tattoos in all 13 frames — a real
+ * person in our ad. A portrait of our own talent is drawn once per run
+ * (lib/queue/identity.ts) and each frame puts her in the reference's pose
+ * (replica.ts talentInstruction).
+ */
+export const TALENT_KEY = 'talent';
+export const DEFAULT_TALENT =
+  'A woman in her late twenties with a friendly, natural everyday look: light makeup, ' +
+  'no visible tattoos, hair and features of her own — a new person, not modelled on anyone real';
+
+/** The frame's format in words for a picture prompt. */
+export function formatWords(aspect: string): string {
+  return aspect === '1:1' ? 'square 1:1' : aspect === '16:9' ? 'horizontal 16:9' : 'vertical 9:16';
+}
+
+export function overlayStyleFor(spec: Spec, info?: ReferenceAnalysis['shots'][number]): OverlayStyle {
+  const position = spec.overlayPosition ?? 'bottom';
+  const size = spec.overlaySize ?? 'medium';
+  return {
+    position,
+    size,
+    look: 'social',
+    ...(info?.textY != null && info.textPosition === position ? { y: info.textY } : {}),
+    ...(info?.textHeight != null && info.textSize === size ? { height: info.textHeight } : {}),
+  };
+}
+
+function genLengthFor(seconds: number, method: Spec['method']): number {
+  if (generated(method)) {
+    const free = freeLengthFor(seconds);
+    if (free !== null) return free;
+  }
+  if (!generated(method)) return Math.max(1, Math.ceil(seconds));
+  for (const l of usableGenLengths()) if (seconds <= l) return l;
+  return usableGenLengths()[usableGenLengths().length - 1];
+}
+
+async function hasAudio(file: string): Promise<boolean> {
+  try {
+    await ffmpeg(['-i', file, '-map', '0:a:0', '-t', '0.1', '-f', 'null', '-']);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function cardFrame(aspect: string): Promise<string> {
+  const { w, h } = frameSize(aspect);
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'social-card-'));
+  try {
+    const png = path.join(dir, 'card.png');
+    await ffmpeg(['-f', 'lavfi', '-i', `color=c=${CARD_COLOUR}:s=${w}x${h}:d=1`, '-frames:v', '1', png]);
+    return (await save({ data: await readFile(png), ext: 'png', key: `social-card|${aspect}|${CARD_COLOUR}` })).url;
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/**
+ * The soundtrack, exactly `seconds` long: the reference video's own audio from
+ * its start (the same video, the same sound), the user's music looped/cut with
+ * a fade, or silence.
+ */
+async function soundtrack(
+  seconds: number,
+  source: 'reference' | 'music' | 'none',
+  referenceUrl: string,
+  musicUrl: string | null,
+  /** Our timeline against the reference's: the reference's sound follows the kept shots. */
+  spans: Span[] | null = null,
+): Promise<string> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'social-audio-'));
+  try {
+    const out = path.join(dir, 'track.m4a');
+    const music = source === 'music' && musicUrl ? localPath(musicUrl) : null;
+    const reference = source === 'reference' ? localPath(referenceUrl) : null;
+    const fadeAt = Math.max(0, seconds - 1).toFixed(2);
+    const silence = ['-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo', '-t', seconds.toFixed(3), '-c:a', 'aac', out];
+    if (reference && (await hasAudio(reference))) {
+      await ffmpeg(referenceTrackArgs(reference, seconds, spans, out));
+    } else if (music) {
+      await ffmpeg(['-stream_loop', '-1', '-i', music, '-t', seconds.toFixed(3), '-af', `afade=t=out:st=${fadeAt}:d=1`, '-c:a', 'aac', '-b:a', '192k', out]);
+    } else {
+      await ffmpeg(silence);
+    }
+    const data = await readFile(out);
+    return (await save({ data, ext: 'm4a', key: `social-audio|${source}|${musicUrl ?? ''}|${seconds.toFixed(3)}|${Date.now()}` })).url;
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/**
+ * ffmpeg arguments for the reference's own sound on our timeline: each kept
+ * shot's stretch of the reference, in order, silence for an extra scene, with
+ * a 15 ms fade at each cut so the joins do not click. Unchanged timeline (or
+ * none given): the reference from its start, padded to our length.
+ */
+export function referenceTrackArgs(reference: string, seconds: number, spans: Span[] | null, out: string): string[] {
+  const total = seconds.toFixed(3);
+  const cuts = spans ? audioCuts(spans) : [];
+  const identity = !spans || spans.every((x) => x.refStart !== null && Math.abs(x.refStart - x.start) < 0.01 && Math.abs((x.refEnd ?? 0) - x.end) < 0.01);
+  if (identity) return ['-y', '-i', reference, '-vn', '-af', `apad=whole_dur=${total}`, '-t', total, '-c:a', 'aac', '-b:a', '192k', out];
+  const chains = cuts.map((c, i) => {
+    const d = c.seconds.toFixed(3);
+    const fade = `afade=t=in:d=0.015,afade=t=out:st=${Math.max(0, c.seconds - 0.015).toFixed(3)}:d=0.015`;
+    return c.refStart === null
+      ? `aevalsrc=0|0:s=44100:d=${d}[c${i}]`
+      : `[0:a]atrim=start=${c.refStart.toFixed(3)}:duration=${d},asetpts=PTS-STARTPTS,aresample=44100,aformat=channel_layouts=stereo,apad=whole_dur=${d},atrim=0:${d},${fade}[c${i}]`;
+  });
+  const graph = `${chains.join(';')};${cuts.map((_, i) => `[c${i}]`).join('')}concat=n=${cuts.length}:v=0:a=1,apad=whole_dur=${total},atrim=0:${total}[out]`;
+  return ['-y', '-i', reference, '-filter_complex', graph, '-map', '[out]', '-c:a', 'aac', '-b:a', '192k', out];
+}
+
+/**
+ * The run's sound: our lines read by the chosen voice on the reference's
+ * marks (audioSource 'voice'), else the soundtrack above. A voice that cannot
+ * be made fails the create with its reason, rather than quietly shipping the
+ * reference's voice naming another product.
+ */
+async function runSound(
+  seconds: number,
+  p: { audioSource: 'reference' | 'music' | 'none' | 'voice'; referenceVideoUrl: string; musicUrl: string | null; voiceLines: VoiceLine[] | null; voiceId: string | null; adKind: string },
+  /** Our timeline against the reference's (createSocialRun); null when it is the reference's own (a template). */
+  spans: Span[] | null = null,
+): Promise<{ audioUrl: string; voice: { placed: PlacedLine[]; voiceId: string; words: { word: string; start: number; end: number }[] } | null }> {
+  if (p.audioSource !== 'voice') {
+    return { audioUrl: await soundtrack(seconds, p.audioSource, p.referenceVideoUrl, p.musicUrl, spans), voice: null };
+  }
+  // On our timeline, none dropped: a line from a skipped shot moves to the next
+  // kept one, the closing lines stay at the end (lib/social/timeline.ts).
+  const lines = spans ? retimeLines(p.voiceLines ?? [], spans, seconds) : (p.voiceLines ?? []).filter((l) => l.start < seconds);
+  if (!lines.some((l) => l.text.trim())) throw new Error('The sound is set to a new voiceover, but it has no lines yet — write them, or pick another sound.');
+  const voiceId = p.voiceId ?? defaultVoiceFor(p.adKind);
+  const { audioUrl, placed, words } = await speakLines({ lines, voiceId, seconds });
+  return { audioUrl, voice: { placed, voiceId, words } };
+}
+
+/** The shots a clone will have, in order: kept reference shots, accepted extras after theirs. */
+export function clonePieces(plan: StoredPlan, detected: DetectedShot[]): { spec: Spec; seconds: number; role: 'hook' | 'body' | 'cta'; refIndex: number | null; refStart: number | null; refEnd: number | null }[] {
+  const skipped = new Set(plan.skipped ?? []);
+  const included = new Set(plan.includedExtras ?? []);
+  const list: { spec: Spec; seconds: number; role: 'hook' | 'body' | 'cta'; refIndex: number | null; refStart: number | null; refEnd: number | null }[] = [];
+  for (const shot of plan.shots) {
+    const ref = detected.find((d) => d.index === shot.refIndex);
+    if (!ref || skipped.has(shot.refIndex)) continue;
+    list.push({ spec: shot, seconds: ref.endS - ref.startS, role: 'body', refIndex: shot.refIndex, refStart: ref.startS, refEnd: ref.endS });
+    plan.extraScenes.forEach((x, i) => {
+      if (included.has(i) && x.afterRefIndex === shot.refIndex) list.push({ spec: x, seconds: EXTRA_SCENE_SECONDS, role: 'body', refIndex: null, refStart: null, refEnd: null });
+    });
+  }
+  if (list.length) list[0].role = 'hook';
+  if (list.length > 1) list[list.length - 1].role = 'cta';
+  return list;
+}
+
+/** Our timeline against the reference's, for a project's current plan: the voice and sound follow it. */
+export function cloneSpans(plan: StoredPlan, detected: DetectedShot[]): { spans: Span[]; total: number } {
+  const spans = spansFor(clonePieces(plan, detected));
+  return { spans, total: spans.length ? spans[spans.length - 1].end : 0 };
+}
+
+export interface CloneEstimate {
+  lines: { key: string; label: string; detail: string; credits: number }[];
+  total: number;
+}
+
+/**
+ * What a clone will cost, the one estimate used everywhere — the wizard shows
+ * it (GET /api/social/:id/estimate) and the run holds it. The person portraits
+ * drawn for a run count as frames.
+ */
+export function estimateClone(plan: StoredPlan, detected: DetectedShot[]): CloneEstimate {
+  const list = clonePieces(plan, detected);
+  const prices = currentPriceSheet();
+  const aiShots = list.filter((s) => generated(s.spec.method));
+  const aiSeconds = aiShots.reduce((n, s) => n + genLengthFor(s.seconds, s.spec.method), 0);
+  const copying = socialPipeline() === 'copy';
+  const frameCount = aiShots.reduce((n, s) => n + (copying && s.spec.method === 'replicate' && s.spec.useEndFrame ? 2 : 1), 0);
+  const characterKey = plan.character && list.some((s) => s.spec.method === 'ai' && s.spec.hasPerson);
+  const talentKey = copying && list.some((s) => s.spec.method === 'replicate' && s.spec.hasPerson);
+  const copyFrames = copying ? aiShots.reduce((n, s) => n + (s.spec.method === 'replicate' ? (s.spec.useEndFrame ? 2 : 1) : 0), 0) : 0;
+  const framesUsd = copyFrames * (prices.replicaImageUsd ?? prices.imageUsd) + (frameCount - copyFrames + (characterKey ? 1 : 0) + (talentKey ? 1 : 0)) * prices.imageUsd;
+  const videosUsd = aiSeconds * prices.videoUsdPerSec;
+  return {
+    lines: [
+      { key: 'frames', label: 'Frames', detail: `${frameCount + (characterKey ? 1 : 0) + (talentKey ? 1 : 0)} frames for ${aiShots.length} shots`, credits: +(framesUsd * prices.markup).toFixed(3) },
+      { key: 'videos', label: 'Videos', detail: `${aiShots.length} clips · ${aiSeconds}s generated`, credits: +(videosUsd * prices.markup).toFixed(3) },
+    ],
+    total: +((framesUsd + videosUsd) * prices.markup).toFixed(3),
+  };
+}
+
+/** The same estimate for a template run (createRunFromTemplate): every shot copied, its own lengths. */
+export function estimateTemplate(template: Pick<typeof socialTemplates.$inferSelect, 'shots'>): CloneEstimate {
+  const prices = currentPriceSheet();
+  const shots = template.shots;
+  const frameCount = shots.reduce((n, s) => n + (s.sceneEndAt != null || s.sceneEndUrl ? 2 : 1), 0) + (shots.some((s) => s.hasPerson) ? 1 : 0);
+  const videoSeconds = shots.reduce((n, s) => n + s.genLength, 0);
+  const framesUsd = frameCount * (prices.replicaImageUsd ?? prices.imageUsd);
+  const videosUsd = videoSeconds * prices.videoUsdPerSec;
+  return {
+    lines: [
+      { key: 'frames', label: 'Frames', detail: `${frameCount} frames for ${shots.length} shots`, credits: +(framesUsd * prices.markup).toFixed(3) },
+      { key: 'videos', label: 'Videos', detail: `${shots.length} clips · ${videoSeconds}s generated`, credits: +(videosUsd * prices.markup).toFixed(3) },
+    ],
+    total: +((framesUsd + videosUsd) * prices.markup).toFixed(3),
+  };
+}
+
+export async function createSocialRun(
+  projectId: string,
+  /** The run's own image and video models (lib/providers/catalog.ts); null = the environment's. */
+  models: { imageProvider?: string | null; videoProvider?: string | null } = {},
+): Promise<{ runId: string }> {
+  const [project] = await db.select().from(socialProjects).where(eq(socialProjects.id, projectId));
+  if (!project) throw new Error('Social project not found');
+  if (project.runId) return { runId: project.runId };
+  const imageProvider = normalizeImageChoice(models.imageProvider);
+  const videoProvider = normalizeVideoChoice(models.videoProvider);
+  const modelProblem = await modelChoiceProblem(imageProvider, videoProvider);
+  if (modelProblem) throw new Error(modelProblem);
+  const plan = project.plan as unknown as StoredPlan | null;
+  const detected = ((project.analysis as { detected?: DetectedShot[] } | null)?.detected ?? []) as DetectedShot[];
+  if (!plan || !detected.length) throw new Error('Analyse the reference video first.');
+  const photos = project.photos as SocialPhoto[];
+
+  // Final shot list: kept reference shots in order, accepted extras after theirs.
+  const list = clonePieces(plan, detected);
+  if (!list.length) throw new Error('Every shot was removed — keep at least one.');
+  const spans = spansFor(list);
+  const total = list.reduce((n, s) => n + s.seconds, 0);
+  const pipeline = socialPipeline();
+  // Only the copy route draws end frames, and with the dearer edit model.
+  const copying = pipeline === 'copy';
+  const characterKey = plan.character && list.some((s) => s.spec.method === 'ai' && s.spec.hasPerson) ? 'model' : null;
+  // A copied shot that shows a face gets our own person, never the reference's.
+  const talentKey = copying && list.some((s) => s.spec.method === 'replicate' && s.spec.hasPerson) ? TALENT_KEY : null;
+  const estimate = estimateClone(plan, detected);
+
+  const detected0 = detected;
+  const analysis = project.analysis as unknown as ReferenceAnalysis | null;
+  // The voice and sound follow our timeline (skipped shots, extra scenes).
+  const { audioUrl, voice } = await runSound(total, project, spans);
+  const card = list.some((s) => s.spec.method === 'text') ? await cardFrame(project.aspectRatio) : null;
+  const stages = Object.fromEntries(RUN_STAGES.map((s) => [s, { state: 'waiting' }])) as Record<string, unknown>;
+  stages.voiceover = { state: 'ready', submitted: 1, ready: 1 };
+  stages.planning = { state: 'ready' };
+
+  const [run] = await db
+    .insert(runs)
+    .values({
+      brandId: project.brandId,
+      name: project.name,
+      script: voice ? voice.placed.map((l) => l.text).filter(Boolean).join(' ') : list.map((s) => s.spec.overlayText).filter(Boolean).join(' · ') || project.productName,
+      characterStyleId: project.styleId,
+      explainerOverride: project.styleId,
+      voiceId: 'social',
+      speed: 1,
+      brief: project.brief,
+      aspectRatio: project.aspectRatio,
+      mode: 'review_prompts',
+      referenceIds: [],
+      imageProvider,
+      videoProvider,
+      // Handed to the worker (approved_plan, below) only once every shot is
+      // written: it claims an approved_plan run at once, and the framing
+      // description runs for a minute before the shots exist — the worker took
+      // a run with no shots and failed it ("every starter frame failed (0 of 0)").
+      status: 'draft',
+      estimate,
+      stages,
+      audioUrl,
+      voiceLines: voice?.placed ?? null,
+      voiceLinesVoiceId: voice?.voiceId ?? null,
+      audioSeconds: total,
+      // Captions follow the voice word by word when the project asks for them.
+      words: project.textMode === 'captions' && voice ? voice.words : [],
+    })
+    .returning({ id: runs.id });
+  await creditMaker(run.id, project.id);
+
+  try {
+  // What the sound says, written down to check it fits this product: the
+  // reference's own voice, or ours (did the AI voice add or drop a word?).
+  // In the background — a missing permission must not stop the clone.
+  if (project.audioSource === 'reference' || project.audioSource === 'voice') void transcribeRunSound(run.id);
+
+  await credits.hold({ brandId: project.brandId, amount: estimate.total, runId: run.id, reason: 'social clone' });
+
+  if (characterKey) {
+    await db.insert(characters).values({ runId: run.id, key: characterKey, description: plan.character! });
+  }
+  if (talentKey) {
+    await db.insert(characters).values({ runId: run.id, key: talentKey, description: project.talent?.trim() || DEFAULT_TALENT });
+  }
+
+  // sameSetAs names a reference shot; the set comes from the first earlier
+  // segment built from it.
+  const keyOfRef = new Map<number, string>();
+  list.forEach((x, i) => {
+    if (x.refIndex !== null && !keyOfRef.has(x.refIndex)) keyOfRef.set(x.refIndex, `shot-${i + 1}`);
+  });
+  const setRefFor = (spec: Spec, index: number) => {
+    const key = spec.sameSetAs != null ? keyOfRef.get(spec.sameSetAs) : undefined;
+    return key && Number(key.slice(5)) - 1 < index ? key : null;
+  };
+
+  // Copy route: each copied frame is drawn the way template frames are —
+  // "image 1 is the photograph to recreate", its framing stated in words —
+  // because told only to "keep the composition", the image model zoomed in.
+  const framings = copying
+    ? await framingOfFrames(
+        list.flatMap((x, i) => {
+          const r = x.refIndex !== null ? detected0.find((d) => d.index === x.refIndex) : undefined;
+          return x.spec.method === 'replicate' && r?.firstFrameUrl
+            ? [{ index: i, frameUrl: r.firstFrameUrl, endFrameUrl: x.spec.useEndFrame ? (r.lastFrameUrl ?? null) : null }]
+            : [];
+        }),
+      ).catch(() => [] as { index: number; framing: string; endFraming: string | null }[])
+    : [];
+
+  let t = 0;
+  for (const [index, { spec, seconds, role, refIndex }] of list.entries()) {
+    const photo = spec.photoIndex !== null ? photos[spec.photoIndex] : undefined;
+    const detail = spec.detailPhotoIndex !== null && spec.detailPhotoIndex !== undefined ? photos[spec.detailPhotoIndex] : undefined;
+    const ref = refIndex !== null ? detected0.find((d) => d.index === refIndex) : undefined;
+    const info = refIndex !== null ? analysis?.shots.find((x) => x.index === refIndex) : undefined;
+    const startS = +t.toFixed(3);
+    const endS = +(t + seconds).toFixed(3);
+    t += seconds;
+    const genLength = genLengthFor(seconds, spec.method) as GenLength;
+    const base = {
+      runId: run.id,
+      index,
+      key: `shot-${index + 1}`,
+      role,
+      startS,
+      endS,
+      text: spec.overlayText || `Shot ${index + 1}`,
+      styleId: project.styleId,
+      genLength,
+      // The reference's on-screen text only when the words on screen are it (not captions, not none).
+      overlayText: project.textMode === 'onscreen' ? spec.overlayText || null : null,
+      overlayStyle: project.textMode === 'onscreen' && spec.overlayText ? overlayStyleFor(spec, info) : null,
+    };
+
+    // The reference's own amount of motion, and whether its camera moves.
+    const motionOf = () =>
+      [
+        info?.motionAmount === 'still' ? 'Almost nothing moves.' : info?.motionAmount === 'subtle' ? 'The movement is small and slow.' : '',
+        spec.motionPrompt || 'A very small natural movement.',
+      ]
+        .filter(Boolean)
+        .join(' ');
+
+    if (spec.method === 'replicate' && pipeline === 'prompt') {
+      // Claude's picture prompt carries the scene; our photos for the shot
+      // carry the product's exact look (logos, patches, lettering). A model
+      // that cannot take references (a proxy) draws from the words alone.
+      // Then Claude's motion prompt from that frame. No style fragment.
+      const picture =
+        spec.framePrompt.trim() ||
+        `${spec.swap} ${plan.product ?? project.productName}. Photorealistic, ${formatWords(project.aspectRatio)}. No on-screen text.`;
+      const motion = motionOf();
+      const cameraFixed = info?.cameraStill ?? false;
+      await db.insert(segments).values({
+        ...base,
+        shotType: spec.hasPerson ? 'character' : 'explainer',
+        productInShot: Boolean(photo),
+        refUrls: [photo?.url, detail?.url].filter((u): u is string => Boolean(u)),
+        fitToShot: true,
+        setRef: setRefFor(spec, index),
+        frameSubject: picture,
+        animationSubject: motion,
+        framePrompt: picture,
+        cameraFixed,
+        animationPrompt: composeReplicaMotion({ subject: motion, genSeconds: clipSecondsFor(videoProvider, genLength), shotSeconds: seconds, cameraFixed, hasPerson: spec.hasPerson }),
+        state: 'planned',
+      });
+    } else if (spec.method === 'replicate' && ref?.firstFrameUrl) {
+      const framing = framings.find((x) => x.index === index);
+      const instruction = templateFrameInstruction(spec.swap, framing?.framing || null);
+      const endInstruction = spec.useEndFrame && ref.lastFrameUrl ? templateFrameInstruction(spec.swap, framing?.endFraming || framing?.framing || null) : null;
+      // The reference's own amount of motion goes into the subject, so a redo
+      // from the editor (which recomposes from the subject) keeps it.
+      const motion = motionOf();
+      const cameraFixed = info?.cameraStill ?? false;
+      await db.insert(segments).values({
+        ...base,
+        shotType: spec.hasPerson ? 'character' : 'explainer',
+        // Drawn with the talent's portrait in place of the reference's person.
+        characterKey: spec.hasPerson ? talentKey : null,
+        productInShot: true,
+        refUrls: [photo?.url, detail?.url].filter((u): u is string => Boolean(u)),
+        sceneUrl: ref.firstFrameUrl,
+        sceneEndUrl: spec.useEndFrame ? (ref.lastFrameUrl ?? null) : null,
+        needsEndFrame: Boolean(spec.useEndFrame && ref.lastFrameUrl),
+        endFramePrompt: endInstruction,
+        frameSubject: instruction,
+        animationSubject: motion,
+        framePrompt: instruction,
+        cameraFixed,
+        // A very short shot keeps only the first seconds of the clip, its action asked for inside them.
+        post: actionWindow(clipSecondsFor(videoProvider, genLength), seconds, spec.hasPerson),
+        animationPrompt: composeReplicaMotion({
+          subject: motion,
+          genSeconds: clipSecondsFor(videoProvider, genLength),
+          shotSeconds: seconds,
+          cameraFixed,
+          hasPerson: spec.hasPerson,
+          used: actionWindow(clipSecondsFor(videoProvider, genLength), seconds, spec.hasPerson),
+        }),
+        state: 'planned',
+      });
+    } else if (spec.method === 'ai' || spec.method === 'replicate') {
+      const who = spec.hasPerson && characterKey ? characterKey : null;
+      await db.insert(segments).values({
+        ...base,
+        shotType: spec.hasPerson ? 'character' : 'explainer',
+        characterKey: who,
+        setRef: setRefFor(spec, index),
+        productInShot: Boolean(photo),
+        refUrls: [photo?.url, detail?.url].filter((u): u is string => Boolean(u)),
+        frameSubject: spec.framePrompt || spec.swap,
+        animationSubject: spec.motionPrompt || 'A very small natural movement.',
+        framePrompt: composeFramePrompt({
+          subject: spec.framePrompt || spec.swap,
+          characterDescription: who ? plan.character : null,
+          styleId: project.styleId,
+        }),
+        animationPrompt: composeAnimationPrompt({
+          subject: spec.motionPrompt || 'A very small natural movement.',
+          styleId: project.styleId,
+          hasPerson: spec.hasPerson,
+        }),
+        state: 'planned',
+      });
+    } else {
+      // A real photo, or the text card: built locally in the Videos stage.
+      const frameUrl = spec.method === 'photo' && photo ? photo.url : card!;
+      await db.insert(segments).values({
+        ...base,
+        shotType: 'explainer',
+        productInShot: spec.method === 'photo',
+        frameUrl,
+        mediaSource: 'reference',
+        photoMove: spec.photoMove ?? 'push-in',
+        frameSubject: spec.method === 'photo' ? `Product photo ${spec.photoIndex}` : 'Text card',
+        animationSubject: spec.photoMove ?? 'push-in',
+        framePrompt: '',
+        animationPrompt: '',
+        state: 'frame_ready',
+      });
+    }
+  }
+
+  // Claimed by the worker as a plan approval: draw the frames, then stop for
+  // the frame review — the voiceover and planning are already done.
+  await db.update(runs).set({ status: 'approved_plan', updatedAt: new Date() }).where(eq(runs.id, run.id));
+  await db
+    .update(socialProjects)
+    .set({ runId: run.id, status: 'created', updatedAt: new Date() })
+    .where(eq(socialProjects.id, projectId));
+  } catch (err) {
+    await dropUnfinishedRun(run.id, project.brandId, err);
+    throw err;
+  }
+  return { runId: run.id };
+}
+
+/**
+ * A run whose creation failed part-way (a segment, a frame of the template's
+ * reference, the credit hold): removed with its hold given back, so no
+ * "draft" is left showing as working for ever. If it cannot be removed it is
+ * marked failed — a failed run can be deleted from the list.
+ */
+export async function dropUnfinishedRun(runId: string, brandId: string, err: unknown): Promise<void> {
+  await credits.release({ brandId, runId, reason: 'creation failed' }).catch(() => {});
+  try {
+    await db.delete(runs).where(eq(runs.id, runId));
+  } catch {
+    await db
+      .update(runs)
+      .set({ status: 'failed', error: 'Not created: ' + (err instanceof Error ? err.message : String(err)), finishedAt: new Date(), updatedAt: new Date() })
+      .where(eq(runs.id, runId))
+      .catch(() => {});
+  }
+}
+
+// ── From a template ─────────────────────────────────────────────────────────
+
+/** A still of the reference video at `atS`: the composition a template shot copies. */
+export async function referenceFrame(videoUrl: string, atS: number): Promise<string> {
+  const file = localPath(videoUrl);
+  if (!file) throw new Error('The template\'s reference video is not on this machine.');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'social-tpl-'));
+  try {
+    const png = path.join(dir, 'f.png');
+    await ffmpeg(['-ss', atS.toFixed(3), '-i', file, '-frames:v', '1', png]);
+    return (await save({ data: await readFile(png), ext: 'png', key: `social-ref-frame|${videoUrl}|${atS.toFixed(3)}` })).url;
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/**
+ * A run from a template and a product: every shot is a copied reference shot
+ * (its frame redrawn from the reference video's frame with our product), with
+ * the template's timing, camera lock, on-screen text and clip edit, and its
+ * instructions as adapted to this product. Stops at the frame review as a
+ * Social run does.
+ */
+export async function createRunFromTemplate(
+  projectId: string,
+  adapted: { product: string; shots: { index: number; view: string; endView: string | null; motion: string; overlayText: string | null }[] },
+  models: { imageProvider?: string | null; videoProvider?: string | null } = {},
+): Promise<{ runId: string }> {
+  const [project] = await db.select().from(socialProjects).where(eq(socialProjects.id, projectId));
+  if (!project) throw new Error('Social project not found');
+  if (project.runId) return { runId: project.runId };
+  if (!project.templateId) throw new Error('This project was not made from a template.');
+  const [template] = await db.select().from(socialTemplates).where(eq(socialTemplates.id, project.templateId));
+  if (!template) throw new Error('Template not found');
+  const imageProvider = normalizeImageChoice(models.imageProvider);
+  const videoProvider = normalizeVideoChoice(models.videoProvider);
+  const modelProblem = await modelChoiceProblem(imageProvider, videoProvider);
+  if (modelProblem) throw new Error(modelProblem);
+
+  // Every angle uploaded; each shot is drawn from the one or two adaptTemplate picked for it.
+  const photos = (project.photos as SocialPhoto[]).map((p) => p.url);
+  const shots = [...template.shots].sort((a, b) => a.index - b.index);
+  const total = shots.reduce((n, s) => Math.max(n, s.endS), 0);
+
+  const estimate = estimateTemplate(template);
+
+  // The project's sound: the template's, with its lines rewritten for this product (lib/social/template.ts).
+  const { audioUrl, voice } = await runSound(total, { ...project, referenceVideoUrl: template.referenceVideoUrl, musicUrl: project.musicUrl ?? template.musicUrl });
+  const stages = Object.fromEntries(RUN_STAGES.map((s) => [s, { state: 'waiting' }])) as Record<string, unknown>;
+  stages.voiceover = { state: 'ready', submitted: 1, ready: 1 };
+  stages.planning = { state: 'ready' };
+
+  const [run] = await db
+    .insert(runs)
+    .values({
+      brandId: project.brandId,
+      name: project.name,
+      script: voice ? voice.placed.map((l) => l.text).filter(Boolean).join(' ') : shots.map((s) => adapted.shots.find((a) => a.index === s.index)?.overlayText).filter(Boolean).join(' · ') || project.productName,
+      characterStyleId: template.styleId,
+      explainerOverride: template.styleId,
+      voiceId: 'social',
+      speed: 1,
+      brief: project.brief,
+      aspectRatio: template.aspectRatio,
+      mode: 'review_prompts',
+      referenceIds: [],
+      imageProvider,
+      videoProvider,
+      // Handed to the worker only once every shot is written (below): it
+      // claims an approved_plan run at once, and drew only the shots already
+      // there — the first of four.
+      status: 'draft',
+      estimate,
+      stages,
+      audioUrl,
+      voiceLines: voice?.placed ?? null,
+      voiceLinesVoiceId: voice?.voiceId ?? null,
+      audioSeconds: total,
+      // Captions follow the voice word by word when the project asks for them.
+      words: project.textMode === 'captions' && voice ? voice.words : [],
+    })
+    .returning({ id: runs.id });
+  await creditMaker(run.id, project.id);
+
+  try {
+  // What the sound says, written down (as in createSocialRun).
+  if (project.audioSource === 'reference' || project.audioSource === 'voice') void transcribeRunSound(run.id);
+
+  await credits.hold({ brandId: project.brandId, amount: estimate.total, runId: run.id, reason: 'social template' });
+  const templateTalent = shots.some((s) => s.hasPerson) ? TALENT_KEY : null;
+  if (templateTalent) {
+    await db.insert(characters).values({ runId: run.id, key: templateTalent, description: project.talent?.trim() || DEFAULT_TALENT });
+  }
+
+  // The framing adaptTemplate rewrote for this product (its part moved: chest
+  // patch, not sleeve), or null to keep the template's.
+  const adaptedFraming = (a: object, key: 'framing' | 'endFraming'): string | null =>
+    key in a && typeof (a as Record<string, unknown>)[key] === 'string' ? ((a as Record<string, string>)[key] || null) : null;
+  const shotPhotos = (a: object) => {
+    const picked = ('photos' in a && Array.isArray(a.photos) ? (a.photos as number[]) : []).map((i) => photos[i]).filter(Boolean);
+    return (picked.length ? picked : photos).slice(0, 2);
+  };
+
+  for (const [i, shot] of shots.entries()) {
+    const a = adapted.shots.find((x) => x.index === shot.index) ?? shot;
+    const seconds = shot.endS - shot.startS;
+    const sceneUrl = shot.sceneUrl || (await referenceFrame(template.referenceVideoUrl, shot.sceneAt));
+    const sceneEndUrl = shot.sceneEndUrl || (shot.sceneEndAt != null ? await referenceFrame(template.referenceVideoUrl, shot.sceneEndAt) : null);
+    const overlayText = 'overlayText' in a ? a.overlayText : shot.overlayText;
+    await db.insert(segments).values({
+      runId: run.id,
+      index: i,
+      key: `shot-${i + 1}`,
+      role: i === 0 ? 'hook' : i === shots.length - 1 ? 'cta' : 'body',
+      startS: shot.startS,
+      endS: shot.endS,
+      text: overlayText || `Shot ${i + 1}`,
+      styleId: template.styleId,
+      genLength: shot.genLength as GenLength,
+      overlayText: project.textMode === 'onscreen' ? overlayText || null : null,
+      overlayStyle: project.textMode === 'onscreen' && overlayText ? shot.overlayStyle : null,
+      shotType: shot.hasPerson ? 'character' : 'explainer',
+      characterKey: shot.hasPerson ? templateTalent : null,
+      productInShot: true,
+      refUrls: shotPhotos(a),
+      sceneUrl,
+      sceneEndUrl,
+      needsEndFrame: Boolean(sceneEndUrl),
+      endFramePrompt: sceneEndUrl ? templateFrameInstruction(a.endView ?? shot.endView ?? a.view, adaptedFraming(a, 'endFraming') ?? shot.endFraming ?? adaptedFraming(a, 'framing') ?? shot.framing) : null,
+      frameSubject: templateFrameInstruction(a.view, adaptedFraming(a, 'framing') ?? shot.framing),
+      framePrompt: templateFrameInstruction(a.view, adaptedFraming(a, 'framing') ?? shot.framing),
+      animationSubject: a.motion,
+      animationPrompt: composeReplicaMotion({ subject: a.motion, genSeconds: clipSecondsFor(videoProvider, shot.genLength), shotSeconds: seconds, cameraFixed: shot.cameraFixed, hasPerson: shot.hasPerson, used: shot.post?.actionInWindow ? shot.post : shot.post ? null : actionWindow(clipSecondsFor(videoProvider, shot.genLength), seconds, shot.hasPerson) }),
+      cameraFixed: shot.cameraFixed,
+      post: shot.post ?? actionWindow(clipSecondsFor(videoProvider, shot.genLength), seconds, shot.hasPerson),
+      state: 'planned',
+    });
+  }
+
+  await db.update(runs).set({ status: 'approved_plan', updatedAt: new Date() }).where(eq(runs.id, run.id));
+  await db
+    .update(socialProjects)
+    .set({ runId: run.id, status: 'created', updatedAt: new Date() })
+    .where(eq(socialProjects.id, projectId));
+  } catch (err) {
+    await dropUnfinishedRun(run.id, project.brandId, err);
+    throw err;
+  }
+  return { runId: run.id };
+}
+
+/** Who made the run: whoever made its project, else the signed-in user. Never throws. */
+async function creditMaker(runId: string, projectId: string): Promise<void> {
+  const [p] = await db.select({ createdBy: socialProjects.createdBy }).from(socialProjects).where(eq(socialProjects.id, projectId)).catch(() => []);
+  if (p?.createdBy) await db.update(runs).set({ createdBy: p.createdBy }).where(eq(runs.id, runId)).catch(() => {});
+  else await stampCreator('run', runId);
+}

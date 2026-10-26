@@ -1,0 +1,1959 @@
+{
+  "tags": [
+    {
+      "name": "Settings",
+      "description": "Owner-only Settings pages: general provider choices, worker/queue status and per-account usage."
+    },
+    {
+      "name": "System",
+      "description": "Status banner shown on every page: missing worker, stuck accounts, plans near their limits, broken proxies."
+    },
+    {
+      "name": "Brand",
+      "description": "The current brand's kit (logo, colours, fonts) used by static ads."
+    },
+    {
+      "name": "Models",
+      "description": "Image and video models a run can pick, with whether each one is usable right now."
+    },
+    {
+      "name": "Pricing",
+      "description": "Server-side cost quote for a Script -> Ads run, computed before anything is generated."
+    },
+    {
+      "name": "References",
+      "description": "The brand's reference image library (product, style, character, explainer), max 3 per kind."
+    }
+  ],
+  "paths": {
+    "/api/settings/general": {
+      "get": {
+        "summary": "List the general settings",
+        "description": "Returns every choice of Settings › General (IMAGE_PROVIDER, VIDEO_PROVIDER, TTS_PROVIDER, CLAUDE_BACKEND, SOCIAL_PIPELINE) with its options, the value in force and where it comes from. Precedence: a value a script put into the process environment that differs from .env.local (\"runtime\") wins; else the value chosen on the page (\"here\", stored in app-settings.json next to the browser profiles folder) when it is one of the options; else the environment / .env.local (\"env\"); else the built-in default (\"default\": MEDIA_PROVIDERS or \"mock\" for the three media settings, \"auto\" for CLAUDE_BACKEND, \"prompt\" for SOCIAL_PIPELINE). Read-only. Owner only.",
+        "operationId": "Settings_getGeneral",
+        "tags": [
+          "Settings"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Every general setting, in page order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsGeneralListResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Choose a value for a general setting",
+        "description": "Writes the choice into app-settings.json (next to the browser profiles folder). A null value removes the page choice so the setting goes back to .env.local / the default. The app and the worker pick the change up on their next read, without a restart. The name must be one of the five settings and the value one of that setting's option values. A missing value is read as the empty string and refused. The change is also refused when, after it, VIDEO_PROVIDER would be anything other than \"mock\" while IMAGE_PROVIDER is \"mock\" (a mock frame cannot be animated). A body that is not JSON is read as {} and fails with \"Unknown setting.\". Returns the full list, as GET does. Owner only.",
+        "operationId": "Settings_updateGeneral",
+        "tags": [
+          "Settings"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsGeneralUpdateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The choice was saved (or removed); every general setting after the change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsGeneralListResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The change was refused. Messages: \"Unknown setting.\" (name is not one of the five), \"\\\"<value>\\\" is not a choice for <label>.\" (value is not one of the options), or \"Video clips need a real image service: choose an image service other than Placeholders first.\" (real video provider with mock images).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/worker": {
+      "get": {
+        "summary": "Show live workers, the queue and the latest jobs",
+        "description": "Read-only view for Settings › Worker. workers: rows of the workers table whose heartbeat (beatAt) is less than 30 seconds old; each worker writes its row every 5 seconds. queue: counts over all brands of runs with status \"queued\", runs with status \"approved\" or \"approved_plan\" (summed), and jobs with status \"queued\" and \"running\". jobs: the 20 most recent rows of the jobs table (all brands, newest createdAt first) joined with the run name, with error cut to 300 characters. Nothing here starts or stops a worker. Owner only.",
+        "operationId": "Settings_getWorker",
+        "tags": [
+          "Settings"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Live workers, queue counts and the latest jobs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsWorkerResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/usage": {
+      "get": {
+        "summary": "Show per-account usage for the last 7 days",
+        "description": "Builds Settings › Usage from usage-daily.json (lib/accounts/usage.ts, kept 90 days). Accounts listed: every Google Flow and ChatGPT browser account (\"browser:<account>\"), every ChatGPT · direct slot (\"codex:<slot>\"), Claude · plan slot 1 and any further slot that has cached usage (\"claude:<slot>\"), every API key row (kind \"key\", unit \"calls\"), plus accounts that were removed but still have counts in the window (label suffixed \" (removed)\"). Plan accounts count jobs started; API keys count successful requests. Refusals are the events of kind rest, strike or needs-login in the account event log over the last 7 days (at most 5000 events read). reading is the last stored credit/percent reading in words; near is true when Flow credits are below 100 or a plan window is at 80 % or more. Side effects: the job starts kept by the account health store are merged into usage-daily.json (a per-account watermark prevents double counting), and today's reading of each account is written once per day from the numbers each service last showed (cached files: no request is sent to Flow, ChatGPT or Claude). Owner only.",
+        "operationId": "Settings_getUsage",
+        "tags": [
+          "Settings"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Days, chart series, one row per account and the summary tiles.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsUsageResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/system": {
+      "get": {
+        "summary": "Get the system status banner",
+        "description": "Polled by the banner at the top of every page (components/SystemStatus.tsx). Lists what would make work sit still without saying so. Issues raised: \"worker\" when no worker heartbeat is newer than 30 s (error when runs/jobs are waiting, warn otherwise); \"<flow account>-blocked\" when a signed-in Flow account waits on a notice (warn while another Flow account can work, error when none can); \"flow-credits\" when the Flow accounts are out of credits (error) or have fewer than 100 left in total (warn); \"chatgpt-blocked\" for the ChatGPT browser account; \"claude-5-hour\" / \"claude-weekly\" when the Claude plan account a call would use first is at its limit (error) or at 90 % or more (warn); \"codex-limit\" when every ChatGPT · direct account is at its limit (error) or every one is at or above 90 % (warn); \"keys-<provider>\" when every API key of a provider is resting, off or refused; \"login-<accountId>\" for each account that needs signing in again (and is not switched off); \"proxy-<id>\" (proxy check failed), \"proxy-own-<id>\" (proxy shows this computer's own IP) and \"proxy-ip-<id>\" (warn, unacknowledged IP change) for proxies assigned to at least one account. waiting is runs with status queued/approved/approved_plan plus jobs with status queued, over all brands. Side effects: at most once a minute it starts a background IP re-check of every proxy assigned to an account (request to the IP check service through each proxy); a signed-in ChatGPT · direct slot with no cached usage file gets its usage fetched once from ChatGPT (no credits spent). Account and plan data otherwise come from cached files.",
+        "operationId": "System_getStatus",
+        "tags": [
+          "System"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Live workers, waiting count, first Flow account credits and the list of issues (empty when all is well).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemStatusResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/brand/kit": {
+      "get": {
+        "summary": "Get the brand kit",
+        "description": "Returns the kit column of the current brand (the oldest brand whose slug is not \"e2e-harness\"). When no brand exists the body is { kit: null } with no brand field. kit is null when the brand has no kit.",
+        "operationId": "Brand_getKit",
+        "tags": [
+          "Brand"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The brand kit and the brand name.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrandKitResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Update the brand kit",
+        "description": "Merges a multipart form into the current brand's kit and saves it in brands.kit. logo: PNG, SVG, WebP or JPEG (checked by MIME type) up to 5MB. headlineFont / bodyFont: a font file whose name ends in .woff2, .woff, .ttf or .otf (checked by file name) up to 8MB; the font name is the file name without its extension. Uploaded files are written under public/generated/ with a content-hash name (the same file is stored once) and referenced by their /generated/... URL. Colour fields primary, secondary, text, card: a \"#rrggbb\" value sets the colour, an empty value removes it, any other value is ignored silently and the old colour is kept. clear (repeatable): \"logo\", \"headlineFont\" or \"bodyFont\" removes that item; it is applied after the uploads, so it wins over a file sent in the same form. Empty file fields are skipped. When nothing is left (no logo, no colour, no font) the kit is set to null. A validation error stops the request before anything is written to the database, but files already accepted earlier in the same form may already be on disk.",
+        "operationId": "Brand_updateKit",
+        "tags": [
+          "Brand"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/BrandKitUpdateFormDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The kit as saved, or null when it ended up empty.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrandKitUpdateResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Messages: \"No brand configured.\" (no brand row), \"bad form\" (body is not a readable form), \"The logo must be a PNG, SVG, WebP or JPEG under 5MB.\", or \"\\\"<file name>\\\" is not a font file (WOFF2, WOFF, TTF, OTF) under 8MB.\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/image-models": {
+      "get": {
+        "summary": "List the image models a run can use",
+        "description": "Options for the wizard's image model picker (lib/providers/catalog.ts), the same list POST /api/runs accepts. Order: \"default\" (the IMAGE_PROVIDER in force from Settings › General / .env.local, always available), the Google Flow models (\"flow:Nano Banana Pro\", \"flow:Nano Banana 2.1\", \"flow:Nano Banana 2 Lite\"), \"chatgpt\" (ChatGPT browser), \"codex\" (ChatGPT · direct) and \"openai\" (OpenAI image API). Flow and ChatGPT browser are available when the Accounts page's last check found them signed in, even with their browser closed (detail then ends with \"browser closed, opens by itself for the job\"); codex when a ChatGPT · direct account is signed in; openai when its API key is configured. Read from local files and settings only; nothing is generated and nothing is paid.",
+        "operationId": "Models_listImage",
+        "tags": [
+          "Models"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The image model options.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelListResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/video-models": {
+      "get": {
+        "summary": "List the video models a run can use",
+        "description": "Options for the wizard's video model picker (lib/providers/catalog.ts), the same list POST /api/runs accepts. Order: \"default\" (the VIDEO_PROVIDER in force, always available), the Google Flow models (\"flow:Veo 3.1 - Fast\", \"flow:Veo 3.1 - Lite\", \"flow:Veo 3.1 - Quality\", \"flow:Omni 1.1 Flash\"), \"grok\" (available when the Grok video key is configured) and \"fal\" (available when a FAL_KEY is configured). Flow is available when its last check found it signed in. Read-only; nothing is generated and nothing is paid.",
+        "operationId": "Models_listVideo",
+        "tags": [
+          "Models"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The video model options.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelListResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/quote": {
+      "post": {
+        "summary": "Quote the cost of a Script -> Ads run",
+        "description": "Server-authoritative estimate shown on the \"Review allowances\" dialog; the client never computes a price. Predicts word timings from the script, speed and the voice's measured words-per-second (an unknown or missing voiceId uses the default rate), segments them at the chosen pace (an unknown or missing pace becomes \"calm\"), then prices four lines from the current price sheet: voiceover (characters sent to TTS), planning (planner estimate), frames (one starter frame per clip plus an end frame for about one segment in ten) and videos (generated seconds). hold is total × 1.15 rounded to 2 decimals (head-room reserved against the balance). With billing off (BILLING is not \"on\", the default) the figures are an estimate of the vendor bill in dollars and nothing is charged. Pure computation: nothing is written, no vendor is called.",
+        "operationId": "Pricing_quoteRun",
+        "tags": [
+          "Pricing"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuoteRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The estimate, the hold and the predicted segmentation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuoteResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Messages: \"script is required\" (script missing, not a string or only spaces, also when the body is not JSON) or \"speed must be between 0 and 3\" (speed missing, not a number, <= 0 or > 3).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/references": {
+      "get": {
+        "summary": "List the brand's reference images",
+        "description": "Returns every row of the references table for the current brand, newest first. When no brand exists the list is empty.",
+        "operationId": "References_list",
+        "tags": [
+          "References"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The reference images of the brand.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferenceListResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Upload a reference image",
+        "description": "Accepts a multipart form with a PNG, JPEG or WebP file up to 12MB and a kind (product, style, character, explainer). At most 3 references per kind and brand. The image is re-encoded with ffmpeg: long edge scaled down to at most 1280 px (never upscaled), transparency flattened onto white, saved as JPEG (quality 3) under public/generated/ with a name hashed from brand, kind, original size and file name (the same upload reuses the same file). A row is inserted into references; label defaults to the file name without its extension (max 120 chars), notes is kept up to 500 chars (empty -> null). These images are attached as base64 to every frame request of a run, which is why they are shrunk. Nothing is paid.",
+        "operationId": "References_upload",
+        "tags": [
+          "References"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/ReferenceUploadFormDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The inserted reference row.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferenceResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Messages: \"No brand configured. Run: npm run seed\", \"file is required\" (also when the form cannot be read), \"kind must be one of product, style, character, explainer\", \"unsupported image type \\\"<type>\\\" — use PNG, JPEG or WebP\", \"image is <n>MB, the limit is 12MB\", \"<kind> already has 3 images — delete one first\", or \"could not read that image: <ffmpeg error>\" (the image could not be decoded or stored).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Edit a reference's label or notes",
+        "description": "Updates notes and/or label of a reference of the current brand. A string notes is trimmed and cut to 2000 characters (empty -> null); a string label is trimmed and cut to 120 characters (empty -> null); a field that is absent or not a string is left unchanged. For a product, notes are its facts (exact label text, colours, logo, what must never change) read by the planner and by the frame and clip checks at check time, so an edit applies to the next check.",
+        "operationId": "References_update",
+        "tags": [
+          "References"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReferenceUpdateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated reference row.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferenceResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Messages: \"no brand\" (no brand row), \"id is required\" (id missing or empty, also when the body is not JSON), or \"Nothing to change.\" (neither notes nor label is a string).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The id is not a UUID, or no reference with this id belongs to the current brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete a reference image",
+        "description": "Deletes the reference row with this id when it belongs to the current brand. The image file on disk is kept: it is content-addressed and a finished run may still point at it.",
+        "operationId": "References_delete",
+        "tags": [
+          "References"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "description": "Id (UUID) of the reference to delete.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f6c2a1e-8b4d-4c1a-9e2f-7a5b6c8d9e01"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The row was deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Messages: \"no brand\" (no brand row) or \"id is required\" (id query parameter missing or empty).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The id is not a UUID, or no reference with this id belongs to the current brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "schemas": {
+    "SettingsGeneralOptionDto": {
+      "type": "object",
+      "required": [
+        "value",
+        "label",
+        "detail"
+      ],
+      "properties": {
+        "value": {
+          "type": "string",
+          "description": "Value stored when this option is chosen.",
+          "example": "flow"
+        },
+        "label": {
+          "type": "string",
+          "description": "Name of the option on the page.",
+          "example": "Google Flow · Nano Banana"
+        },
+        "detail": {
+          "type": "string",
+          "description": "One-line explanation of the option (how it is paid).",
+          "example": "your Google AI plan, in its Chrome window"
+        }
+      }
+    },
+    "SettingsGeneralItemDto": {
+      "type": "object",
+      "required": [
+        "name",
+        "label",
+        "about",
+        "options",
+        "value",
+        "source",
+        "envValue"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Setting name (also its environment variable name).",
+          "example": "IMAGE_PROVIDER",
+          "enum": [
+            "IMAGE_PROVIDER",
+            "VIDEO_PROVIDER",
+            "TTS_PROVIDER",
+            "CLAUDE_BACKEND",
+            "SOCIAL_PIPELINE"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "description": "Setting name on the page.",
+          "example": "Images (default)"
+        },
+        "about": {
+          "type": "string",
+          "description": "What the setting controls.",
+          "example": "Draws frames and stills when a run does not pick its own image model."
+        },
+        "options": {
+          "type": "array",
+          "description": "The values that can be chosen. IMAGE_PROVIDER: flow, codex, chatgpt, openai, fal, mock. VIDEO_PROVIDER: flow, grok, fal, mock. TTS_PROVIDER: elevenlabs, mock. CLAUDE_BACKEND: auto, claude-code, api. SOCIAL_PIPELINE: prompt, copy.",
+          "items": {
+            "$ref": "#/components/schemas/SettingsGeneralOptionDto"
+          }
+        },
+        "value": {
+          "type": "string",
+          "description": "Value in force now. Comes from the environment or the default when source is not \"here\", so it may be a value that is not in options.",
+          "example": "flow"
+        },
+        "source": {
+          "type": "string",
+          "description": "Where the value comes from: \"runtime\" (a script set the environment at run time, differs from .env.local, wins over the page), \"here\" (chosen on the page), \"env\" (.env.local / environment), \"default\" (built-in fallback).",
+          "example": "here",
+          "enum": [
+            "here",
+            "env",
+            "runtime",
+            "default"
+          ]
+        },
+        "envValue": {
+          "type": "string",
+          "description": "The raw environment value, or null when the environment does not set it.",
+          "example": "mock",
+          "nullable": true
+        }
+      }
+    },
+    "SettingsGeneralListResponseDto": {
+      "type": "object",
+      "required": [
+        "settings"
+      ],
+      "properties": {
+        "settings": {
+          "type": "array",
+          "description": "Every general setting, in page order.",
+          "items": {
+            "$ref": "#/components/schemas/SettingsGeneralItemDto"
+          }
+        }
+      }
+    },
+    "SettingsGeneralUpdateDto": {
+      "type": "object",
+      "required": [
+        "name",
+        "value"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Setting to change.",
+          "example": "VIDEO_PROVIDER",
+          "enum": [
+            "IMAGE_PROVIDER",
+            "VIDEO_PROVIDER",
+            "TTS_PROVIDER",
+            "CLAUDE_BACKEND",
+            "SOCIAL_PIPELINE"
+          ]
+        },
+        "value": {
+          "type": "string",
+          "description": "One of the setting's option values, or null to drop the page choice and go back to .env.local / the default. Non-string values are converted with String().",
+          "example": "flow",
+          "nullable": true
+        }
+      }
+    },
+    "SettingsWorkerDto": {
+      "type": "object",
+      "required": [
+        "id",
+        "role",
+        "busyWith",
+        "beatAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Worker id, \"<hostname>:<pid>\".",
+          "example": "DESKTOP-01:12345"
+        },
+        "role": {
+          "type": "string",
+          "description": "Role the worker process registered with.",
+          "example": "worker"
+        },
+        "busyWith": {
+          "type": "string",
+          "description": "What it is working on (\"run <id>\", \"job <id>\"), null when idle.",
+          "example": "run 9b1d2c3e-4f5a-6b7c-8d9e-0f1a2b3c4d5e",
+          "nullable": true
+        },
+        "beatAt": {
+          "type": "string",
+          "description": "Time of its last heartbeat (less than 30 s ago).",
+          "example": "2026-10-26T09:15:04.000Z",
+          "format": "date-time"
+        }
+      }
+    },
+    "SettingsWorkerQueueDto": {
+      "type": "object",
+      "required": [
+        "runsQueued",
+        "runsApproved",
+        "jobsQueued",
+        "jobsRunning"
+      ],
+      "properties": {
+        "runsQueued": {
+          "type": "integer",
+          "description": "Runs with status \"queued\" (all brands).",
+          "example": 2
+        },
+        "runsApproved": {
+          "type": "integer",
+          "description": "Runs with status \"approved\" plus \"approved_plan\" (all brands).",
+          "example": 1
+        },
+        "jobsQueued": {
+          "type": "integer",
+          "description": "Jobs with status \"queued\" (all brands).",
+          "example": 0
+        },
+        "jobsRunning": {
+          "type": "integer",
+          "description": "Jobs with status \"running\" (all brands).",
+          "example": 1
+        }
+      }
+    },
+    "SettingsWorkerJobDto": {
+      "type": "object",
+      "required": [
+        "id",
+        "kind",
+        "status",
+        "error",
+        "runId",
+        "runName",
+        "createdAt",
+        "startedAt",
+        "finishedAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Job id.",
+          "example": "5a7e1c2d-3b4f-4a6e-9c8d-1f2e3a4b5c6d",
+          "format": "uuid"
+        },
+        "kind": {
+          "type": "string",
+          "description": "Job kind.",
+          "example": "create_clip",
+          "enum": [
+            "regenerate_segment",
+            "create_clip",
+            "render_export"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "description": "Job status.",
+          "example": "failed",
+          "enum": [
+            "queued",
+            "running",
+            "done",
+            "failed",
+            "cancelled"
+          ]
+        },
+        "error": {
+          "type": "string",
+          "description": "Vendor or worker error message, cut to 300 characters; null when none.",
+          "example": "Flow refused the prompt.",
+          "nullable": true
+        },
+        "runId": {
+          "type": "string",
+          "description": "Run the job belongs to.",
+          "example": "9b1d2c3e-4f5a-6b7c-8d9e-0f1a2b3c4d5e",
+          "format": "uuid"
+        },
+        "runName": {
+          "type": "string",
+          "description": "Name of that run (left join; null if the run row is missing).",
+          "example": "Spring promo",
+          "nullable": true
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "When the job was queued.",
+          "example": "2026-10-26T09:10:00.000Z",
+          "format": "date-time"
+        },
+        "startedAt": {
+          "type": "string",
+          "description": "When a worker started it.",
+          "example": "2026-10-26T09:10:02.000Z",
+          "format": "date-time",
+          "nullable": true
+        },
+        "finishedAt": {
+          "type": "string",
+          "description": "When it finished.",
+          "example": "2026-10-26T09:12:40.000Z",
+          "format": "date-time",
+          "nullable": true
+        }
+      }
+    },
+    "SettingsWorkerResponseDto": {
+      "type": "object",
+      "required": [
+        "workers",
+        "queue",
+        "jobs"
+      ],
+      "properties": {
+        "workers": {
+          "type": "array",
+          "description": "Workers with a heartbeat in the last 30 seconds. Empty when no worker runs.",
+          "items": {
+            "$ref": "#/components/schemas/SettingsWorkerDto"
+          }
+        },
+        "queue": {
+          "$ref": "#/components/schemas/SettingsWorkerQueueDto"
+        },
+        "jobs": {
+          "type": "array",
+          "description": "The 20 most recent jobs, newest first.",
+          "items": {
+            "$ref": "#/components/schemas/SettingsWorkerJobDto"
+          }
+        }
+      }
+    },
+    "SettingsUsageSeriesDto": {
+      "type": "object",
+      "required": [
+        "id",
+        "label",
+        "values"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Plan account kind of the series.",
+          "example": "flow",
+          "enum": [
+            "flow",
+            "chatgpt",
+            "codex",
+            "claude"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "description": "Series name.",
+          "example": "Google Flow",
+          "enum": [
+            "Google Flow",
+            "ChatGPT · browser",
+            "ChatGPT · direct",
+            "Claude · plan"
+          ]
+        },
+        "values": {
+          "type": "array",
+          "description": "Jobs started per day by all accounts of this kind, aligned with days.",
+          "items": {
+            "type": "integer"
+          },
+          "example": [
+            0,
+            3,
+            5,
+            2,
+            0,
+            8,
+            4
+          ]
+        }
+      }
+    },
+    "SettingsUsageRowDto": {
+      "type": "object",
+      "required": [
+        "id",
+        "label",
+        "kind",
+        "unit",
+        "today",
+        "week",
+        "spark",
+        "refusals",
+        "reading",
+        "near"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Account id: \"browser:<account>\", \"codex:<slot>\", \"claude:<slot>\" or the API key account id (\"key:...\").",
+          "example": "browser:flow-2"
+        },
+        "label": {
+          "type": "string",
+          "description": "Account name. API keys read \"<provider> · <label or ••••last4>\"; removed accounts end with \" (removed)\".",
+          "example": "Google Flow #2"
+        },
+        "kind": {
+          "type": "string",
+          "description": "Account kind.",
+          "example": "flow",
+          "enum": [
+            "flow",
+            "chatgpt",
+            "codex",
+            "claude",
+            "key"
+          ]
+        },
+        "unit": {
+          "type": "string",
+          "description": "\"jobs\" for plan accounts (jobs started), \"calls\" for API keys (successful requests).",
+          "example": "jobs",
+          "enum": [
+            "jobs",
+            "calls"
+          ]
+        },
+        "today": {
+          "type": "integer",
+          "description": "Count for today (local day).",
+          "example": 4
+        },
+        "week": {
+          "type": "integer",
+          "description": "Count over the 7 days.",
+          "example": 22
+        },
+        "spark": {
+          "type": "array",
+          "description": "Count per day, aligned with days.",
+          "items": {
+            "type": "integer"
+          },
+          "example": [
+            0,
+            3,
+            5,
+            2,
+            0,
+            8,
+            4
+          ]
+        },
+        "refusals": {
+          "type": "integer",
+          "description": "Rest, strike and needs-login events of this account in the last 7 days.",
+          "example": 1
+        },
+        "reading": {
+          "type": "string",
+          "description": "Last stored reading in words: \"<n> credits left\" for Flow, \"<n>% week · <n>% 5-hour\" for plan percentages; null when none.",
+          "example": "1,240 credits left",
+          "nullable": true
+        },
+        "near": {
+          "type": "boolean",
+          "description": "True when Flow credits are below 100 or a percentage window is at 80 % or more.",
+          "example": false
+        }
+      }
+    },
+    "SettingsUsageTilesDto": {
+      "type": "object",
+      "required": [
+        "jobsToday",
+        "jobsWeek",
+        "callsWeek",
+        "refusalsWeek",
+        "nearLimit"
+      ],
+      "properties": {
+        "jobsToday": {
+          "type": "integer",
+          "description": "Jobs started today over the plan accounts.",
+          "example": 6
+        },
+        "jobsWeek": {
+          "type": "integer",
+          "description": "Jobs started over 7 days over the plan accounts.",
+          "example": 41
+        },
+        "callsWeek": {
+          "type": "integer",
+          "description": "API key requests over 7 days.",
+          "example": 130
+        },
+        "refusalsWeek": {
+          "type": "integer",
+          "description": "Refusal events over 7 days, all accounts.",
+          "example": 2
+        },
+        "nearLimit": {
+          "type": "integer",
+          "description": "Number of rows with near = true.",
+          "example": 1
+        }
+      }
+    },
+    "SettingsUsageResponseDto": {
+      "type": "object",
+      "required": [
+        "days",
+        "series",
+        "rows",
+        "tiles",
+        "hasHistory"
+      ],
+      "properties": {
+        "days": {
+          "type": "array",
+          "description": "The last 7 local days as YYYY-MM-DD, oldest first.",
+          "items": {
+            "type": "string"
+          },
+          "example": [
+            "2026-10-20",
+            "2026-10-21",
+            "2026-10-22",
+            "2026-10-23",
+            "2026-10-24",
+            "2026-10-25",
+            "2026-10-26"
+          ]
+        },
+        "series": {
+          "type": "array",
+          "description": "Chart series, one per plan account kind (API keys are not stacked: different unit).",
+          "items": {
+            "$ref": "#/components/schemas/SettingsUsageSeriesDto"
+          }
+        },
+        "rows": {
+          "type": "array",
+          "description": "One row per account.",
+          "items": {
+            "$ref": "#/components/schemas/SettingsUsageRowDto"
+          }
+        },
+        "tiles": {
+          "$ref": "#/components/schemas/SettingsUsageTilesDto"
+        },
+        "hasHistory": {
+          "type": "boolean",
+          "description": "False when usage-daily.json has no day recorded yet.",
+          "example": true
+        }
+      }
+    },
+    "SystemWorkerDto": {
+      "type": "object",
+      "required": [
+        "id",
+        "role",
+        "busyWith"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Worker id, \"<hostname>:<pid>\".",
+          "example": "DESKTOP-01:12345"
+        },
+        "role": {
+          "type": "string",
+          "description": "Role the worker registered with.",
+          "example": "worker"
+        },
+        "busyWith": {
+          "type": "string",
+          "description": "What it is working on, null when idle.",
+          "example": "job 5a7e1c2d-3b4f-4a6e-9c8d-1f2e3a4b5c6d",
+          "nullable": true
+        }
+      }
+    },
+    "SystemFlowCreditsDto": {
+      "type": "object",
+      "description": "Credits the first Google Flow account showed when last read.",
+      "required": [
+        "plan",
+        "extra",
+        "at"
+      ],
+      "properties": {
+        "plan": {
+          "type": "number",
+          "description": "The plan's monthly credits left.",
+          "example": 1000,
+          "nullable": true
+        },
+        "extra": {
+          "type": "number",
+          "description": "AI credits used once the plan's run out.",
+          "example": 240,
+          "nullable": true
+        },
+        "resets": {
+          "type": "string",
+          "description": "What the account menu says about when credits renew, when it says.",
+          "example": "Credits renew on 1 Nov",
+          "nullable": true
+        },
+        "at": {
+          "type": "integer",
+          "description": "When it was read, epoch milliseconds.",
+          "example": 1792998000000
+        }
+      }
+    },
+    "SystemIssueDto": {
+      "type": "object",
+      "required": [
+        "key",
+        "level",
+        "text"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "Stable id of the issue: worker, <account>-blocked, flow-credits, chatgpt-blocked, claude-5-hour, claude-weekly, codex-limit, keys-<provider>, login-<accountId>, proxy-<id>, proxy-own-<id>, proxy-ip-<id>.",
+          "example": "worker"
+        },
+        "level": {
+          "type": "string",
+          "description": "\"error\" when work will fail or wait, \"warn\" otherwise.",
+          "example": "error",
+          "enum": [
+            "error",
+            "warn"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "description": "Message shown in the banner.",
+          "example": "No worker is running: 3 items are waiting. Start it in a terminal with npm run worker."
+        },
+        "href": {
+          "type": "string",
+          "description": "Page where it can be fixed. Absent for the worker issue.",
+          "example": "/accounts"
+        }
+      }
+    },
+    "SystemStatusResponseDto": {
+      "type": "object",
+      "required": [
+        "workers",
+        "waiting",
+        "flowCredits",
+        "issues"
+      ],
+      "properties": {
+        "workers": {
+          "type": "array",
+          "description": "Workers with a heartbeat in the last 30 seconds.",
+          "items": {
+            "$ref": "#/components/schemas/SystemWorkerDto"
+          }
+        },
+        "waiting": {
+          "type": "integer",
+          "description": "Runs queued/approved/approved_plan plus jobs queued, all brands.",
+          "example": 3
+        },
+        "flowCredits": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/SystemFlowCreditsDto"
+            }
+          ],
+          "nullable": true,
+          "description": "Credits of the first Flow account, null when never read."
+        },
+        "issues": {
+          "type": "array",
+          "description": "Problems to show; empty when nothing is wrong.",
+          "items": {
+            "$ref": "#/components/schemas/SystemIssueDto"
+          }
+        }
+      }
+    },
+    "BrandKitColorsDto": {
+      "type": "object",
+      "description": "Brand colours, each \"#rrggbb\". Absent when not set.",
+      "properties": {
+        "primary": {
+          "type": "string",
+          "description": "Primary colour.",
+          "example": "#1a73e8"
+        },
+        "secondary": {
+          "type": "string",
+          "description": "Secondary colour.",
+          "example": "#fbbc04"
+        },
+        "text": {
+          "type": "string",
+          "description": "Text colour.",
+          "example": "#202124"
+        },
+        "card": {
+          "type": "string",
+          "description": "Card / background colour.",
+          "example": "#ffffff"
+        }
+      }
+    },
+    "BrandKitFontDto": {
+      "type": "object",
+      "required": [
+        "name",
+        "url"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Font name: the uploaded file name without its extension.",
+          "example": "Inter-Bold"
+        },
+        "url": {
+          "type": "string",
+          "description": "URL of the stored font file.",
+          "example": "/generated/4b1f0c9a7e2d3c5a6b8e9f01.woff2"
+        }
+      }
+    },
+    "BrandKitDto": {
+      "type": "object",
+      "description": "The brand's look for static ads (brands.kit).",
+      "properties": {
+        "logoUrl": {
+          "type": "string",
+          "description": "URL of the stored logo, null when cleared.",
+          "example": "/generated/9c2e1a7b3d4f5e6a7b8c9d0e.png",
+          "nullable": true
+        },
+        "colors": {
+          "$ref": "#/components/schemas/BrandKitColorsDto"
+        },
+        "fonts": {
+          "type": "object",
+          "description": "Headline and body fonts; null when cleared.",
+          "properties": {
+            "headline": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/BrandKitFontDto"
+                }
+              ],
+              "nullable": true
+            },
+            "body": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/BrandKitFontDto"
+                }
+              ],
+              "nullable": true
+            }
+          }
+        }
+      }
+    },
+    "BrandKitResponseDto": {
+      "type": "object",
+      "required": [
+        "kit"
+      ],
+      "properties": {
+        "kit": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/BrandKitDto"
+            }
+          ],
+          "nullable": true,
+          "description": "The kit, null when the brand has none or no brand exists."
+        },
+        "brand": {
+          "type": "string",
+          "description": "Brand name. Absent when no brand exists; \"\" if the row is not found.",
+          "example": "Acme Coffee"
+        }
+      }
+    },
+    "BrandKitUpdateResponseDto": {
+      "type": "object",
+      "required": [
+        "kit"
+      ],
+      "properties": {
+        "kit": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/BrandKitDto"
+            }
+          ],
+          "nullable": true,
+          "description": "The kit as saved, null when nothing is left in it."
+        }
+      }
+    },
+    "BrandKitUpdateFormDto": {
+      "type": "object",
+      "properties": {
+        "logo": {
+          "description": "Logo image: PNG, SVG, WebP or JPEG, up to 5MB. Or an http(s) URL instead of the file: the server downloads it with the same type and size limits (public hosts only, at most 3 redirects, 30 s).",
+          "oneOf": [
+            {
+              "type": "string",
+              "format": "binary"
+            },
+            {
+              "type": "string",
+              "format": "uri",
+              "description": "An http(s) URL the server downloads (same limits as the file).",
+              "example": "https://example.com/photo.jpg"
+            }
+          ]
+        },
+        "headlineFont": {
+          "description": "Headline font file (.woff2, .woff, .ttf, .otf), up to 8MB. Or an http(s) URL instead of the file: the server downloads it with the same type and size limits (public hosts only, at most 3 redirects, 30 s).",
+          "oneOf": [
+            {
+              "type": "string",
+              "format": "binary"
+            },
+            {
+              "type": "string",
+              "format": "uri",
+              "description": "An http(s) URL the server downloads (same limits as the file).",
+              "example": "https://example.com/photo.jpg"
+            }
+          ]
+        },
+        "bodyFont": {
+          "description": "Body font file (.woff2, .woff, .ttf, .otf), up to 8MB. Or an http(s) URL instead of the file: the server downloads it with the same type and size limits (public hosts only, at most 3 redirects, 30 s).",
+          "oneOf": [
+            {
+              "type": "string",
+              "format": "binary"
+            },
+            {
+              "type": "string",
+              "format": "uri",
+              "description": "An http(s) URL the server downloads (same limits as the file).",
+              "example": "https://example.com/photo.jpg"
+            }
+          ]
+        },
+        "primary": {
+          "type": "string",
+          "description": "\"#rrggbb\" sets it, empty removes it, anything else is ignored.",
+          "example": "#1a73e8"
+        },
+        "secondary": {
+          "type": "string",
+          "description": "\"#rrggbb\" sets it, empty removes it, anything else is ignored.",
+          "example": "#fbbc04"
+        },
+        "text": {
+          "type": "string",
+          "description": "\"#rrggbb\" sets it, empty removes it, anything else is ignored.",
+          "example": "#202124"
+        },
+        "card": {
+          "type": "string",
+          "description": "\"#rrggbb\" sets it, empty removes it, anything else is ignored.",
+          "example": "#ffffff"
+        },
+        "clear": {
+          "type": "array",
+          "description": "Items to remove; send the field once per item.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "logo",
+              "headlineFont",
+              "bodyFont"
+            ]
+          },
+          "example": [
+            "logo"
+          ]
+        }
+      }
+    },
+    "ModelOptionDto": {
+      "type": "object",
+      "required": [
+        "id",
+        "label",
+        "detail",
+        "source",
+        "available"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Choice to send as the run's image or video model: \"default\", \"flow:<model>\", \"chatgpt\", \"codex\", \"openai\", \"grok\" or \"fal\".",
+          "example": "flow:Nano Banana Pro"
+        },
+        "label": {
+          "type": "string",
+          "description": "Name in the picker.",
+          "example": "Google Flow · Nano Banana Pro"
+        },
+        "detail": {
+          "type": "string",
+          "description": "How it is paid, speed, and notes such as \"browser closed, opens by itself for the job\". For codex it may include the signed-in account email.",
+          "example": "your Google AI plan · best likeness to reference images · ~40s per frame"
+        },
+        "source": {
+          "type": "string",
+          "description": "\"default\" (setting in force), \"account\" (the user's own plan), \"api\" (API key, billed per use).",
+          "example": "account",
+          "enum": [
+            "default",
+            "account",
+            "api"
+          ]
+        },
+        "available": {
+          "type": "boolean",
+          "description": "Whether it can be picked now.",
+          "example": true
+        },
+        "hint": {
+          "type": "string",
+          "description": "Why it cannot be picked, when it cannot. Present on every non-default option, also when available.",
+          "example": "Google Flow is signed out — sign in on the Accounts page"
+        }
+      }
+    },
+    "ModelListResponseDto": {
+      "type": "object",
+      "required": [
+        "models"
+      ],
+      "properties": {
+        "models": {
+          "type": "array",
+          "description": "The options, \"default\" first.",
+          "items": {
+            "$ref": "#/components/schemas/ModelOptionDto"
+          }
+        }
+      }
+    },
+    "QuoteRequestDto": {
+      "type": "object",
+      "required": [
+        "script",
+        "speed"
+      ],
+      "properties": {
+        "script": {
+          "type": "string",
+          "description": "Voice-over script. Must contain non-space text.",
+          "example": "Tired of cold coffee? Meet the mug that keeps it hot for 6 hours."
+        },
+        "speed": {
+          "type": "number",
+          "description": "Voice speed, greater than 0 and at most 3.",
+          "example": 1
+        },
+        "voiceId": {
+          "type": "string",
+          "description": "Voice id; its measured words per second refines the timing. Unknown ids use the default rate.",
+          "example": "voice_rachel"
+        },
+        "pace": {
+          "type": "string",
+          "description": "Cutting pace; anything else becomes \"calm\". calm: shots of ~4–5s, fewest clips; normal: ~3–4s; fast: ~2–3s, most clips.",
+          "example": "calm",
+          "enum": [
+            "calm",
+            "normal",
+            "fast"
+          ]
+        }
+      }
+    },
+    "QuoteCreditLineDto": {
+      "type": "object",
+      "required": [
+        "key",
+        "label",
+        "detail",
+        "credits"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "Line id.",
+          "example": "videos",
+          "enum": [
+            "voiceover",
+            "planning",
+            "frames",
+            "videos"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "description": "Line name.",
+          "example": "Videos"
+        },
+        "detail": {
+          "type": "string",
+          "description": "How the line was computed.",
+          "example": "12 clips · 96s generated"
+        },
+        "credits": {
+          "type": "number",
+          "description": "Cost of the line (credits with billing on, dollars with it off), 3 decimals.",
+          "example": 4.8
+        }
+      }
+    },
+    "QuoteEstimateDto": {
+      "type": "object",
+      "required": [
+        "lines",
+        "total"
+      ],
+      "properties": {
+        "lines": {
+          "type": "array",
+          "description": "Voiceover, planning, frames, videos.",
+          "items": {
+            "$ref": "#/components/schemas/QuoteCreditLineDto"
+          }
+        },
+        "total": {
+          "type": "number",
+          "description": "Sum of the lines, 3 decimals.",
+          "example": 5.612
+        }
+      }
+    },
+    "QuotePredictedDto": {
+      "type": "object",
+      "required": [
+        "audioSeconds",
+        "segmentCount",
+        "generatedSeconds",
+        "wasteRatio"
+      ],
+      "properties": {
+        "audioSeconds": {
+          "type": "number",
+          "description": "Predicted length of the voice-over, seconds.",
+          "example": 41.3
+        },
+        "segmentCount": {
+          "type": "integer",
+          "description": "Predicted number of segments (clips).",
+          "example": 12
+        },
+        "generatedSeconds": {
+          "type": "number",
+          "description": "Seconds of video that will be generated.",
+          "example": 96
+        },
+        "wasteRatio": {
+          "type": "number",
+          "description": "Share of generated seconds not used on the timeline.",
+          "example": 0.57
+        }
+      }
+    },
+    "QuoteResponseDto": {
+      "type": "object",
+      "required": [
+        "estimate",
+        "billing",
+        "hold",
+        "predicted"
+      ],
+      "properties": {
+        "estimate": {
+          "$ref": "#/components/schemas/QuoteEstimateDto"
+        },
+        "billing": {
+          "type": "boolean",
+          "description": "Whether confirming charges anything (BILLING=on). Off by default: figures are then a dollar estimate of the vendor bill.",
+          "example": false
+        },
+        "hold": {
+          "type": "number",
+          "description": "Amount reserved against the balance: total × 1.15, 2 decimals.",
+          "example": 6.45
+        },
+        "predicted": {
+          "$ref": "#/components/schemas/QuotePredictedDto"
+        }
+      }
+    },
+    "ReferenceDto": {
+      "type": "object",
+      "required": [
+        "id",
+        "brandId",
+        "kind",
+        "url",
+        "label",
+        "notes",
+        "createdAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Reference id.",
+          "example": "3f6c2a1e-8b4d-4c1a-9e2f-7a5b6c8d9e01",
+          "format": "uuid"
+        },
+        "brandId": {
+          "type": "string",
+          "description": "Brand it belongs to.",
+          "example": "0e1d2c3b-4a59-4687-9a6b-5c4d3e2f1a00",
+          "format": "uuid"
+        },
+        "kind": {
+          "type": "string",
+          "description": "Reference category.",
+          "example": "product",
+          "enum": [
+            "product",
+            "style",
+            "character",
+            "explainer"
+          ]
+        },
+        "url": {
+          "type": "string",
+          "description": "URL of the stored JPEG (long edge <= 1280 px).",
+          "example": "/generated/a1b2c3d4e5f6a7b8c9d0e1f2.jpg"
+        },
+        "label": {
+          "type": "string",
+          "description": "Short name; defaults to the uploaded file name without extension.",
+          "example": "Thermo mug front",
+          "nullable": true
+        },
+        "notes": {
+          "type": "string",
+          "description": "Free text; for a product, its facts (label text, colours, what must never change).",
+          "example": "Label reads \"THERMO 6H\" in white on matte black.",
+          "nullable": true
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "When it was uploaded.",
+          "example": "2026-10-25T14:02:11.000Z",
+          "format": "date-time"
+        }
+      }
+    },
+    "ReferenceListResponseDto": {
+      "type": "object",
+      "required": [
+        "references"
+      ],
+      "properties": {
+        "references": {
+          "type": "array",
+          "description": "References of the current brand, newest first.",
+          "items": {
+            "$ref": "#/components/schemas/ReferenceDto"
+          }
+        }
+      }
+    },
+    "ReferenceResponseDto": {
+      "type": "object",
+      "required": [
+        "reference"
+      ],
+      "properties": {
+        "reference": {
+          "$ref": "#/components/schemas/ReferenceDto"
+        }
+      }
+    },
+    "ReferenceUploadFormDto": {
+      "type": "object",
+      "required": [
+        "file",
+        "kind"
+      ],
+      "properties": {
+        "file": {
+          "description": "PNG, JPEG or WebP image, up to 12MB. Or an http(s) URL instead of the file: the server downloads it with the same type and size limits (public hosts only, at most 3 redirects, 30 s).",
+          "oneOf": [
+            {
+              "type": "string",
+              "format": "binary"
+            },
+            {
+              "type": "string",
+              "format": "uri",
+              "description": "An http(s) URL the server downloads (same limits as the file).",
+              "example": "https://example.com/photo.jpg"
+            }
+          ]
+        },
+        "kind": {
+          "type": "string",
+          "description": "Reference category. Max 3 per kind and brand.",
+          "example": "product",
+          "enum": [
+            "product",
+            "style",
+            "character",
+            "explainer"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "description": "Short name, cut to 120 characters. Defaults to the file name without extension.",
+          "example": "Thermo mug front"
+        },
+        "notes": {
+          "type": "string",
+          "description": "Notes, cut to 500 characters on upload.",
+          "example": "Matte black, white logo."
+        }
+      }
+    },
+    "ReferenceUpdateDto": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Reference id (UUID).",
+          "example": "3f6c2a1e-8b4d-4c1a-9e2f-7a5b6c8d9e01",
+          "format": "uuid"
+        },
+        "notes": {
+          "type": "string",
+          "description": "New notes, trimmed, cut to 2000 characters; empty clears them. Omit to keep.",
+          "example": "Label reads \"THERMO 6H\" in white on matte black. Lid is always silver."
+        },
+        "label": {
+          "type": "string",
+          "description": "New label, trimmed, cut to 120 characters; empty clears it. Omit to keep.",
+          "example": "Thermo mug front"
+        }
+      }
+    }
+  }
+}

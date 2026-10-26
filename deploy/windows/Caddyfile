@@ -1,0 +1,50 @@
+# Caddy in front of the app on the Windows VPS.
+#   - HTTPS with a free certificate, renewed by itself (ports 80 and 443 open,
+#     the domain's DNS A record pointing at this VPS).
+#   - Replaces X-Forwarded-For with the caller's real address, so the API
+#     tokens' "only from these addresses" rule can be trusted.
+#   - The app itself listens on 127.0.0.1:3000 only.
+#
+# Put your domain in place of app.example.com (setup.ps1 does it), then:
+#   caddy validate --config C:\caddy\Caddyfile
+#   Restart-Service caddy
+
+{
+	# Where Let's Encrypt writes about expiring certificates.
+	email admin@example.com
+}
+
+app.example.com {
+	encode zstd gzip
+
+	# Uploads of reference videos and .dump files can be large.
+	request_body {
+		max_size 2GB
+	}
+
+	reverse_proxy 127.0.0.1:3000 {
+		# The real caller, never what the caller sent.
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Real-IP {remote_host}
+		# AI Copywriter and MCP answers stream: pass every byte at once.
+		flush_interval -1
+		transport http {
+			read_timeout 30m
+			write_timeout 30m
+		}
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	log {
+		output file C:\caddy\logs\access.log {
+			roll_size 20MiB
+			roll_keep 10
+		}
+	}
+}

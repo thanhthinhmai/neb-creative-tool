@@ -1,0 +1,717 @@
+{
+  "tags": [
+    {
+      "name": "API Tokens",
+      "description": "Tokens for scripts and AI agents (Settings › API tokens), sent as Authorization: Bearer ct_…"
+    }
+  ],
+  "paths": {
+    "/api/settings/tokens": {
+      "get": {
+        "summary": "List API tokens, or one token's requests",
+        "operationId": "ApiTokens_list",
+        "tags": [
+          "API Tokens"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "description": "Without `id`: every API token (api_tokens joined with app_users) with its name, first 9 characters, role, rules, maker, times and today's counts from the request log. The token and its hash are never returned. With `id`: that token's last requests (api_token_requests, newest first, kept 30 days): what proxy.ts did with each (let through, or stopped and why). Owner only, browser session only: an API token gets 403.",
+        "responses": {
+          "200": {
+            "description": "The list, or with id the requests.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiTokenListResponseDto"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ApiTokenRequestsResponseDto"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session cookie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member, or the request used an API token. Members get \"Only the owner can do this.\"; a token gets \"Not with an API token: sign in to the app for this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "With id: not a UUID or no such token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "description": "A token id: return its requests instead of the list.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "With id: how many requests (1–500, default 100).",
+            "schema": {
+              "type": "integer",
+              "example": 100
+            }
+          }
+        ]
+      },
+      "post": {
+        "summary": "Make an API token",
+        "operationId": "ApiTokens_create",
+        "tags": [
+          "API Tokens"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "description": "Makes a token \"ct_\" + 32 random bytes (base64url) for the signed-in owner and stores only its SHA-256, its first 9 characters and when it ends. The answer carries the token itself; it is shown this once and cannot be read again. The token acts as the maker, limited to `role` and never more than the maker's own role at the time of each request; it stops working when it ends, is revoked, or the maker is turned off or removed (within about 15 seconds, at once on revoke). Rules (lib/auth/tokenPolicy.ts, checked by proxy.ts on every request with the token, in this order): allowed addresses (403), requests a minute (429 + Retry-After), may spend — paid operations only (403), paid calls a day (429). Every request is logged. At most 50 tokens. Owner only, browser session only (a token gets 403).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiTokenCreateRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Made. `token` is shown only in this answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiTokenCreateResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing name, role not member/owner, days not 7/30/90/365/null, or a rule out of range (message names it, e.g. \"“nonsense” is not an IP address or range…\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session cookie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member, or the request used an API token. Members get \"Only the owner can do this.\"; a token gets \"Not with an API token: sign in to the app for this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Already 50 tokens: \"At most 50 tokens — revoke one you no longer use.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Revoke an API token",
+        "operationId": "ApiTokens_revoke",
+        "tags": [
+          "API Tokens"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "description": "Deletes the token row and clears the token cache, so requests with it get 401 at once. Owner only, browser session only (a token gets 403).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "description": "Id of the token (from the list).",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "7b0c1e2a-4d5f-4a6b-9c8d-0e1f2a3b4c5d"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Revoked; the remaining tokens.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiTokenRevokeResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session cookie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member, or the request used an API token. Members get \"Only the owner can do this.\"; a token gets \"Not with an API token: sign in to the app for this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a UUID or no such token: \"No such token.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Change a token's name or rules",
+        "operationId": "ApiTokens_update",
+        "tags": [
+          "API Tokens"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "description": "Changes only the fields sent: name and/or the rules. Takes effect on the next request with the token (nothing is cached). Owner only, browser session only (a token gets 403).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiTokenUpdateRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved; the tokens.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiTokenRevokeResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A rule out of range, an empty name, or \"Nothing to change.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session cookie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member, or the request used an API token. Members get \"Only the owner can do this.\"; a token gets \"Not with an API token: sign in to the app for this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a UUID or no such token: \"No such token.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "schemas": {
+    "ApiTokenDto": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "prefix",
+        "role",
+        "username",
+        "createdAt",
+        "lastUsedAt",
+        "expiresAt",
+        "canSpend",
+        "dailyPaidLimit",
+        "alertPaidAt",
+        "rateLimit",
+        "allowIps",
+        "today"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "Token id.",
+          "example": "7b0c1e2a-4d5f-4a6b-9c8d-0e1f2a3b4c5d"
+        },
+        "name": {
+          "type": "string",
+          "description": "Who uses it, as typed when made (max 60 characters).",
+          "example": "Claude agent"
+        },
+        "prefix": {
+          "type": "string",
+          "description": "The first 9 characters of the token, to recognise it.",
+          "example": "ct_Ab12Cd"
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "member",
+            "owner"
+          ],
+          "description": "What the token can do. member: the creative app; owner: also accounts, keys, proxies and settings.",
+          "example": "member"
+        },
+        "username": {
+          "type": "string",
+          "description": "The user who made it; the token acts as this user.",
+          "example": "owner"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "example": "2026-10-26T09:00:00.000Z"
+        },
+        "lastUsedAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true,
+          "description": "Last request with it (updated at most every 5 minutes). null = never used.",
+          "example": null
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true,
+          "description": "When it stops working. null = never.",
+          "example": "2027-01-24T09:00:00.000Z"
+        },
+        "canSpend": {
+          "type": "boolean",
+          "description": "May call the paid operations (marked [Paid] in these docs). false: they answer 403 before the route runs. Default false.",
+          "example": false
+        },
+        "dailyPaidLimit": {
+          "type": "integer",
+          "nullable": true,
+          "minimum": 1,
+          "maximum": 10000,
+          "description": "At most this many paid calls let through per local day; the next answers 429 until midnight. null = no limit.",
+          "example": 20
+        },
+        "alertPaidAt": {
+          "type": "integer",
+          "nullable": true,
+          "minimum": 1,
+          "maximum": 10000,
+          "description": "A notice (kind api-token, Settings › Notifications: Telegram / webhook, at most once an hour) when today's paid calls reach this. null = none.",
+          "example": 10
+        },
+        "rateLimit": {
+          "type": "integer",
+          "enum": [
+            10,
+            30,
+            60,
+            120,
+            300
+          ],
+          "description": "Requests per minute (sliding minute, counted by proxy.ts). Over it: 429 with Retry-After. Default 60.",
+          "example": 60
+        },
+        "allowIps": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "example": []
+        },
+        "today": {
+          "type": "object",
+          "description": "Today (local day) from the request log.",
+          "properties": {
+            "requests": {
+              "type": "integer",
+              "example": 12
+            },
+            "paid": {
+              "type": "integer",
+              "description": "Paid calls let through.",
+              "example": 3
+            },
+            "blocked": {
+              "type": "integer",
+              "description": "Requests stopped by the token rules.",
+              "example": 1
+            }
+          }
+        }
+      }
+    },
+    "ApiTokenListResponseDto": {
+      "type": "object",
+      "required": [
+        "tokens"
+      ],
+      "properties": {
+        "tokens": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ApiTokenDto"
+          }
+        }
+      }
+    },
+    "ApiTokenCreateRequestDto": {
+      "type": "object",
+      "required": [
+        "name",
+        "role"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Who will use it. Trimmed, cut to 60 characters.",
+          "example": "Claude agent"
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "member",
+            "owner"
+          ],
+          "description": "What it can do. Give agents member unless they need accounts or settings.",
+          "example": "member"
+        },
+        "days": {
+          "type": "integer",
+          "nullable": true,
+          "enum": [
+            7,
+            30,
+            90,
+            365,
+            null
+          ],
+          "description": "Ends after this many days; null or left out = never.",
+          "example": 90
+        },
+        "canSpend": {
+          "type": "boolean",
+          "description": "May call the paid operations (marked [Paid] in these docs). false: they answer 403 before the route runs. Default false.",
+          "example": false
+        },
+        "dailyPaidLimit": {
+          "type": "integer",
+          "nullable": true,
+          "minimum": 1,
+          "maximum": 10000,
+          "description": "At most this many paid calls let through per local day; the next answers 429 until midnight. null = no limit.",
+          "example": 20
+        },
+        "alertPaidAt": {
+          "type": "integer",
+          "nullable": true,
+          "minimum": 1,
+          "maximum": 10000,
+          "description": "A notice (kind api-token, Settings › Notifications: Telegram / webhook, at most once an hour) when today's paid calls reach this. null = none.",
+          "example": 10
+        },
+        "rateLimit": {
+          "type": "integer",
+          "enum": [
+            10,
+            30,
+            60,
+            120,
+            300
+          ],
+          "description": "Requests per minute (sliding minute, counted by proxy.ts). Over it: 429 with Retry-After. Default 60.",
+          "example": 60
+        },
+        "allowIps": {
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 20
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Addresses allowed to use the token: IPv4/IPv6 addresses or IPv4 CIDR ranges, as a list or one string separated by spaces, commas or new lines. Empty = any address. The address is the first X-Forwarded-For hop as the server sees it (::1 / 127.0.0.1 for this computer). Reliable only behind a reverse proxy that overwrites X-Forwarded-For with the real address (nginx / Caddy): when the app is reached directly, Next keeps a client-sent X-Forwarded-For, so a caller can fake it.",
+          "example": [
+            "203.0.113.0/24"
+          ]
+        }
+      }
+    },
+    "ApiTokenCreateResponseDto": {
+      "type": "object",
+      "required": [
+        "token",
+        "id",
+        "tokens"
+      ],
+      "properties": {
+        "token": {
+          "type": "string",
+          "description": "The token. Shown only here — store it now.",
+          "example": "ct_FAKEexampleTOKENdoNotUse0000000000000000000"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "example": "7b0c1e2a-4d5f-4a6b-9c8d-0e1f2a3b4c5d"
+        },
+        "tokens": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ApiTokenDto"
+          }
+        }
+      }
+    },
+    "ApiTokenRevokeResponseDto": {
+      "type": "object",
+      "required": [
+        "ok",
+        "tokens"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "enum": [
+            true
+          ],
+          "example": true
+        },
+        "tokens": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ApiTokenDto"
+          }
+        }
+      }
+    },
+    "ApiTokenUpdateRequestDto": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "example": "7b0c1e2a-4d5f-4a6b-9c8d-0e1f2a3b4c5d"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 60,
+          "example": "Claude agent"
+        },
+        "canSpend": {
+          "type": "boolean",
+          "description": "May call the paid operations (marked [Paid] in these docs). false: they answer 403 before the route runs. Default false.",
+          "example": false
+        },
+        "dailyPaidLimit": {
+          "type": "integer",
+          "nullable": true,
+          "minimum": 1,
+          "maximum": 10000,
+          "description": "At most this many paid calls let through per local day; the next answers 429 until midnight. null = no limit.",
+          "example": 20
+        },
+        "alertPaidAt": {
+          "type": "integer",
+          "nullable": true,
+          "minimum": 1,
+          "maximum": 10000,
+          "description": "A notice (kind api-token, Settings › Notifications: Telegram / webhook, at most once an hour) when today's paid calls reach this. null = none.",
+          "example": 10
+        },
+        "rateLimit": {
+          "type": "integer",
+          "enum": [
+            10,
+            30,
+            60,
+            120,
+            300
+          ],
+          "description": "Requests per minute (sliding minute, counted by proxy.ts). Over it: 429 with Retry-After. Default 60.",
+          "example": 60
+        },
+        "allowIps": {
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 20
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Addresses allowed to use the token: IPv4/IPv6 addresses or IPv4 CIDR ranges, as a list or one string separated by spaces, commas or new lines. Empty = any address. The address is the first X-Forwarded-For hop as the server sees it (::1 / 127.0.0.1 for this computer). Reliable only behind a reverse proxy that overwrites X-Forwarded-For with the real address (nginx / Caddy): when the app is reached directly, Next keeps a client-sent X-Forwarded-For, so a caller can fake it.",
+          "example": [
+            "203.0.113.0/24"
+          ]
+        }
+      },
+      "description": "Only the fields sent change."
+    },
+    "ApiTokenRequestDto": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "method": {
+          "type": "string",
+          "example": "POST"
+        },
+        "path": {
+          "type": "string",
+          "example": "/api/runs/0d3c…/approve"
+        },
+        "paid": {
+          "type": "string",
+          "nullable": true,
+          "description": "The documented paid operation, or null.",
+          "example": "/api/runs/{id}/approve"
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "allowed",
+            "replay",
+            "no-spend",
+            "daily-limit",
+            "rate-limit",
+            "ip"
+          ],
+          "description": "What proxy.ts did. allowed = let through to the route (its own answer is not logged). replay = a paid call repeated with a finished Idempotency-Key: answered from the first result, not counted."
+        },
+        "ip": {
+          "type": "string",
+          "nullable": true,
+          "example": "203.0.113.7"
+        }
+      }
+    },
+    "ApiTokenRequestsResponseDto": {
+      "type": "object",
+      "properties": {
+        "requests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ApiTokenRequestDto"
+          }
+        }
+      }
+    }
+  }
+}

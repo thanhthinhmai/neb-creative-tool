@@ -1,0 +1,2399 @@
+{
+  "tags": [
+    {
+      "name": "Editor",
+      "description": "The video editor of a run: state, caption/music/speed autosave, spare clips (generated or uploaded) and export."
+    },
+    {
+      "name": "Segments",
+      "description": "Single shots of a run: edit prompts and text, regenerate (paid), replace, edit, restore, check and cancel."
+    }
+  ],
+  "paths": {
+    "/api/editor/{runId}": {
+      "get": {
+        "summary": "Load everything the editor needs for a run",
+        "description": "Reads the run (runs), its segments ordered by index, its clip assets newest first (clip_assets), its characters and its editor project (projects). When the run has no project row yet (it never reached \"Building Editor\"), one is inserted with the first caption preset (\"Big White Pop\") and no headline, so the editor still opens, empty; two first opens at once insert one row (projects_run_uidx) and the other reads it. Also returns the current price sheet (the same figures the server charges from, so the editor can price an operation), the cost so far of each shot (lib/queue/shotCosts.ts; {} when that computation fails), where \"back\" goes (Social project or Script → Ads) and waitingForWorker: true when a job of this run has been queued for more than 15 seconds, which means no worker process (npm run worker) is picking jobs up. Nothing is generated.",
+        "operationId": "Editor_get",
+        "tags": [
+          "Editor"
+        ],
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "description": "Id (uuid) of the run whose editor is used.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c2b9e-5a7d-4e21-9c1a-8b2d6f0e4a11"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The editor state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorStateResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session or an invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found: the runId is not a UUID, no run has this id, or the run belongs to another brand (answered the same, so ids cannot be probed). Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unhandled error, for example a configured model has no price in lib/domain/priceSheet.ts or PRICE_MARKUP is not a positive number. Next.js default error response, not JSON."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "summary": "Autosave caption style, headline, music URL or speed",
+        "description": "Updates the run's editor project (projects) and always sets updatedAt, which makes an existing export count as outdated (\"captions, music or speed changed since\"). Nothing generates. captionStyle, when present and not null, must be a full caption style: font, treatment, animation and case from the lists in lib/domain/captions.ts, fill/outline/background each \"#RRGGBB\", \"#RRGGBBAA\", \"transparent\" or \"\", and opacity a number from 0 to 1; only those fields are stored. headline, when the key is present, is stored as the renderer reads it: { text } trimmed and capped at 80 characters, or null when text is missing, not a string or empty. musicUrl, when the key is present, must be null (removes the music) or a file of ours, \"/generated/<file>\" (the only kind the renderer mixes; upload a track with POST /api/editor/{runId}/music). speed, when the key is present, must be one of 1, 1.1, 1.15, 1.2, 1.25, 1.3, 1.5. Other keys are ignored; a body with none of these keys is refused (\"Nothing to change.\"). The whole body is checked before anything is written.",
+        "operationId": "Editor_updateProject",
+        "tags": [
+          "Editor"
+        ],
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "description": "Id (uuid) of the run whose editor is used.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c2b9e-5a7d-4e21-9c1a-8b2d6f0e4a11"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditorProjectUpdateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorProjectResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is not a JSON object (message \"bad body\"), captionStyle is not a valid style (messages like \"captionStyle.font must be one of Poppins, Montserrat, Inter, Anton, Bebas Neue\", \"captionStyle.fill must be a colour like #FFFFFF or \"transparent\"\", \"captionStyle.opacity must be a number from 0 to 1\", \"captionStyle must be an object\"), musicUrl is not null or a /generated/ file (message \"musicUrl must be null or a /generated/… file (upload with POST …/music)\"), speed is not allowed (message \"speed must be one of 1, 1.1, 1.15, 1.2, 1.25, 1.3, 1.5\"), or none of the keys is present (message \"Nothing to change.\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session or an invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found: the runId is not a UUID, no run has this id, or the run belongs to another brand (answered the same, so ids cannot be probed) (message \"not found\"), or the run has no project row because the editor was never opened (message \"no project for run\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/editor/{runId}/clips": {
+      "post": {
+        "summary": "Generate a new spare clip (paid)",
+        "description": "\"New clip\": charges, inserts a clip_assets row in state \"queued\" (label = the first 60 characters of the description, or \"New clip\") and a jobs row of kind \"create_clip\", then returns 202 straight away. The worker draws the starter frame and makes the video and fills in the asset; the clip is not on the timeline until it is put into a slot with POST /api/segments/{id}/generate action \"replace\". Price: (one image + genLength × video price per second + the prompt-writing estimate when writePrompts is true) × markup. Paid generation: the worker calls outside image/video vendors (fal, Google Flow/Veo, OpenAI/ChatGPT, Grok, depending on the run's models) and an LLM, which costs money or plan credits. Billing rule: a paid job that has started is never sent again to another account; only refusals before the job runs rotate to another account, and an error after submission fails the job instead of resending it. Credits are charged up front (vendor price × PRICE_MARKUP) only when BILLING=on; with billing off the same figure is still computed and returned as an estimate. If the job dies before any vendor call (jobs.vendorCalls = 0), or is cancelled before that, the charge is refunded; once a vendor call has been made it stands. Validation: description is required unless writePrompts is false; genLength must be one of the lengths the configured video vendor can produce (3, 4, 5, 8 seconds, without those under NEXT_PUBLIC_MIN_GEN_LENGTH); styleId, when given, must be a known style. The run is checked first: nothing is charged for a run that is not found.",
+        "operationId": "Editor_createClip",
+        "tags": [
+          "Editor"
+        ],
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "description": "Id (uuid) of the run whose editor is used.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c2b9e-5a7d-4e21-9c1a-8b2d6f0e4a11"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditorCreateClipDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Charged and queued. Poll GET /api/editor/{runId} to follow the asset's state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorCreateClipResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed. Messages: \"Describe the clip you want.\", \"length must be one of 3, 4, 5, 8 seconds\" (the usable lengths), \"unknown style \\\"<styleId>\\\"\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session or an invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Billing is on and the brand's balance is too low. Message: \"Insufficient credits: need 1.25, have 0.40\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found: the runId is not a UUID, no run has this id, or the run belongs to another brand (answered the same, so ids cannot be probed). Message: \"Run not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Any other, unexpected error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/editor/{runId}/clips/upload": {
+      "post": {
+        "summary": "Upload your own clip as a spare asset",
+        "description": "Stores an uploaded video (b-roll, product demo, screen recording) as a clip asset next to the generated ones; it goes onto the timeline the same way, with the free \"replace\" action. Free: nothing is generated. Accepted types: video/mp4, video/quicktime, video/webm, up to 200MB. The file is content-addressed (sha256) and saved under public/generated/, so the same file uploaded twice is stored once. ffmpeg must read a duration greater than 0, otherwise the copy written by this upload is deleted and 400 is returned. A still at 0.1s (or half the duration) scaled to 720px wide is saved as the thumbnail; when that fails frameUrl stays null. Inserts a clip_assets row with state \"ready\", label = the file name without extension (max 80 chars, \"Uploaded clip\" when empty), empty prompts and genLength = the rounded duration (min 1), which is only a label: the renderer trims or holds and crops every clip to its segment.",
+        "operationId": "Editor_uploadClip",
+        "tags": [
+          "Editor"
+        ],
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "description": "Id (uuid) of the run whose editor is used.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c2b9e-5a7d-4e21-9c1a-8b2d6f0e4a11"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "description": "The video. MP4, MOV or WebM, at most 200MB. Or an http(s) URL instead of the file: the server downloads it with the same type and size limits (public hosts only, at most 3 redirects, 30 s).",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "format": "binary"
+                      },
+                      {
+                        "type": "string",
+                        "format": "uri",
+                        "description": "An http(s) URL the server downloads (same limits as the file).",
+                        "example": "https://example.com/photo.jpg"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The stored asset.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorClipUploadResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Messages: \"file is required\", \"unsupported video type \\\"<type>\\\" — use MP4, MOV or WebM\", \"video is 250MB, the limit is 200MB\", \"That file could not be read as video.\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session or an invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found: the runId is not a UUID, no run has this id, or the run belongs to another brand (answered the same, so ids cannot be probed). Checked before the file is read or saved. Message: \"Run not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/editor/{runId}/export": {
+      "post": {
+        "summary": "Queue a render of the finished video",
+        "description": "Inserts a jobs row of kind \"render_export\" (chargedCredits 0) and returns 202. Free: rendering is local ffmpeg, no vendor is called, but it runs on the worker because it is slow. The worker renders the run with its clips, captions, headline, music and speed and writes the file under public/generated/, then sets projects.exportUrl, exportSpeed and exportedAt. upscale: true sharpens with Real-ESRGAN and is refused when it is not installed on this machine. A missing or non-JSON body means upscale false.",
+        "operationId": "Editor_export",
+        "tags": [
+          "Editor"
+        ],
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "description": "Id (uuid) of the run whose editor is used.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c2b9e-5a7d-4e21-9c1a-8b2d6f0e4a11"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditorExportRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Queued. Poll GET /api/editor/{runId}/export.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorExportQueuedResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session or an invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found: the runId is not a UUID, no run has this id, or the run belongs to another brand (answered the same, so ids cannot be probed). Message: \"Run not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The run is not ready to export, or this machine cannot do what was asked. Messages: \"This run has no audio master yet.\", \"Upscaling is not installed on this machine: run npm run upscaler:setup\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Any other, unexpected error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "get": {
+        "summary": "Get the state of the latest export",
+        "description": "Reads the latest \"render_export\" job of the run, its project and the latest segments.updatedAt. Says whether the exported file still shows the video as it is: outdated is true with a reason when there is no export, the export predates exportedAt tracking, a segment changed after exportedAt, the project changed after it, or the chosen speed differs from the speed it was rendered at. Also says whether upscaling (Real-ESRGAN) is installed. Read only. A run that is not found answers 404; a run that was never exported answers status \"none\".",
+        "operationId": "Editor_getExport",
+        "tags": [
+          "Editor"
+        ],
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "description": "Id (uuid) of the run whose editor is used.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c2b9e-5a7d-4e21-9c1a-8b2d6f0e4a11"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The export state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorExportStatusDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session or an invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found: the runId is not a UUID, no run has this id, or the run belongs to another brand (answered the same, so ids cannot be probed). Message: \"Run not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/editor/{runId}/music": {
+      "post": {
+        "summary": "Set or replace the music bed",
+        "description": "Uploads a music track that the export mixes under the video's own sound (normalised to -14 LUFS, faded in and out, ducked while the voice speaks). Use music you have the rights to. Nothing generates; export again to hear it in the file. Accepted types: audio/mpeg, audio/mp4, audio/x-m4a, audio/wav, audio/x-wav, audio/aac, up to 30MB. The run and its editor project are checked first; only then is the file read, checked and saved (content-addressed, under public/generated/), so nothing is stored for a video that is not there. Sets projects.musicUrl, musicVolume (volume clamped to 0-1; 0.2 when missing or not a number) and updatedAt.",
+        "operationId": "Editor_setMusic",
+        "tags": [
+          "Editor"
+        ],
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "description": "Id (uuid) of the run whose editor is used.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c2b9e-5a7d-4e21-9c1a-8b2d6f0e4a11"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "music"
+                ],
+                "properties": {
+                  "music": {
+                    "description": "The audio file. MP3, M4A, WAV or AAC, at most 30MB. Or an http(s) URL instead of the file: the server downloads it with the same type and size limits (public hosts only, at most 3 redirects, 30 s).",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "format": "binary"
+                      },
+                      {
+                        "type": "string",
+                        "format": "uri",
+                        "description": "An http(s) URL the server downloads (same limits as the file).",
+                        "example": "https://example.com/photo.jpg"
+                      }
+                    ]
+                  },
+                  "volume": {
+                    "type": "string",
+                    "description": "Level under the video's sound, 0-1, sent as a form field. Clamped; 0.2 when missing or not a number.",
+                    "example": "0.25"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorProjectResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Messages: \"No file.\", \"Unsupported audio \\\"<type>\\\" — use MP3, M4A or WAV.\", \"Over 30MB.\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session or an invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found: the runId is not a UUID, no run has this id, or the run belongs to another brand (answered the same, so ids cannot be probed), or the run has no editor project yet (open GET /api/editor/{runId} first). Message: \"This video has no editor yet.\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "summary": "Change the music level",
+        "description": "Sets projects.musicVolume to volume clamped to 0-1 and touches updatedAt. Does not check that a track is set. Nothing generates.",
+        "operationId": "Editor_setMusicVolume",
+        "tags": [
+          "Editor"
+        ],
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "description": "Id (uuid) of the run whose editor is used.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c2b9e-5a7d-4e21-9c1a-8b2d6f0e4a11"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditorMusicVolumeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorProjectResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "volume is missing or not a finite number. Message: \"volume 0-1\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session or an invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found: the runId is not a UUID, no run has this id, or the run belongs to another brand (answered the same, so ids cannot be probed), or the run has no editor project yet (open GET /api/editor/{runId} first). Message: \"This video has no editor yet.\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "summary": "Remove the music bed",
+        "description": "Sets projects.musicUrl to null and touches updatedAt; musicVolume is kept. The stored file is not deleted. Nothing generates.",
+        "operationId": "Editor_deleteMusic",
+        "tags": [
+          "Editor"
+        ],
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "description": "Id (uuid) of the run whose editor is used.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c2b9e-5a7d-4e21-9c1a-8b2d6f0e4a11"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The updated project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorProjectResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session or an invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found: the runId is not a UUID, no run has this id, or the run belongs to another brand (answered the same, so ids cannot be probed), or the run has no editor project yet (open GET /api/editor/{runId} first). Message: \"This video has no editor yet.\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/segments/{id}": {
+      "patch": {
+        "summary": "Edit a shot's prompts or on-screen text",
+        "description": "Free: nothing is generated. At least one of frameSubject, animationSubject, overlayText, endFramePrompt must be a string; non-string values are ignored. Applied in this order: (1) frameSubject / animationSubject: refused while the shot is queued, frame_working or video_working; a missing one keeps the current subject; neither may end up empty. The full framePrompt and animationPrompt are recomposed on the server (the style fragment and the character description are re-attached; a copied Social shot keeps its subject as the frame prompt and gets its motion composed for the video model), so an edit cannot change the look of the ad. Then any check suggestion that the fields now hold is marked applied. (2) overlayText trimmed and capped at 120 characters, empty = null, used at the next export; and endFramePrompt trimmed, empty = null, used as is when the end frame is next drawn. These two are written together and only once the prompts were accepted, so a refused prompt edit saves nothing. Every write sets segments.updatedAt, which makes the export outdated.",
+        "operationId": "Segments_update",
+        "tags": [
+          "Segments"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id (uuid) of the segment (one shot of a run).",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "9a7e4c21-0b3d-4f5e-8c6a-2d1f0e9b7a33"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SegmentUpdateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The segment as last written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SegmentResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input. Messages: \"nothing to update\" (none of the four fields is a string), \"A prompt cannot be empty.\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session or an invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found: the id is not a UUID, no segment has this id, or its run belongs to another brand (answered the same, so ids cannot be probed). Message: \"Segment not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The shot is being generated, so its prompts cannot change now (the on-screen text and end frame of the same request are not saved either). Message: \"This shot is being generated — wait for it to finish before editing.\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Any other, unexpected error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/segments/{id}/generate": {
+      "post": {
+        "summary": "Regenerate, replace, edit or check one shot",
+        "description": "One endpoint for every single-shot operation, chosen by action (default \"regenerate\"; an unknown action is refused with 400 \"Unknown action.\"). The timeline (startS/endS/genLength) is never changed. Paid actions charge, insert a jobs row of kind \"regenerate_segment\", set the segment state to \"queued\" and return 202; the worker then moves it queued → frame_working → video_working → video_ready (or failed / needs_review). They are refused while the shot is already queued, frame_working or video_working. Paid generation: the worker calls outside image/video vendors (fal, Google Flow/Veo, OpenAI/ChatGPT, Grok, depending on the run's models) and an LLM, which costs money or plan credits. Billing rule: a paid job that has started is never sent again to another account; only refusals before the job runs rotate to another account, and an error after submission fails the job instead of resending it. Credits are charged up front (vendor price × PRICE_MARKUP) only when BILLING=on; with billing off the same figure is still computed and returned as an estimate. If the job dies before any vendor call (jobs.vendorCalls = 0), or is cancelled before that, the charge is refunded; once a vendor call has been made it stands. Paid (202): \"regenerate\" with mode video_only (keep the starter frame, new video; upgraded to frame_and_video and priced so when the shot has no frame), frame_and_video (new frame from the same prompts, then video), edit_prompts (framePrompt/animationPrompt from the body, then frame + video), fix_with_ai (note required; an LLM rewrites the prompts, then frame + video; price is an upper bound); \"redraw_frame\" (new starter frame, and end frame when the shot has one, from the saved prompts, no video); \"zoom_out\" (the start or end frame of a copied Social shot redrawn stepped back, then checked again; priced as one copied frame); \"continue\" (the last shown frame of the previous shot's clip becomes this shot's starter frame, only the video is made; refused when the previous shot has no clip). Free and synchronous (200, credits 0): \"replace\" (point the slot at a ready clip asset of the same run; the old clip goes into videoHistory, the QC result is cleared); \"still\" (the starter frame as the clip, a slow 1.05 push made with local ffmpeg); \"restore_frames\" (put back frameHistory[index]); \"crop_in\" (crop a frame the frame check found too far to the reference size, local, then check again); \"preview_clip\" / \"edit_clip\" (cut the vendor's raw clip again with post: trim, push in, fade, interpolation; preview only makes the file, edit makes it the shot's clip and clears QC); \"restore_clip\" (put back videoHistory[index] with its frames and motion). \"recheck_frames\" and \"recheck_clip\" run the automatic frame or clip check again with Claude: no image or video is made and no credits are charged, but the Claude call is an LLM call on the configured Claude account. All results write the segments row and set updatedAt. The segment (and its run's brand) is checked before anything else, so nothing is charged or called for a shot that is not found.",
+        "operationId": "Segments_generate",
+        "tags": [
+          "Segments"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id (uuid) of the segment (one shot of a run).",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "9a7e4c21-0b3d-4f5e-8c6a-2d1f0e9b7a33"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SegmentGenerateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A free action finished.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SegmentGenerateDoneResponseDto"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "A paid action was charged and queued for the worker. Poll GET /api/editor/{runId} to follow the segment state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SegmentGenerateQueuedResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input. Messages: \"Unknown action.\", \"assetId is required\" (replace), \"unknown regenerate mode \"<mode>\"\", \"Describe what is wrong with the clip.\" (fix_with_ai without a note), \"Clip belongs to a different run\" (replace), \"The stretch kept must be at least 0.2s.\" (preview_clip / edit_clip).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session or an invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Billing is on and the brand's balance is too low. Message: \"Insufficient credits: need 0.86, have 0.10\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found: the id is not a UUID, no segment has this id, or its run belongs to another brand (answered the same, so ids cannot be probed) (message \"Segment not found\"); or what the action points at is gone: \"Clip not found\" (replace: no clip asset with that assetId, or it is not a UUID), \"Run not found\", \"That version is no longer kept.\" (restore_frames), \"That clip is no longer kept.\" (restore_clip).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The shot is not in a state that allows the action. Messages: \"This shot is already being generated.\", \"This shot is being generated.\", \"This shot is being generated — wait for it to finish.\", \"That clip has not finished generating\" (replace), \"There is no clip before this shot to continue from.\" (continue), \"This shot has no starter frame to use.\" (still), \"This shot has no frame to check.\" (recheck_frames), \"This shot has no clip to check.\" (recheck_clip), \"The frame check did not find this frame too far, so there is nothing to crop to.\" (crop_in), \"This clip was made before the original was kept: regenerate it once, then it can be edited.\" (preview_clip / edit_clip).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Any other, unexpected error (for example local ffmpeg failing).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "recheck_frames / recheck_clip only: the Claude check failed with an error not listed above.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/segments/{id}/cancel": {
+      "post": {
+        "summary": "Stop a shot's regeneration",
+        "description": "Marks every queued or running job of this segment \"cancelled\" (error \"Cancelled by user\"). A queued job never starts: the shot goes back to what it had (video_ready with a clip, else frame_ready with a frame, else needs_review with error \"Cancelled by user\") and its charged credits are granted back. A running job is seen by the worker within a couple of seconds: its vendor calls stop and a late result is dropped; credits come back only when no vendor call had been made yet. A segment that is not found answers 404; a found one with nothing queued or running answers 409.",
+        "operationId": "Segments_cancel",
+        "tags": [
+          "Segments"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id (uuid) of the segment (one shot of a run).",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "9a7e4c21-0b3d-4f5e-8c6a-2d1f0e9b7a33"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Jobs stopped.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SegmentCancelResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session or an invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found: the id is not a UUID, no segment has this id, or its run belongs to another brand (answered the same, so ids cannot be probed). Message: \"Segment not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No queued or running job for this segment. Message: \"Nothing is being generated for this shot.\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    }
+  },
+  "schemas": {
+    "EditorRunDto": {
+      "type": "object",
+      "description": "A runs row as stored. The main columns are listed; other columns of the table are returned too.",
+      "additionalProperties": true,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Run id.",
+          "example": "3f1c2b9e-5a7d-4e21-9c1a-8b2d6f0e4a11",
+          "format": "uuid"
+        },
+        "brandId": {
+          "type": "string",
+          "description": "Brand that owns the run and pays its credits.",
+          "example": "1b2c3d4e-0000-4000-8000-000000000001",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "description": "Name of the video.",
+          "example": "Jersey launch ad"
+        },
+        "script": {
+          "type": "string",
+          "description": "The voiceover script.",
+          "example": "Tired of jerseys that fade after one wash?"
+        },
+        "voiceId": {
+          "type": "string",
+          "description": "Voice of the run; \"social\" marks a Social clone.",
+          "example": "social"
+        },
+        "aspectRatio": {
+          "type": "string",
+          "description": "Frame shape.",
+          "example": "9:16",
+          "enum": [
+            "9:16",
+            "1:1",
+            "16:9"
+          ]
+        },
+        "mode": {
+          "type": "string",
+          "description": "full_auto runs straight through; review_prompts stops for a frame review.",
+          "example": "full_auto",
+          "enum": [
+            "full_auto",
+            "review_prompts"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "description": "Run status.",
+          "example": "ready",
+          "enum": [
+            "draft",
+            "awaiting_confirmation",
+            "queued",
+            "running",
+            "awaiting_prompt_review",
+            "awaiting_frame_review",
+            "approved",
+            "approved_plan",
+            "ready",
+            "failed",
+            "cancelled"
+          ]
+        },
+        "imageProvider": {
+          "type": "string",
+          "description": "Image model chosen for the run (\"vendor\" or \"vendor:model\"); null = environment default.",
+          "example": "flow:Nano Banana Pro",
+          "nullable": true
+        },
+        "videoProvider": {
+          "type": "string",
+          "description": "Video model chosen for the run; null = environment default.",
+          "example": "flow:Veo 3.1 - Fast",
+          "nullable": true
+        },
+        "audioUrl": {
+          "type": "string",
+          "description": "The audio master; export needs it.",
+          "example": "/generated/5e1a2b3c4d5e6f7a8b9c0d1e.mp3",
+          "nullable": true
+        },
+        "audioSeconds": {
+          "type": "number",
+          "description": "Length of the audio master in seconds.",
+          "example": 31.4,
+          "nullable": true
+        },
+        "stages": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Per-stage progress for the run screen, keyed by stage (voiceover, planning, images, videos, building_editor, opening_editor), each { state, submitted?, ready?, failed? }.",
+          "example": {
+            "videos": {
+              "state": "ready",
+              "submitted": 9,
+              "ready": 9,
+              "failed": 0
+            }
+          }
+        },
+        "error": {
+          "type": "string",
+          "description": "Last run error.",
+          "example": null,
+          "nullable": true
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Created.",
+          "example": "2026-10-26T09:30:00.000Z",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last change.",
+          "example": "2026-10-26T09:30:00.000Z",
+          "format": "date-time"
+        }
+      }
+    },
+    "EditorClipPostDto": {
+      "type": "object",
+      "nullable": true,
+      "description": "A clip edit cut from the vendor's raw clip. Values are clamped: fromS/toS to 0..raw length, pushIn 0..0.5, fadeOutS 0..3; zero values are dropped; the kept stretch must be at least 0.2s. Null = the whole clip.",
+      "properties": {
+        "fromS": {
+          "type": "number",
+          "description": "Start of the stretch kept, seconds into the raw clip.",
+          "example": 1.2
+        },
+        "toS": {
+          "type": "number",
+          "description": "End of the stretch kept, seconds into the raw clip.",
+          "example": 5.8
+        },
+        "pushIn": {
+          "type": "number",
+          "description": "Slow zoom in over the clip, 0-0.5.",
+          "example": 0.08
+        },
+        "fadeOutS": {
+          "type": "number",
+          "description": "Fade to black at the end, seconds, 0-3.",
+          "example": 0.5
+        },
+        "interpolate": {
+          "type": "boolean",
+          "description": "Smoother slow-down by frame interpolation.",
+          "example": true
+        },
+        "actionInWindow": {
+          "type": "boolean",
+          "description": "Not set from the form: the motion prompt asks for the whole action inside fromS-toS. Kept as it was.",
+          "example": false
+        }
+      }
+    },
+    "EditorSegmentDto": {
+      "type": "object",
+      "description": "A segments row: one shot on the fixed timeline. The main columns are listed; other columns are returned too.",
+      "additionalProperties": true,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Segment id.",
+          "example": "9a7e4c21-0b3d-4f5e-8c6a-2d1f0e9b7a33",
+          "format": "uuid"
+        },
+        "runId": {
+          "type": "string",
+          "description": "Run id.",
+          "example": "3f1c2b9e-5a7d-4e21-9c1a-8b2d6f0e4a11",
+          "format": "uuid"
+        },
+        "index": {
+          "type": "integer",
+          "description": "Position in the video, from 0.",
+          "example": 3
+        },
+        "key": {
+          "type": "string",
+          "description": "Readable key.",
+          "example": "body-3"
+        },
+        "role": {
+          "type": "string",
+          "description": "Part of the ad.",
+          "example": "body",
+          "enum": [
+            "hook",
+            "body",
+            "cta"
+          ]
+        },
+        "shotType": {
+          "type": "string",
+          "description": "Kind of shot.",
+          "example": "character",
+          "enum": [
+            "character",
+            "explainer"
+          ]
+        },
+        "startS": {
+          "type": "number",
+          "description": "Start on the timeline, seconds. Never changed by the editor.",
+          "example": 6.2
+        },
+        "endS": {
+          "type": "number",
+          "description": "End on the timeline, seconds. Never changed by the editor.",
+          "example": 9.1
+        },
+        "text": {
+          "type": "string",
+          "description": "Voiceover line this shot covers.",
+          "example": "One wash and the colour is gone."
+        },
+        "styleId": {
+          "type": "string",
+          "description": "Style of the shot.",
+          "example": "ugc-handheld"
+        },
+        "genLength": {
+          "type": "integer",
+          "description": "Clip length asked of the video model, seconds.",
+          "example": 4
+        },
+        "generatedSeconds": {
+          "type": "number",
+          "description": "Seconds the vendor actually produced.",
+          "example": 4,
+          "nullable": true
+        },
+        "frameSubject": {
+          "type": "string",
+          "description": "Editable creative half of the frame prompt.",
+          "example": "A hand holds the jersey up to the window"
+        },
+        "animationSubject": {
+          "type": "string",
+          "description": "Editable creative half of the motion prompt.",
+          "example": "The hand slowly turns the jersey"
+        },
+        "framePrompt": {
+          "type": "string",
+          "description": "Composed frame prompt sent to the vendor.",
+          "example": "A hand holds the jersey up to the window, soft daylight…"
+        },
+        "animationPrompt": {
+          "type": "string",
+          "description": "Composed motion prompt sent to the vendor.",
+          "example": "The hand slowly turns the jersey, camera still…"
+        },
+        "needsEndFrame": {
+          "type": "boolean",
+          "description": "The shot also has an end frame.",
+          "example": false
+        },
+        "endFramePrompt": {
+          "type": "string",
+          "description": "How the end frame is drawn when it differs from the start.",
+          "example": null,
+          "nullable": true
+        },
+        "overlayText": {
+          "type": "string",
+          "description": "On-screen text burned in at export.",
+          "example": "Still bright after 50 washes",
+          "nullable": true
+        },
+        "sceneUrl": {
+          "type": "string",
+          "description": "Copied Social shot: the reference shot's first frame. Present = copied shot.",
+          "example": null,
+          "nullable": true
+        },
+        "state": {
+          "type": "string",
+          "description": "Shot state.",
+          "example": "video_ready",
+          "enum": [
+            "planned",
+            "queued",
+            "frame_working",
+            "frame_ready",
+            "video_working",
+            "video_ready",
+            "needs_review",
+            "failed"
+          ]
+        },
+        "frameUrl": {
+          "type": "string",
+          "description": "Starter frame.",
+          "example": "/generated/0a1b2c3d4e5f6a7b8c9d0e1f.png",
+          "nullable": true
+        },
+        "endFrameUrl": {
+          "type": "string",
+          "description": "End frame.",
+          "example": null,
+          "nullable": true
+        },
+        "videoUrl": {
+          "type": "string",
+          "description": "The clip on the timeline.",
+          "example": "/generated/1f2e3d4c5b6a7980a1b2c3d4.mp4",
+          "nullable": true
+        },
+        "rawVideoUrl": {
+          "type": "string",
+          "description": "The vendor's clip as it came, what a clip edit is cut from.",
+          "example": "/generated/2a3b4c5d6e7f8091a2b3c4d5.mp4",
+          "nullable": true
+        },
+        "post": {
+          "$ref": "#/components/schemas/EditorClipPostDto"
+        },
+        "qualityFlags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Quality flags from the checks.",
+          "example": []
+        },
+        "frameQc": {
+          "$ref": "#/components/schemas/SegmentFrameQcDto"
+        },
+        "qc": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Automatic clip check { verdict: pass|warn|fail, issues[], suggestion?, checkedAt, error? }; null = not checked.",
+          "nullable": true,
+          "example": {}
+        },
+        "frameHistory": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "description": "Earlier frame versions, newest first (max 12): { frameUrl, endFrameUrl, frameQc, at, replacedBy }.",
+          "example": []
+        },
+        "videoHistory": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "description": "Earlier clips, newest first: { videoUrl, rawVideoUrl, post, qc, frameUrl, endFrameUrl, motion, at, replacedBy }.",
+          "example": []
+        },
+        "attempts": {
+          "type": "integer",
+          "description": "Re-rolls of this shot.",
+          "example": 1
+        },
+        "errorCode": {
+          "type": "string",
+          "description": "Kind of the last failure (quota, rate_limited, content_policy, cancelled…).",
+          "example": null,
+          "nullable": true
+        },
+        "error": {
+          "type": "string",
+          "description": "Last error.",
+          "example": null,
+          "nullable": true
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last change; compared with projects.exportedAt to flag an outdated export.",
+          "example": "2026-10-26T09:30:00.000Z",
+          "format": "date-time"
+        }
+      }
+    },
+    "SegmentFrameQcDto": {
+      "type": "object",
+      "nullable": true,
+      "additionalProperties": true,
+      "description": "Automatic check of the start/end frames; null = not checked. issues[] items carry kind (framing, proportions, wrong_side, design_wrong, material_wrong…), frame (start|end), direction (too_far|too_close) and boxes.",
+      "properties": {
+        "verdict": {
+          "type": "string",
+          "description": "Overall result.",
+          "example": "warn",
+          "enum": [
+            "pass",
+            "warn",
+            "fail"
+          ]
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "description": "Problems found.",
+          "example": []
+        },
+        "fixNote": {
+          "type": "string",
+          "description": "What the last Zoom out / Crop in changed, in words.",
+          "example": "Crop in start frame: the size now matches the reference.",
+          "nullable": true
+        },
+        "suggestion": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Proposed prompt rewrite { picture, endPicture?, motion, why, appliedAt? }, applied only when the user takes it.",
+          "nullable": true,
+          "example": {}
+        },
+        "checkedAt": {
+          "type": "string",
+          "description": "When the check ran.",
+          "example": "2026-10-26T09:30:00.000Z",
+          "format": "date-time"
+        },
+        "error": {
+          "type": "string",
+          "description": "The check itself failed; the frames were kept unchecked.",
+          "example": "Claude unreachable"
+        }
+      }
+    },
+    "EditorClipAssetDto": {
+      "type": "object",
+      "description": "A clip_assets row: a clip not placed on the timeline (generated with \"New clip\" or uploaded).",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Asset id.",
+          "example": "7c6b5a49-3e2d-4c1b-9a08-f7e6d5c4b3a2",
+          "format": "uuid"
+        },
+        "runId": {
+          "type": "string",
+          "description": "Run id.",
+          "example": "3f1c2b9e-5a7d-4e21-9c1a-8b2d6f0e4a11",
+          "format": "uuid"
+        },
+        "label": {
+          "type": "string",
+          "description": "Display name.",
+          "example": "Close-up of the stitching"
+        },
+        "framePrompt": {
+          "type": "string",
+          "description": "Frame prompt; empty for uploads.",
+          "example": ""
+        },
+        "animationPrompt": {
+          "type": "string",
+          "description": "Motion prompt; empty for uploads.",
+          "example": ""
+        },
+        "styleId": {
+          "type": "string",
+          "description": "Style used.",
+          "example": null,
+          "nullable": true
+        },
+        "genLength": {
+          "type": "integer",
+          "description": "Clip length in seconds (a label for uploads).",
+          "example": 5
+        },
+        "frameUrl": {
+          "type": "string",
+          "description": "Thumbnail / starter frame.",
+          "example": "/generated/3c4d5e6f7a8b9c0d1e2f3a4b.jpg",
+          "nullable": true
+        },
+        "videoUrl": {
+          "type": "string",
+          "description": "The clip; null until generated.",
+          "example": "/generated/4d5e6f7a8b9c0d1e2f3a4b5c.mp4",
+          "nullable": true
+        },
+        "identityFrameUrl": {
+          "type": "string",
+          "description": "Frame borrowed to keep a person consistent.",
+          "example": null,
+          "nullable": true
+        },
+        "state": {
+          "type": "string",
+          "description": "queued when created by \"New clip\", ready for uploads; set by the worker afterwards.",
+          "example": "ready"
+        },
+        "error": {
+          "type": "string",
+          "description": "Last error.",
+          "example": null,
+          "nullable": true
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Created.",
+          "example": "2026-10-26T09:30:00.000Z",
+          "format": "date-time"
+        }
+      }
+    },
+    "EditorCharacterDto": {
+      "type": "object",
+      "description": "A characters row: a person kept the same across shots.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Character id.",
+          "example": "5b4a3928-1d0c-4b9a-8f7e-6d5c4b3a2918",
+          "format": "uuid"
+        },
+        "runId": {
+          "type": "string",
+          "description": "Run id.",
+          "example": "3f1c2b9e-5a7d-4e21-9c1a-8b2d6f0e4a11",
+          "format": "uuid"
+        },
+        "key": {
+          "type": "string",
+          "description": "Key used by segments.characterKey.",
+          "example": "main-woman"
+        },
+        "description": {
+          "type": "string",
+          "description": "Fixed description re-attached to every prompt.",
+          "example": "Woman in her 30s, short dark hair, grey hoodie"
+        },
+        "identityFrameUrl": {
+          "type": "string",
+          "description": "The frame used as identity reference.",
+          "example": "/generated/6f7a8b9c0d1e2f3a4b5c6d7e.png",
+          "nullable": true
+        }
+      }
+    },
+    "EditorCaptionStyleDto": {
+      "type": "object",
+      "description": "Caption style (stored as free JSON in projects.captionStyle; not validated by the API).",
+      "additionalProperties": true,
+      "properties": {
+        "font": {
+          "type": "string",
+          "description": "Font.",
+          "example": "Poppins",
+          "enum": [
+            "Poppins",
+            "Montserrat",
+            "Inter",
+            "Anton",
+            "Bebas Neue"
+          ]
+        },
+        "treatment": {
+          "type": "string",
+          "description": "Look.",
+          "example": "white-stroke",
+          "enum": [
+            "white-stroke",
+            "yellow-stroke",
+            "red-text",
+            "white-box",
+            "black-box",
+            "red-box",
+            "soft-rounded"
+          ]
+        },
+        "animation": {
+          "type": "string",
+          "description": "Animation per word.",
+          "example": "word-pop",
+          "enum": [
+            "word-pop",
+            "fade",
+            "slide-up",
+            "none"
+          ]
+        },
+        "case": {
+          "type": "string",
+          "description": "Letter case.",
+          "example": "original",
+          "enum": [
+            "original",
+            "upper",
+            "lower"
+          ]
+        },
+        "fill": {
+          "type": "string",
+          "description": "Text colour.",
+          "example": "#FFFFFF"
+        },
+        "outline": {
+          "type": "string",
+          "description": "Outline colour.",
+          "example": "#000000"
+        },
+        "background": {
+          "type": "string",
+          "description": "Box colour or transparent.",
+          "example": "transparent"
+        },
+        "opacity": {
+          "type": "number",
+          "description": "Opacity 0-1.",
+          "example": 1
+        }
+      }
+    },
+    "EditorHeadlineDto": {
+      "type": "object",
+      "nullable": true,
+      "description": "Title held on screen for the whole video; null = none.",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "Up to 80 characters, trimmed.",
+          "example": "My jersey after 50 washes"
+        }
+      }
+    },
+    "EditorProjectDto": {
+      "type": "object",
+      "description": "A projects row: the run's editor project (one per run).",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Project id.",
+          "example": "8e7d6c5b-4a39-4281-9f0e-1d2c3b4a5968",
+          "format": "uuid"
+        },
+        "runId": {
+          "type": "string",
+          "description": "Run id.",
+          "example": "3f1c2b9e-5a7d-4e21-9c1a-8b2d6f0e4a11",
+          "format": "uuid"
+        },
+        "captionStyle": {
+          "$ref": "#/components/schemas/EditorCaptionStyleDto"
+        },
+        "headline": {
+          "$ref": "#/components/schemas/EditorHeadlineDto"
+        },
+        "musicUrl": {
+          "type": "string",
+          "description": "Music bed; null = no music.",
+          "example": "/generated/9a8b7c6d5e4f3a2b1c0d9e8f.mp3",
+          "nullable": true
+        },
+        "musicVolume": {
+          "type": "number",
+          "description": "Music level 0-1; null = default 0.2 at render.",
+          "example": 0.2,
+          "nullable": true
+        },
+        "exportUrl": {
+          "type": "string",
+          "description": "Latest exported file.",
+          "example": "/generated/7e6d5c4b3a291807f6e5d4c3.mp4",
+          "nullable": true
+        },
+        "speed": {
+          "type": "number",
+          "description": "Playback speed applied at render.",
+          "example": 1.1,
+          "enum": [
+            1,
+            1.1,
+            1.15,
+            1.2,
+            1.25,
+            1.3,
+            1.5
+          ]
+        },
+        "exportSpeed": {
+          "type": "number",
+          "description": "Speed the current export was rendered at.",
+          "example": 1.1,
+          "nullable": true
+        },
+        "exportedAt": {
+          "type": "string",
+          "description": "When the render behind exportUrl started reading the run.",
+          "example": "2026-10-26T09:30:00.000Z",
+          "nullable": true,
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last change.",
+          "example": "2026-10-26T09:30:00.000Z",
+          "format": "date-time"
+        }
+      }
+    },
+    "EditorPriceSheetDto": {
+      "type": "object",
+      "description": "The unit prices the server charges from (lib/domain/priceSheet.ts), so the editor shows the same figure that is billed.",
+      "properties": {
+        "billing": {
+          "type": "boolean",
+          "description": "true when BILLING=on and figures are charged; false = shown as an estimate of the vendor bill in USD.",
+          "example": false
+        },
+        "markup": {
+          "type": "number",
+          "description": "Multiplier over vendor cost (PRICE_MARKUP).",
+          "example": 1
+        },
+        "ttsUsdPer1kChars": {
+          "type": "number",
+          "description": "Text-to-speech, USD per 1,000 characters.",
+          "example": 0.1
+        },
+        "imageUsd": {
+          "type": "number",
+          "description": "One generated still.",
+          "example": 0.039
+        },
+        "replicaImageUsd": {
+          "type": "number",
+          "description": "One frame of a copied Social shot.",
+          "example": 0.15
+        },
+        "videoUsdPerSec": {
+          "type": "number",
+          "description": "One second of generated video.",
+          "example": 0.07
+        },
+        "llm": {
+          "type": "object",
+          "description": "LLM rates, USD per 1M tokens.",
+          "properties": {
+            "inputPerM": {
+              "type": "number",
+              "description": "Input.",
+              "example": 5
+            },
+            "outputPerM": {
+              "type": "number",
+              "description": "Output.",
+              "example": 25
+            },
+            "cacheWritePerM": {
+              "type": "number",
+              "description": "Cache write.",
+              "example": 6.25
+            },
+            "cacheReadPerM": {
+              "type": "number",
+              "description": "Cache read.",
+              "example": 0.5
+            }
+          }
+        },
+        "plannerEstimateUsd": {
+          "type": "number",
+          "description": "Quote-time guess for the planning call.",
+          "example": 0.25
+        },
+        "promptWriteEstimateUsd": {
+          "type": "number",
+          "description": "Quote-time guess for one prompt rewrite.",
+          "example": 0.05
+        },
+        "basis": {
+          "type": "object",
+          "description": "Models the sheet was built from.",
+          "properties": {
+            "tts": {
+              "type": "string",
+              "description": "TTS model.",
+              "example": "eleven_multilingual_v2"
+            },
+            "image": {
+              "type": "string",
+              "description": "Image model.",
+              "example": "fal-ai/nano-banana"
+            },
+            "video": {
+              "type": "string",
+              "description": "Video model and resolution.",
+              "example": "fal-ai/bytedance/seedance/v1/pro/fast/image-to-video @ 720p"
+            },
+            "llm": {
+              "type": "string",
+              "description": "LLM.",
+              "example": "claude-opus-5"
+            }
+          }
+        }
+      }
+    },
+    "EditorShotCostDto": {
+      "type": "object",
+      "description": "What one shot has cost so far and whether it keeps failing the same way.",
+      "properties": {
+        "clips": {
+          "type": "integer",
+          "description": "Clips made, the first generation and failed ones included.",
+          "example": 3
+        },
+        "frames": {
+          "type": "integer",
+          "description": "Frames redrawn on their own (redraw, zoom out).",
+          "example": 1
+        },
+        "failed": {
+          "type": "integer",
+          "description": "Regeneration jobs that failed.",
+          "example": 1
+        },
+        "credits": {
+          "type": "number",
+          "description": "Credits charged: regenerations as charged (refunded ones excluded), the first generation estimated.",
+          "example": 2.41
+        },
+        "repeated": {
+          "type": "object",
+          "nullable": true,
+          "description": "The same problem three times or more, with advice; null otherwise.",
+          "properties": {
+            "signal": {
+              "type": "string",
+              "description": "Problem kind.",
+              "example": "spin",
+              "enum": [
+                "policy_people",
+                "policy",
+                "spin",
+                "lettering",
+                "hands",
+                "fabric",
+                "camera",
+                "flow_failed"
+              ]
+            },
+            "count": {
+              "type": "integer",
+              "description": "Times seen.",
+              "example": 3
+            },
+            "label": {
+              "type": "string",
+              "description": "What happens.",
+              "example": "The product over-rotates (spins, goes edge-on)"
+            },
+            "advice": {
+              "type": "string",
+              "description": "What to do instead of regenerating again.",
+              "example": "Restage it — a hand turns the hanger half a turn…"
+            }
+          }
+        }
+      }
+    },
+    "EditorStateResponseDto": {
+      "type": "object",
+      "description": "Everything the editor needs in one response.",
+      "properties": {
+        "run": {
+          "$ref": "#/components/schemas/EditorRunDto"
+        },
+        "segments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/EditorSegmentDto"
+          },
+          "description": "Shots ordered by index."
+        },
+        "assets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/EditorClipAssetDto"
+          },
+          "description": "Spare clips, newest first."
+        },
+        "characters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/EditorCharacterDto"
+          },
+          "description": "People of the run."
+        },
+        "project": {
+          "$ref": "#/components/schemas/EditorProjectDto"
+        },
+        "prices": {
+          "$ref": "#/components/schemas/EditorPriceSheetDto"
+        },
+        "costs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/components/schemas/EditorShotCostDto"
+          },
+          "description": "Cost per shot, keyed by segment id; {} when it could not be computed.",
+          "example": {}
+        },
+        "home": {
+          "type": "object",
+          "description": "Where \"back\" goes.",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "description": "Social clone or script ad.",
+              "example": "social",
+              "enum": [
+                "social",
+                "vsl"
+              ]
+            },
+            "href": {
+              "type": "string",
+              "description": "Page to go back to.",
+              "example": "/social/2d3e4f50-6172-4839-a4b5-c6d7e8f90a1b"
+            }
+          }
+        },
+        "waitingForWorker": {
+          "type": "boolean",
+          "description": "A job of this run has been queued for over 15 seconds: no worker is picking jobs up.",
+          "example": false
+        }
+      }
+    },
+    "EditorProjectUpdateDto": {
+      "type": "object",
+      "description": "Fields to autosave. Only the keys present are changed.",
+      "properties": {
+        "captionStyle": {
+          "$ref": "#/components/schemas/EditorCaptionStyleDto"
+        },
+        "headline": {
+          "type": "object",
+          "nullable": true,
+          "description": "{ text }; stored trimmed and capped at 80 characters, or null when empty or not a string.",
+          "properties": {
+            "text": {
+              "type": "string",
+              "description": "Headline text.",
+              "example": "My jersey after 50 washes"
+            }
+          }
+        },
+        "musicUrl": {
+          "type": "string",
+          "description": "null removes the music; otherwise a file of ours under /generated/ (what POST /api/editor/{runId}/music stores). Anything else is refused.",
+          "example": "/generated/9a8b7c6d5e4f3a2b1c0d9e8f.mp3",
+          "nullable": true,
+          "pattern": "^/generated/[^/\\\\]+$"
+        },
+        "speed": {
+          "type": "number",
+          "description": "Playback speed.",
+          "example": 1.2,
+          "enum": [
+            1,
+            1.1,
+            1.15,
+            1.2,
+            1.25,
+            1.3,
+            1.5
+          ]
+        }
+      }
+    },
+    "EditorProjectResponseDto": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "$ref": "#/components/schemas/EditorProjectDto"
+        }
+      }
+    },
+    "EditorCreateClipDto": {
+      "type": "object",
+      "required": [
+        "genLength"
+      ],
+      "properties": {
+        "description": {
+          "type": "string",
+          "description": "What the clip shows. Required unless writePrompts is false; trimmed; its first 60 characters become the label.",
+          "example": "Close-up of the jersey stitching under warm light"
+        },
+        "genLength": {
+          "type": "integer",
+          "description": "Clip length in seconds; one of the usable lengths of the configured video vendor.",
+          "example": 5,
+          "enum": [
+            3,
+            4,
+            5,
+            8
+          ]
+        },
+        "styleId": {
+          "type": "string",
+          "description": "A known style id (lib/domain/styles.ts); null = none.",
+          "example": "ugc-handheld",
+          "nullable": true
+        },
+        "identityFrameUrl": {
+          "type": "string",
+          "description": "A frame of a person to keep their identity.",
+          "example": null,
+          "nullable": true
+        },
+        "writePrompts": {
+          "type": "boolean",
+          "description": "Default true: an LLM writes the prompts from the description (priced in). false = use framePrompt / animationPrompt as given.",
+          "example": true
+        },
+        "framePrompt": {
+          "type": "string",
+          "description": "Frame prompt to use as is when writePrompts is false.",
+          "example": "Macro shot of jersey stitching, warm light"
+        },
+        "animationPrompt": {
+          "type": "string",
+          "description": "Motion prompt to use as is when writePrompts is false.",
+          "example": "Slow push in, camera steady"
+        }
+      }
+    },
+    "EditorCreateClipResponseDto": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "description": "Always true.",
+          "example": true
+        },
+        "jobId": {
+          "type": "string",
+          "description": "The create_clip job.",
+          "example": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+          "format": "uuid"
+        },
+        "assetId": {
+          "type": "string",
+          "description": "The new clip asset (state queued).",
+          "example": "7c6b5a49-3e2d-4c1b-9a08-f7e6d5c4b3a2",
+          "format": "uuid"
+        },
+        "credits": {
+          "type": "number",
+          "description": "Price of the operation; charged only when billing is on.",
+          "example": 0.44
+        }
+      }
+    },
+    "EditorClipUploadResponseDto": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "description": "Always true.",
+          "example": true
+        },
+        "asset": {
+          "$ref": "#/components/schemas/EditorClipAssetDto"
+        }
+      }
+    },
+    "EditorExportRequestDto": {
+      "type": "object",
+      "properties": {
+        "upscale": {
+          "type": "boolean",
+          "description": "Sharpen with Real-ESRGAN. Only exactly true counts.",
+          "example": false
+        }
+      }
+    },
+    "EditorExportQueuedResponseDto": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "description": "Always true.",
+          "example": true
+        },
+        "jobId": {
+          "type": "string",
+          "description": "The render_export job.",
+          "example": "b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e",
+          "format": "uuid"
+        }
+      }
+    },
+    "EditorExportStatusDto": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "description": "Status of the latest render_export job; none = never exported.",
+          "example": "done",
+          "enum": [
+            "none",
+            "queued",
+            "running",
+            "done",
+            "failed",
+            "cancelled"
+          ]
+        },
+        "error": {
+          "type": "string",
+          "description": "Error of the latest job.",
+          "example": null,
+          "nullable": true
+        },
+        "exportUrl": {
+          "type": "string",
+          "description": "The exported file.",
+          "example": "/generated/7e6d5c4b3a291807f6e5d4c3.mp4",
+          "nullable": true
+        },
+        "exportSpeed": {
+          "type": "number",
+          "description": "Speed that file was rendered at.",
+          "example": 1.1,
+          "nullable": true
+        },
+        "outdated": {
+          "type": "boolean",
+          "description": "The file no longer shows the video as it is (download should render afresh).",
+          "example": false
+        },
+        "outdatedBecause": {
+          "type": "string",
+          "description": "Why it is outdated.",
+          "example": null,
+          "nullable": true,
+          "enum": [
+            "no export yet",
+            "exported before changes were tracked",
+            "a clip or shot changed since",
+            "captions, music or speed changed since",
+            "the speed changed since"
+          ]
+        },
+        "stale": {
+          "type": "boolean",
+          "description": "The latest job is still queued or running.",
+          "example": false
+        },
+        "upscaleAvailable": {
+          "type": "boolean",
+          "description": "Real-ESRGAN is installed on this machine, so \"Sharpen\" can be offered.",
+          "example": false
+        }
+      }
+    },
+    "EditorMusicVolumeDto": {
+      "type": "object",
+      "required": [
+        "volume"
+      ],
+      "properties": {
+        "volume": {
+          "type": "number",
+          "description": "Music level, clamped to 0-1.",
+          "example": 0.3
+        }
+      }
+    },
+    "SegmentUpdateDto": {
+      "type": "object",
+      "description": "At least one field must be a string.",
+      "properties": {
+        "frameSubject": {
+          "type": "string",
+          "description": "New subject of the starter frame (no style words). Used when the frame is next drawn.",
+          "example": "A hand holds the jersey up to the window"
+        },
+        "animationSubject": {
+          "type": "string",
+          "description": "New subject of the motion. Used when the video is next made.",
+          "example": "The hand turns the jersey half a turn"
+        },
+        "overlayText": {
+          "type": "string",
+          "description": "On-screen text, trimmed, max 120 characters; empty removes it. Used at the next export.",
+          "example": "Still bright after 50 washes"
+        },
+        "endFramePrompt": {
+          "type": "string",
+          "description": "How the end frame is drawn; trimmed, empty removes it.",
+          "example": "The jersey seen from the back"
+        }
+      }
+    },
+    "SegmentResponseDto": {
+      "type": "object",
+      "properties": {
+        "segment": {
+          "$ref": "#/components/schemas/EditorSegmentDto"
+        }
+      }
+    },
+    "SegmentGenerateDto": {
+      "type": "object",
+      "description": "Which operation, and its inputs. Fields not used by the chosen action are ignored.",
+      "properties": {
+        "action": {
+          "type": "string",
+          "description": "Operation. Default regenerate; unknown values are treated as regenerate. Paid (202): regenerate, redraw_frame, zoom_out, continue. Free (200): the others.",
+          "example": "regenerate",
+          "enum": [
+            "regenerate",
+            "replace",
+            "still",
+            "redraw_frame",
+            "zoom_out",
+            "restore_frames",
+            "recheck_frames",
+            "crop_in",
+            "preview_clip",
+            "edit_clip",
+            "restore_clip",
+            "recheck_clip",
+            "continue"
+          ]
+        },
+        "mode": {
+          "type": "string",
+          "description": "regenerate only, required: video_only (new video, same frame), frame_and_video (new frame and video, same prompts), edit_prompts (your prompts, then frame + video), fix_with_ai (note required; AI rewrites the prompts).",
+          "example": "video_only",
+          "enum": [
+            "video_only",
+            "frame_and_video",
+            "edit_prompts",
+            "fix_with_ai"
+          ]
+        },
+        "note": {
+          "type": "string",
+          "description": "fix_with_ai: what is wrong with the clip, in plain words.",
+          "example": "The jersey spins all the way round"
+        },
+        "framePrompt": {
+          "type": "string",
+          "description": "regenerate: frame prompt to use (edit_prompts).",
+          "example": "A hand holds the jersey up to the window"
+        },
+        "animationPrompt": {
+          "type": "string",
+          "description": "regenerate: motion prompt to use (edit_prompts).",
+          "example": "The hand turns the jersey half a turn"
+        },
+        "assetId": {
+          "type": "string",
+          "description": "replace, required: a ready clip asset of the same run.",
+          "example": "7c6b5a49-3e2d-4c1b-9a08-f7e6d5c4b3a2",
+          "format": "uuid"
+        },
+        "frame": {
+          "type": "string",
+          "description": "zoom_out / crop_in: which frame; anything but \"end\" means start.",
+          "example": "start",
+          "enum": [
+            "start",
+            "end"
+          ]
+        },
+        "index": {
+          "type": "integer",
+          "description": "restore_frames / restore_clip: position in frameHistory / videoHistory, newest first (0). Missing = -1, which is refused.",
+          "example": 0
+        },
+        "post": {
+          "$ref": "#/components/schemas/EditorClipPostDto"
+        }
+      }
+    },
+    "SegmentGenerateQueuedResponseDto": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "description": "Always true.",
+          "example": true
+        },
+        "jobId": {
+          "type": "string",
+          "description": "The regenerate_segment job.",
+          "example": "c3d4e5f6-a7b8-4c9d-0e1f-2a3b4c5d6e7f",
+          "format": "uuid"
+        },
+        "credits": {
+          "type": "number",
+          "description": "Price of the operation; charged only when billing is on.",
+          "example": 0.28
+        }
+      }
+    },
+    "SegmentGenerateDoneResponseDto": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "description": "Always true.",
+          "example": true
+        },
+        "credits": {
+          "type": "number",
+          "description": "Always 0: nothing was charged.",
+          "example": 0
+        },
+        "videoUrl": {
+          "type": "string",
+          "description": "preview_clip / edit_clip only: the cut clip.",
+          "example": "/generated/5c6d7e8f9a0b1c2d3e4f5a6b.mp4"
+        },
+        "frameQc": {
+          "$ref": "#/components/schemas/SegmentFrameQcDto"
+        }
+      }
+    },
+    "SegmentCancelResponseDto": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "description": "Always true.",
+          "example": true
+        },
+        "stopped": {
+          "type": "integer",
+          "description": "Number of jobs marked cancelled.",
+          "example": 1
+        }
+      }
+    }
+  }
+}

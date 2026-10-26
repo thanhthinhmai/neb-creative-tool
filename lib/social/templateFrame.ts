@@ -1,0 +1,31 @@
+/**
+ * The frame instruction of a template shot: a fixed recreate-this-photo
+ * preamble around the reference frame's framing and a short description of the
+ * product as this shot shows it.
+ *
+ * Short on purpose, and the images named: image 1 is the photograph to
+ * recreate, image 2 only the product's design. Told "the product photo"
+ * without naming it — and handed the whole product description — the model
+ * took image 2's close framing too and the hanging jersey filled the frame.
+ */
+/**
+ * The set is copied from the reference — and with it, once, the reference
+ * team's logos: Astros "H" banners and an Astros jersey behind a Texas
+ * Longhorns jersey. Kept: the set; its team branding becomes OUR product's
+ * (the user: the banners should carry the Longhorns logo, not go blank).
+ */
+export const BRAND_FREE_SET =
+  "Keep the set, but every logo, letter, team name or emblem of the brand or team of the product in image 1 that appears in the set (on banners, signs, props) becomes the matching logo of OUR product's team or brand as image 2 shows it, at the same size and place; other garments in the background carry no logos. Nothing of the product in image 1's brand may remain anywhere in the picture. ";
+
+export function templateFrameInstruction(view: string, framing?: string | null): string {
+  return (
+    'Image 1 is a real photograph. Recreate image 1 exactly — same camera position, lens, framing and crop, same lighting, same background and props, ' +
+    'the same hands and arms in the same places — and above all the product must have exactly the same size and position in the frame, the same shape and ' +
+    'proportions and the same natural fabric drape, folds and creases as in image 1. ' +
+    (framing ? `Framing to keep exactly as in image 1: ${framing} ` : '') +
+    'Image 2 only shows the design of our product; ignore its framing, size and background. ' +
+    `Only change the product in image 1 into the product of image 2: ${view} ` +
+    BRAND_FREE_SET +
+    'It must look like a real photograph of a real full-size product, not an illustration. No on-screen text, captions or watermarks.'
+  );
+}

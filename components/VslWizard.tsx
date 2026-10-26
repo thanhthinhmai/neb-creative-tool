@@ -1,0 +1,1133 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import {
+  CHARACTER_STYLES,
+  EXPLAINER_STYLES,
+  EXPLAINER_AUTO,
+  EXPLAINER_OFF,
+  CHARACTER_OFF,
+  anchorName,
+} from '@/lib/domain/styles';
+import { scriptProblemMessage } from '@/lib/domain/scriptCheck';
+import { PACES, type Pace } from '@/lib/domain/segmenter';
+import { VOICES, SPEED_OPTIONS, RECOMMENDED_SPEED } from '@/lib/domain/voices';
+import {
+  REFERENCE_KINDS,
+  MAX_REFS_PER_KIND,
+  type ReferenceKind,
+  type ShotType,
+} from '@/lib/domain/types';
+import { costLabel } from '@/lib/domain/pricing';
+import { ModelPicker, useModelOptions, type ModelOption } from './ModelPicker';
+import { useDocPrefill } from '@/components/flo/useDocPrefill';
+
+type StepId = 1 | 2 | 3 | 4;
+const STEPS: { id: StepId; label: string }[] = [
+  { id: 1, label: 'Script' },
+  { id: 2, label: 'Style' },
+  { id: 3, label: 'Voice' },
+  { id: 4, label: 'Visual brief' },
+];
+
+interface Reference {
+  id: string;
+  kind: ReferenceKind;
+  url: string;
+  label: string | null;
+  notes: string | null;
+}
+
+interface Quote {
+  billing: boolean;
+  estimate: { lines: { key: string; label: string; detail: string; credits: number }[]; total: number };
+  hold: number;
+  predicted: { audioSeconds: number; segmentCount: number; generatedSeconds: number; wasteRatio: number };
+}
+
+export function VslWizard() {
+  const router = useRouter();
+  const [step, setStep] = useState<StepId>(1);
+
+  // /vsl?script=<text> starts with that script (the Video Ads wizard's "Only a script" hand-off).
+  const scriptParam = useSearchParams().get('script');
+  const [script, setScript] = useState(scriptParam ?? '');
+  // A script handed over from the AI Copywriter (?doc=<id>).
+  useDocPrefill((body) => setScript(body));
+  const [name, setName] = useState('');
+  const [characterStyleId, setCharacterStyleId] = useState(CHARACTER_STYLES[0].id);
+  const [explainerOverride, setExplainerOverride] = useState<string>(EXPLAINER_AUTO);
+  const [voiceId, setVoiceId] = useState(VOICES[0].id);
+  const [speed, setSpeed] = useState<number>(RECOMMENDED_SPEED);
+  const [brief, setBrief] = useState('');
+  const [aspectRatio, setAspectRatio] = useState<'9:16' | '1:1' | '16:9'>('9:16');
+  // How fast the ad cuts. Normal by default: calm (the old tuning) felt slow on Veo.
+  const [pace, setPace] = useState<Pace>('normal');
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [showRefs, setShowRefs] = useState(false);
+  const [refs, setRefs] = useState<Reference[]>([]);
+  // Which models draw this run's frames and make its clips (per run, so models
+  // can be compared): the environment's default, an API model, or one of the
+  // plans connected on the Accounts page.
+  const [imageModel, setImageModel] = useState('default');
+  const [videoModel, setVideoModel] = useState('default');
+  const { image: imageModels, video: videoModels } = useModelOptions();
+  // Images in the brand library NOT to attach to this run. The library is per
+  // brand, and one brand can sell several products: attaching every image put
+  // the Calm & Stress Relief jar into a Grüns ad as a second "product", and the
+  // pack shot could come out as the wrong product entirely. An exclusion set
+  // rather than a selection, so a new upload is attached without a second click.
+  const [excludedRefs, setExcludedRefs] = useState<Set<string>>(new Set());
+  const usedRefs = refs.filter((r) => !excludedRefs.has(r.id));
+  const toggleRef = useCallback((id: string) => {
+    setExcludedRefs((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  // Reference images belong to the BRAND, not the run: uploaded once, reused by
+  // every ad. The run records which ones it used, so a later re-run reproduces
+  // the same shots even if the library has moved on.
+  //
+  // Reloading is a counter rather than a callback that sets state: the effect
+  // owns the only write, and its `alive` flag drops a response that lands after
+  // the modal is gone.
+  const [refsVersion, setRefsVersion] = useState(0);
+  const reloadRefs = useCallback(() => setRefsVersion((n) => n + 1), []);
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      const res = await fetch('/api/references', { cache: 'no-store' });
+      if (!alive || !res.ok) return;
+      const json = await res.json().catch(() => null);
+      if (alive && json) setRefs(json.references ?? []);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [refsVersion]);
+
+  const [quote, setQuote] = useState<Quote | null>(null);
+  const [quoting, setQuoting] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const wordCount = useMemo(() => script.trim().split(/\s+/).filter(Boolean).length, [script]);
+  const scriptWarning = useMemo(() => scriptProblemMessage(script), [script]);
+  const done = { 1: wordCount > 0 && !scriptWarning, 2: true, 3: true, 4: true };
+
+  /**
+   * The quote is computed on the server, never here. This dialog is the gate:
+   * no vendor call happens until the returned figure has been confirmed and
+   * held against the brand's balance.
+   */
+  async function openAllowances() {
+    setQuoting(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/quote', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ script, speed, voiceId, pace }),
+      });
+      if (!res.ok) throw new Error(await errorText(res));
+      setQuote(await res.json());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setQuoting(false);
+    }
+  }
+
+  async function confirmAndRun(mode: 'full_auto' | 'review_prompts') {
+    setSubmitting(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/runs', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          name: name.trim() || 'Untitled run',
+          script,
+          characterStyleId,
+          explainerOverride,
+          voiceId,
+          speed,
+          brief,
+          aspectRatio,
+          referenceIds: usedRefs.map((r) => r.id),
+          mode,
+          pace,
+          imageProvider: imageModel === 'default' ? null : imageModel,
+          videoProvider: videoModel === 'default' ? null : videoModel,
+        }),
+      });
+      if (!res.ok) throw new Error(await errorText(res));
+      const { id } = await res.json();
+      router.push(`/runs/${id}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <>
+      <section className="rounded-2xl border border-black/[0.07] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+        <h2 className="px-6 pb-3 pt-5 text-[16px] font-semibold">Build your VSL</h2>
+
+        <div className="grid grid-cols-4 border-y border-black/[0.06]">
+          {STEPS.map((s) => {
+            const active = step === s.id;
+            const complete = s.id < step && done[s.id];
+            return (
+              <button
+                key={s.id}
+                onClick={() => setStep(s.id)}
+                className={`flex items-center justify-center gap-2 border-b-2 px-3 py-3 text-[14.5px] transition ${
+                  active
+                    ? 'border-rose-500 bg-white font-medium text-black'
+                    : 'border-transparent bg-black/[0.02] text-ink-2 hover:text-ink'
+                }`}
+              >
+                <span
+                  className={`grid h-[18px] w-[18px] place-items-center rounded-full text-[12px] ${
+                    complete
+                      ? 'bg-emerald-500 text-white'
+                      : active
+                        ? 'bg-black text-white'
+                        : 'bg-black/10 text-ink-2'
+                  }`}
+                >
+                  {complete ? '✓' : String(s.id).padStart(2, '0')}
+                </span>
+                {s.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="p-6">
+          {step === 1 && (
+            <StepScript
+              script={script}
+              setScript={setScript}
+              name={name}
+              setName={setName}
+              wordCount={wordCount}
+              warning={scriptWarning}
+              onNext={() => setStep(2)}
+            />
+          )}
+          {step === 2 && (
+            <StepStyle
+              characterStyleId={characterStyleId}
+              setCharacterStyleId={setCharacterStyleId}
+              explainerOverride={explainerOverride}
+              setExplainerOverride={setExplainerOverride}
+              onBack={() => setStep(1)}
+              onNext={() => setStep(3)}
+            />
+          )}
+          {step === 3 && (
+            <StepVoice
+              voiceId={voiceId}
+              setVoiceId={setVoiceId}
+              speed={speed}
+              setSpeed={setSpeed}
+              script={script}
+              onBack={() => setStep(2)}
+              onNext={() => setStep(4)}
+            />
+          )}
+          {step === 4 && (
+            <StepBrief
+              brief={brief}
+              setBrief={setBrief}
+              aspectRatio={aspectRatio}
+              setAspectRatio={setAspectRatio}
+              pace={pace}
+              setPace={setPace}
+              showAdvanced={showAdvanced}
+              setShowAdvanced={setShowAdvanced}
+              onOpenRefs={() => setShowRefs(true)}
+              imageModel={imageModel}
+              setImageModel={setImageModel}
+              imageModels={imageModels}
+              videoModel={videoModel}
+              setVideoModel={setVideoModel}
+              videoModels={videoModels}
+              usedRefs={usedRefs}
+              totalRefs={refs.length}
+              onBack={() => setStep(3)}
+            />
+          )}
+        </div>
+      </section>
+
+      {step === 4 && (
+        <div className="mt-4 flex items-center justify-between rounded-2xl border border-black/[0.07] bg-white px-5 py-3.5">
+          <span className="text-[14.5px] text-ink-3">
+            {wordCount > 0 ? 'Ready' : 'Add a script to continue'}
+          </span>
+          <button
+            disabled={wordCount === 0 || scriptWarning !== null || quoting}
+            onClick={openAllowances}
+            className="rounded-lg bg-gradient-to-r from-violet-600 to-rose-500 px-4 py-2 text-[14.5px] font-medium text-white disabled:opacity-40"
+          >
+            {quoting ? 'Calculating…' : '✦ Create VSL'}
+          </button>
+        </div>
+      )}
+
+      {error && (
+        <p className="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[13.5px] text-rose-700">
+          {error}
+        </p>
+      )}
+
+      {showRefs && (
+        <ReferencesModal
+          refs={refs}
+          excluded={excludedRefs}
+          onToggle={toggleRef}
+          onChanged={reloadRefs}
+          onClose={() => setShowRefs(false)}
+        />
+      )}
+
+      {quote && (
+        <AllowancesModal
+          quote={quote}
+          submitting={submitting}
+          onCancel={() => setQuote(null)}
+          onConfirm={confirmAndRun}
+        />
+      )}
+    </>
+  );
+}
+
+// ── Step 1 ───────────────────────────────────────────────────────────────────
+
+function StepScript(props: {
+  script: string;
+  setScript: (v: string) => void;
+  name: string;
+  setName: (v: string) => void;
+  wordCount: number;
+  warning: string | null;
+  onNext: () => void;
+}) {
+  return (
+    <div>
+      <h3 className="mb-3 text-[15px] font-medium">Start with your script</h3>
+      <div className="rounded-xl border border-black/[0.08] bg-[#fcfcfb]">
+        <div className="flex items-center gap-2 border-b border-black/[0.06] px-4 py-2 text-[13.5px] text-ink-3">
+          <span>▤</span> Source script
+        </div>
+        <textarea
+          value={props.script}
+          onChange={(e) => props.setScript(e.target.value)}
+          rows={11}
+          placeholder="Paste the finished voiceover script. Write it yourself — automating the script is the one part that does not work well."
+          className="w-full resize-none bg-transparent px-4 py-3 text-[15px] leading-[1.7] outline-none placeholder:text-ink-4"
+        />
+        <div className="flex items-center gap-3 border-t border-black/[0.06] px-4 py-2.5">
+          <input
+            value={props.name}
+            onChange={(e) => props.setName(e.target.value)}
+            placeholder="Run name"
+            className="min-w-0 flex-1 bg-transparent text-[13.5px] outline-none placeholder:text-ink-4"
+          />
+          <span className="text-[13.5px] text-ink-3">{props.wordCount} words</span>
+          <span className="text-[13.5px] text-ink-3">Single VSL</span>
+          <button
+            disabled={props.wordCount === 0 || props.warning !== null}
+            onClick={props.onNext}
+            className="rounded-lg bg-ink px-3.5 py-1.5 text-[13.5px] font-medium text-white disabled:opacity-30"
+          >
+            → Choose a style
+          </button>
+        </div>
+      </div>
+      {props.warning && (
+        <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13.5px] text-amber-800">
+          {props.warning}
+        </p>
+      )}
+    </div>
+  );
+}
+
+// ── Step 2 ───────────────────────────────────────────────────────────────────
+
+/**
+ * The preview is the anchor image `npm run style:anchor` generated from this
+ * preset's own framePrompt — so what the card shows is what the pipeline will
+ * actually produce, not an illustration of it.
+ *
+ * Two cards have no style behind them (Off and Auto) and a preset can exist
+ * before its anchor has been generated, so both land on the same honest empty
+ * state. Never substitute a stand-in image: a preview that did not come from
+ * the prompt is a preview that lies.
+ */
+function StyleCard(props: {
+  name: string;
+  blurb?: string;
+  /** Second line under the name — what Off/Auto actually do. */
+  sub?: string;
+  styleId?: string;
+  group?: ShotType;
+  disabled?: boolean;
+  selected: boolean;
+  onClick: () => void;
+}) {
+  const [missing, setMissing] = useState(false);
+  // The thumbnail, not the anchor: the full-size anchor exists to be fed back
+  // to the image model, and thirty of them is 8MB to draw one form step.
+  //
+  // Keyed on the axis as well as the style, because the same look sells
+  // differently on each: Pixar Character as a person, Pixar Character as a
+  // cutaway organ. Same preset, two pictures.
+  const src =
+    props.styleId && props.group && !missing
+      ? `/styles/preview/${anchorName(props.styleId, props.group)}`
+      : null;
+
+  return (
+    <button
+      onClick={props.onClick}
+      disabled={props.disabled}
+      title={props.blurb}
+      className={`group w-[128px] shrink-0 snap-start overflow-hidden rounded-xl border text-left transition ${
+        props.disabled
+          ? 'cursor-not-allowed border-black/[0.06] opacity-40'
+          : props.selected
+            ? 'border-black ring-2 ring-black/10'
+            : 'border-black/[0.08] hover:border-black/25'
+      }`}
+    >
+      <div className="relative aspect-[4/5] overflow-hidden bg-gradient-to-br from-black/[0.05] to-black/[0.12]">
+        {src ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={src}
+            alt={`${props.name} style preview`}
+            loading="lazy"
+            onError={() => setMissing(true)}
+            className="h-full w-full object-cover"
+          />
+        ) : (
+          <span className="grid h-full w-full place-items-center px-2 text-center text-[12px] leading-tight text-ink-4">
+            Preview unavailable
+          </span>
+        )}
+        {props.selected && (
+          <span className="absolute right-1.5 top-1.5 grid h-4 w-4 place-items-center rounded bg-black text-[12px] text-white">
+            ✓
+          </span>
+        )}
+      </div>
+      <div className="border-t border-black/[0.06] px-2 py-1.5 leading-tight">
+        <span className="block text-[12.5px] font-medium">{props.name}</span>
+        {props.sub && (
+          <span className="mt-0.5 block truncate text-[12px] text-ink-3">{props.sub}</span>
+        )}
+      </div>
+    </button>
+  );
+}
+
+function StepStyle(props: {
+  characterStyleId: string;
+  setCharacterStyleId: (v: string) => void;
+  explainerOverride: string;
+  setExplainerOverride: (v: string) => void;
+  onBack: () => void;
+  onNext: () => void;
+}) {
+  // Each axis may be switched off, but not both at once: the Off card on one
+  // side goes dead while the other side is already off, so the invalid pair
+  // cannot be reached rather than being reported after the fact.
+  const characterIsOff = props.characterStyleId === CHARACTER_OFF;
+  const explainerIsOff = props.explainerOverride === EXPLAINER_OFF;
+
+  return (
+    <div>
+      <h3 className="mb-4 text-[15px] font-medium">Choose the visual style</h3>
+
+      <p className="mb-2 text-[13.5px] font-medium text-ink-2">Character Shots</p>
+      <div className="mb-6 -mx-1 flex snap-x gap-2.5 overflow-x-auto px-1 pb-2">
+        {/*
+          Switching the character axis off gives an ad made entirely of
+          explainer shots — no people at all. It is only offered while the
+          explainer axis is actually set to a style: turning both off asks for
+          a run with no style anywhere, which resolveStyleId refuses.
+        */}
+        <StyleCard
+          name="Off"
+          blurb={
+            explainerIsOff
+              ? 'Pick an explainer style first — a run needs at least one style.'
+              : 'No character shots. The whole ad is explainer shots.'
+          }
+          sub="Explainer Only"
+          disabled={explainerIsOff}
+          selected={props.characterStyleId === CHARACTER_OFF}
+          onClick={() => props.setCharacterStyleId(CHARACTER_OFF)}
+        />
+        {CHARACTER_STYLES.map((s) => (
+          <StyleCard
+            key={s.id}
+            name={s.name}
+            blurb={s.blurb}
+            styleId={s.id}
+            group="character"
+            selected={props.characterStyleId === s.id}
+            onClick={() => props.setCharacterStyleId(s.id)}
+          />
+        ))}
+      </div>
+
+      <p className="mb-2 text-[13.5px] font-medium text-ink-2">
+        Explainer Shots{' '}
+        <span className="ml-1 text-[12px] uppercase tracking-wide text-ink-4">
+          optional override
+        </span>
+      </p>
+      <div className="-mx-1 flex snap-x gap-2.5 overflow-x-auto px-1 pb-2">
+        <StyleCard
+          name="Off"
+          blurb={
+            characterIsOff
+              ? 'Pick a character style first — a run needs at least one style.'
+              : 'Explainer shots reuse the character style.'
+          }
+          sub="Character Only"
+          disabled={characterIsOff}
+          selected={props.explainerOverride === EXPLAINER_OFF}
+          onClick={() => props.setExplainerOverride(EXPLAINER_OFF)}
+        />
+        <StyleCard
+          name="Auto"
+          blurb="The planner picks the explainer style that fits the script."
+          sub="Choose an explainer style per scene"
+          selected={props.explainerOverride === EXPLAINER_AUTO}
+          onClick={() => props.setExplainerOverride(EXPLAINER_AUTO)}
+        />
+        {EXPLAINER_STYLES.map((s) => (
+          <StyleCard
+            key={s.id}
+            name={s.name}
+            blurb={s.blurb}
+            styleId={s.id}
+            group="explainer"
+            selected={props.explainerOverride === s.id}
+            onClick={() => props.setExplainerOverride(s.id)}
+          />
+        ))}
+      </div>
+
+      <div className="mt-6 flex justify-end gap-2">
+        <button
+          onClick={props.onBack}
+          className="rounded-lg border border-black/[0.1] px-3.5 py-1.5 text-[13.5px]"
+        >
+          ← Back
+        </button>
+        <button
+          onClick={props.onNext}
+          className="rounded-lg bg-ink px-3.5 py-1.5 text-[13.5px] font-medium text-white"
+        >
+          Choose a voice →
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ── Step 3 ───────────────────────────────────────────────────────────────────
+
+function StepVoice(props: {
+  voiceId: string;
+  setVoiceId: (v: string) => void;
+  speed: number;
+  setSpeed: (v: number) => void;
+  script: string;
+  onBack: () => void;
+  onNext: () => void;
+}) {
+  // One element, not one per card: several playing at once is the usual bug in
+  // a picker like this, and it is unlistenable.
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const [playingId, setPlayingId] = useState<string | null>(null);
+
+  function preview(v: (typeof VOICES)[number]) {
+    const el = audioRef.current;
+    if (!el || !v.previewUrl) return;
+    if (playingId === v.id) {
+      el.pause();
+      setPlayingId(null);
+      return;
+    }
+    el.src = v.previewUrl;
+    void el.play().then(() => setPlayingId(v.id)).catch(() => setPlayingId(null));
+  }
+
+  // Mirrors the server-side prosody model closely enough for a label.
+  const words = props.script.trim().split(/\s+/).filter(Boolean).length;
+  const seconds = Math.round(words / (2.6 * props.speed));
+
+  return (
+    <div>
+      <h3 className="mb-4 text-[15px] font-medium">Choose the voice</h3>
+      <audio ref={audioRef} onEnded={() => setPlayingId(null)} className="hidden" />
+      <div className="grid grid-cols-6 gap-2.5">
+        {VOICES.map((v) => (
+          <div
+            key={v.id}
+            onClick={() => props.setVoiceId(v.id)}
+            className={`cursor-pointer rounded-xl border px-2.5 py-3 text-center transition ${
+              props.voiceId === v.id
+                ? 'border-black ring-2 ring-black/10'
+                : 'border-black/[0.08] hover:border-black/25'
+            }`}
+          >
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                preview(v);
+              }}
+              disabled={!v.previewUrl}
+              title={v.previewUrl ? 'Play sample' : 'No sample — run npm run voices:sync'}
+              className={`mx-auto mb-1.5 grid h-6 w-6 place-items-center rounded-full text-[12px] ${
+                playingId === v.id
+                  ? 'bg-black text-white'
+                  : v.previewUrl
+                    ? 'bg-black/[0.06] hover:bg-black/15'
+                    : 'bg-black/[0.03] text-ink-4'
+              }`}
+            >
+              {playingId === v.id ? '❚❚' : '▶'}
+            </button>
+            <span className="block truncate text-[12.5px] font-medium leading-tight">{v.name}</span>
+            <span className="block truncate text-[12px] text-ink-3">
+              {v.providerName ? v.providerName.split(/[-–]/)[0].trim() : v.descriptor} · {v.gender}
+            </span>
+            {v.wps && (
+              <span className="block text-[12px] text-ink-4">{v.wps} wps</span>
+            )}
+          </div>
+        ))}
+      </div>
+
+      <div className="mt-4 flex items-center gap-3 rounded-xl border border-black/[0.08] bg-[#fcfcfb] px-4 py-3">
+        <select
+          value={props.speed}
+          onChange={(e) => props.setSpeed(Number(e.target.value))}
+          className="rounded-lg border border-black/[0.1] bg-white px-2 py-1 text-[13.5px]"
+        >
+          {SPEED_OPTIONS.map((s) => (
+            <option key={s} value={s}>
+              {s}x{s === RECOMMENDED_SPEED ? ' — Recommended' : ''}
+            </option>
+          ))}
+        </select>
+        <p className="text-[13.5px] text-ink-3">
+          {props.script.trim()
+            ? `About ${seconds}s for this script at ${VOICES.find((v) => v.id === props.voiceId)?.wps ?? '~3'} words/sec. This changes the generated master before scenes are timed.`
+            : 'Paste a script in step 1 to see how long the read will be. Speed changes the generated master before scenes are timed — and therefore the price.'}
+        </p>
+      </div>
+
+      <div className="mt-6 flex justify-end gap-2">
+        <button
+          onClick={props.onBack}
+          className="rounded-lg border border-black/[0.1] px-3.5 py-1.5 text-[13.5px]"
+        >
+          ← Back
+        </button>
+        <button
+          onClick={props.onNext}
+          className="rounded-lg bg-ink px-3.5 py-1.5 text-[13.5px] font-medium text-white"
+        >
+          Add optional guidance →
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ── Step 4 ───────────────────────────────────────────────────────────────────
+
+function StepBrief(props: {
+  brief: string;
+  setBrief: (v: string) => void;
+  aspectRatio: '9:16' | '1:1' | '16:9';
+  setAspectRatio: (v: '9:16' | '1:1' | '16:9') => void;
+  pace: Pace;
+  setPace: (v: Pace) => void;
+  showAdvanced: boolean;
+  setShowAdvanced: (v: boolean) => void;
+  onOpenRefs: () => void;
+  imageModel: string;
+  setImageModel: (v: string) => void;
+  imageModels: ModelOption[];
+  videoModel: string;
+  setVideoModel: (v: string) => void;
+  videoModels: ModelOption[];
+  usedRefs: Reference[];
+  totalRefs: number;
+  onBack: () => void;
+}) {
+  return (
+    <div>
+      <h3 className="mb-3 text-[15px] font-medium">Optional creative guidance</h3>
+
+      <div className="rounded-xl border border-rose-200 bg-white">
+        <div className="flex items-center gap-2 border-b border-rose-100 px-4 py-2 text-[13.5px] text-rose-600">
+          ✦ Claude will create the visual brief
+        </div>
+        <textarea
+          value={props.brief}
+          onChange={(e) => props.setBrief(e.target.value)}
+          rows={6}
+          placeholder="For example: keep the product visible in the final scene."
+          className="w-full resize-none bg-transparent px-4 py-3 text-[14.5px] outline-none placeholder:text-ink-4"
+        />
+        <p className="border-t border-black/[0.06] px-4 py-2 text-[12.5px] text-ink-3">
+          Leave it blank and the back-end prompting handles it. Create VSL asks Claude to turn the
+          script, styles, references and this note into the full brief and scene plan.
+        </p>
+      </div>
+
+      <button
+        onClick={props.onOpenRefs}
+        className="mt-3 w-full rounded-xl border border-black/[0.08] px-4 py-2.5 text-left text-[14px] hover:bg-black/[0.02]"
+      >
+        <span className="flex items-center justify-between">
+          <span className="text-ink-2">
+            ▤ References
+            {props.totalRefs > 0 && (
+              <span className="ml-2 text-[12.5px] text-ink-3">
+                {props.usedRefs.length} of {props.totalRefs} used in this run
+              </span>
+            )}
+          </span>
+          <span className="rounded-md border border-black/[0.1] px-2 py-0.5 text-[12.5px]">
+            {props.totalRefs > 0 ? 'Choose' : 'Add'}
+          </span>
+        </span>
+        {/* Named, not counted: "3 attached" hid that one was another product. */}
+        {props.usedRefs.length > 0 && (
+          <span className="mt-1.5 flex flex-wrap gap-1">
+            {props.usedRefs.map((r) => (
+              <span
+                key={r.id}
+                className="rounded border border-black/[0.08] bg-black/[0.03] px-1.5 py-0.5 text-[12px] text-ink-2"
+              >
+                {r.kind}: {r.label ?? 'untitled'}
+              </span>
+            ))}
+          </span>
+        )}
+      </button>
+
+      <ModelPicker
+        variant="dropdown"
+        title="Image model (starter frames)"
+        name="image-model"
+        options={props.imageModels}
+        value={props.imageModel}
+        onChange={props.setImageModel}
+      />
+      <ModelPicker
+        variant="dropdown"
+        title="Video model (clips)"
+        name="video-model"
+        options={props.videoModels}
+        value={props.videoModel}
+        onChange={props.setVideoModel}
+      />
+
+      <div className="mt-4">
+        <p className="mb-1.5 text-[12.5px] font-medium text-ink-2">Pace</p>
+        <div className="flex gap-1.5">
+          {PACES.map((p) => (
+            <button
+              key={p.id}
+              onClick={() => props.setPace(p.id)}
+              title={p.detail}
+              className={`rounded-lg border px-3 py-1 text-[13.5px] ${props.pace === p.id ? 'border-black bg-ink text-white' : 'border-black/[0.1]'}`}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+        <p className="mt-1.5 text-[12.5px] text-ink-3">
+          {PACES.find((p) => p.id === props.pace)?.detail}. A faster ad cuts more often: more shots, so more frames and clips to pay for.
+        </p>
+      </div>
+
+      <div className="mt-2 rounded-xl border border-black/[0.08]">
+        <button
+          onClick={() => props.setShowAdvanced(!props.showAdvanced)}
+          className="flex w-full items-center justify-between px-4 py-2.5 text-[14px] text-ink-2"
+        >
+          Advanced <span className="text-ink-4">{props.showAdvanced ? '⌃' : '⌄'}</span>
+        </button>
+        {props.showAdvanced && (
+          <div className="border-t border-black/[0.06] px-4 py-3">
+            <p className="mb-1.5 text-[12.5px] font-medium text-ink-2">Aspect ratio</p>
+            <div className="flex gap-1.5">
+              {(['9:16', '1:1', '16:9'] as const).map((r) => (
+                <button
+                  key={r}
+                  onClick={() => props.setAspectRatio(r)}
+                  className={`rounded-lg border px-3 py-1 text-[13.5px] ${
+                    props.aspectRatio === r
+                      ? 'border-black bg-ink text-white'
+                      : 'border-black/[0.1]'
+                  }`}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
+            <p className="mt-2 text-[12.5px] text-ink-3">
+              Handled at planning time so shots are composed for the frame, not cropped on export.
+            </p>
+          </div>
+        )}
+      </div>
+
+      <div className="mt-6 flex justify-start">
+        <button
+          onClick={props.onBack}
+          className="rounded-lg border border-black/[0.1] px-3.5 py-1.5 text-[13.5px]"
+        >
+          ← Back
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ── Modals ───────────────────────────────────────────────────────────────────
+
+/**
+ * Reference images, uploaded once per brand and reused by every run.
+ *
+ * A `product` image is the one that matters most: without it the model invents
+ * a bottle, and a viewer who knows the product sees a fake immediately. It is
+ * attached only to the shots the planner marked as showing the product.
+ */
+/**
+ * A reference's notes, edited in place: a product's facts are what the frame
+ * and clip checks hold its pictures to, so they can be added when a check
+ * misses something, not only at upload.
+ */
+function RefNotes(props: { reference: Reference; onSaved: () => void }) {
+  const [text, setText] = useState(props.reference.notes ?? '');
+  const [state, setState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const dirty = text.trim() !== (props.reference.notes ?? '').trim();
+  async function save() {
+    if (!dirty) return;
+    setState('saving');
+    const res = await fetch('/api/references', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: props.reference.id, notes: text }),
+    }).catch(() => null);
+    setState(res?.ok ? 'saved' : 'error');
+    if (res?.ok) props.onSaved();
+  }
+  return (
+    <div className="px-2 pb-2">
+      <textarea
+        rows={2}
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          setState('idle');
+        }}
+        onBlur={() => void save()}
+        placeholder={props.reference.kind === 'product' ? 'Facts: label text, colours, logo…' : 'Notes…'}
+        className="w-full resize-y rounded border border-black/[0.08] px-1.5 py-1 text-[12px] leading-snug outline-none focus:border-black/30 placeholder:text-ink-4"
+      />
+      <p className="h-3 text-[12px] text-ink-3">
+        {state === 'saving' ? 'Saving…' : state === 'saved' ? '✓ Saved' : state === 'error' ? 'Could not save' : dirty ? 'Saved when you click away' : ''}
+      </p>
+    </div>
+  );
+}
+
+function ReferencesModal(props: {
+  refs: Reference[];
+  excluded: Set<string>;
+  onToggle: (id: string) => void;
+  onChanged: () => void;
+  onClose: () => void;
+}) {
+  const [kind, setKind] = useState<ReferenceKind>(REFERENCE_KINDS[0]);
+  const [notes, setNotes] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const ofKind = props.refs.filter((r) => r.kind === kind);
+  const full = ofKind.length >= MAX_REFS_PER_KIND;
+
+  async function upload(file: File) {
+    setBusy(true);
+    setError(null);
+    try {
+      const body = new FormData();
+      body.append('file', file);
+      body.append('kind', kind);
+      body.append('notes', notes);
+      const res = await fetch('/api/references', { method: 'POST', body });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error ?? `Upload failed (${res.status})`);
+      setNotes('');
+      props.onChanged();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+      if (fileRef.current) fileRef.current.value = '';
+    }
+  }
+
+  async function remove(id: string) {
+    setBusy(true);
+    try {
+      await fetch(`/api/references?id=${id}`, { method: 'DELETE' });
+      props.onChanged();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Overlay onClose={props.onClose}>
+      <div className="w-[640px] rounded-2xl bg-white p-5 shadow-xl">
+        <div className="mb-4 flex items-center justify-between">
+          <h4 className="text-[16px] font-semibold">References</h4>
+          <button onClick={props.onClose} className="text-ink-4 hover:text-black">
+            ✕
+          </button>
+        </div>
+        <div className="mb-4 grid grid-cols-4 gap-1.5">
+          {REFERENCE_KINDS.map((k) => (
+            <button
+              key={k}
+              onClick={() => setKind(k)}
+              className={`rounded-lg border px-3 py-1.5 text-[13.5px] capitalize ${
+                kind === k ? 'border-black bg-ink text-white' : 'border-black/[0.1]'
+              }`}
+            >
+              {k}
+              <span className="ml-1 text-[12px] opacity-60">
+                {props.refs.filter((r) => r.kind === k).length}
+              </span>
+            </button>
+          ))}
+        </div>
+
+        {ofKind.length > 0 && (
+          <div className="mb-3 grid grid-cols-3 gap-2">
+            {ofKind.map((r) => {
+              const used = !props.excluded.has(r.id);
+              return (
+              <div
+                key={r.id}
+                className={`group relative overflow-hidden rounded-xl border ${
+                  used ? 'border-black/60 ring-2 ring-black/10' : 'border-black/[0.08] opacity-50'
+                }`}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={r.url} alt={r.label ?? ''} className="aspect-square w-full object-cover" />
+                <button
+                  onClick={() => props.onToggle(r.id)}
+                  title={used ? 'Leave this image out of this run' : 'Use this image in this run'}
+                  className={`absolute left-1 top-1 rounded px-1.5 py-0.5 text-[12px] font-medium ${
+                    used ? 'bg-black text-white' : 'bg-white/90 text-ink-2'
+                  }`}
+                >
+                  {used ? '✓ Used' : 'Not used'}
+                </button>
+                <button
+                  onClick={() => remove(r.id)}
+                  disabled={busy}
+                  className="absolute right-1 top-1 rounded bg-black/70 px-1.5 py-0.5 text-[12px] text-white opacity-0 transition group-hover:opacity-100"
+                >
+                  Remove
+                </button>
+                <p className="truncate px-2 py-1 text-[12px] text-ink-2">{r.label}</p>
+                <RefNotes reference={r} onSaved={props.onChanged} />
+              </div>
+              );
+            })}
+          </div>
+        )}
+
+        <div className="rounded-xl border border-dashed border-black/[0.15] p-4">
+          <div className="mb-3 flex items-center justify-between text-[13.5px] text-ink-3">
+            <span className="capitalize">
+              {kind} {ofKind.length}/{MAX_REFS_PER_KIND}
+              {full ? ' · full' : ' · PNG, JPEG or WebP, up to 12MB'}
+            </span>
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void upload(f);
+              }}
+            />
+            <button
+              disabled={busy || full}
+              onClick={() => fileRef.current?.click()}
+              className="rounded-md border border-black/[0.1] px-2 py-1 text-[12.5px] disabled:opacity-40"
+            >
+              {busy ? 'Uploading…' : 'Add image'}
+            </button>
+          </div>
+          <textarea
+            rows={3}
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder={
+              kind === 'product'
+                ? 'Product facts — exact label text, colours, logo, what must never change, e.g. "green pouch; yellow outline bear head with a ring nose, no mouth; lowercase \'grüns\' under it". Told to the planner and checked on every frame and clip.'
+                : `${kind} notes — told to the planner`
+            }
+            className="w-full resize-none rounded-lg border border-black/[0.08] px-3 py-2 text-[13.5px] outline-none placeholder:text-ink-4"
+          />
+        </div>
+
+        {error && <p className="mt-2 text-[13px] text-rose-600">{error}</p>}
+
+        <p className="mt-3 text-[12.5px] text-ink-3">
+          Three images per kind is the cap on purpose — enough to lock an identity, not enough to
+          dilute the prompt. Product images are attached only to the shots that show the product.
+          The library is shared by every product of this brand — untick images of other products.
+        </p>
+        <div className="mt-4 flex justify-start">
+          <button
+            onClick={props.onClose}
+            className="rounded-lg bg-ink px-4 py-1.5 text-[13.5px] font-medium text-white"
+          >
+            Done
+          </button>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+function AllowancesModal(props: {
+  quote: Quote;
+  submitting: boolean;
+  onCancel: () => void;
+  onConfirm: (mode: 'full_auto' | 'review_prompts') => void;
+}) {
+  const { quote } = props;
+  return (
+    <Overlay onClose={props.onCancel}>
+      <div className="w-[620px] rounded-2xl bg-white p-5 shadow-xl">
+        <h4 className="text-[16px] font-semibold">
+          {quote.billing ? 'Review allowances' : 'Estimated vendor cost'}
+        </h4>
+        <p className="mt-1 text-[13.5px] text-ink-3">
+          {quote.billing
+            ? 'The server calculated the exact allowance categories for this Script to Ads action.'
+            : 'What fal, ElevenLabs and Claude are expected to bill the company for this run, in USD. Nobody is charged.'}
+        </p>
+
+        <div className="my-4 overflow-hidden rounded-xl border border-black/[0.08]">
+          {quote.estimate.lines.map((l) => (
+            <div
+              key={l.key}
+              className="flex items-baseline justify-between border-b border-black/[0.05] px-4 py-2 last:border-b-0"
+            >
+              <span className="text-[14px]">{l.label}</span>
+              <span className="flex items-baseline gap-3">
+                <span className="text-[12.5px] text-ink-3">{l.detail}</span>
+                <span className="w-14 text-right text-[14px] tabular-nums">
+                  {quote.billing ? l.credits : `$${l.credits.toFixed(2)}`}
+                </span>
+              </span>
+            </div>
+          ))}
+        </div>
+
+        <p className="text-[12.5px] text-ink-3">
+          Predicted {quote.predicted.segmentCount} clips over {quote.predicted.audioSeconds}s ·{' '}
+          {quote.predicted.generatedSeconds}s generated ({Math.round(quote.predicted.wasteRatio * 100)}%
+          trimmed).
+          {quote.billing && ` Held: ${quote.hold} credits, settled at actuals when the run finishes.`}
+        </p>
+        <p className="mt-2 text-[13.5px] font-medium">No generation starts until you confirm this estimate.</p>
+        <p className="mt-1 text-[13px] text-ink-3">
+          <span className="font-medium text-ink-2">Review frames first</span> stops after the
+          starter frames so you can check each picture and prompt, redraw any that are wrong, and
+          only then pay for the videos — which are most of this estimate.
+        </p>
+
+        <div className="mt-4 flex items-center justify-end gap-2">
+          <button onClick={props.onCancel} className="px-3 py-2 text-[14px] text-ink-2">
+            Cancel
+          </button>
+          <button
+            onClick={() => props.onConfirm('full_auto')}
+            disabled={props.submitting}
+            className="rounded-lg border border-black/[0.12] px-3.5 py-2 text-[14px] text-ink disabled:opacity-50"
+          >
+            Full Auto → Editor
+          </button>
+          <button
+            onClick={() => props.onConfirm('review_prompts')}
+            disabled={props.submitting}
+            className="rounded-lg bg-gradient-to-r from-violet-600 to-rose-500 px-4 py-2 text-[14px] font-medium text-white disabled:opacity-50"
+          >
+            {props.submitting
+              ? 'Starting…'
+              : `Review frames first · ${costLabel(quote.estimate.total, quote.billing)}`}
+          </button>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+function Overlay(props: { children: React.ReactNode; onClose: () => void }) {
+  return (
+    <div
+      className="fixed inset-0 z-50 grid place-items-center bg-black/25 p-6"
+      onClick={props.onClose}
+    >
+      <div onClick={(e) => e.stopPropagation()}>{props.children}</div>
+    </div>
+  );
+}
+
+/** A server error as a sentence: the route's { error } when it sent one, never raw JSON. */
+async function errorText(res: Response): Promise<string> {
+  const text = await res.text().catch(() => '');
+  try {
+    const j = JSON.parse(text) as { error?: unknown };
+    if (typeof j.error === 'string') return j.error;
+  } catch {
+    /* not JSON */
+  }
+  return text.slice(0, 300) || `Request failed (${res.status})`;
+}

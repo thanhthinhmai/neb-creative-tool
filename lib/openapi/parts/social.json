@@ -1,0 +1,3504 @@
+{
+  "tags": [
+    {
+      "name": "Video Ads",
+      "description": "Ad videos remade from a reference video for your product (the Social feature, social_projects): upload or link the reference, analyse and plan it, edit the plan, then create the run."
+    },
+    {
+      "name": "Video Ads Batches",
+      "description": "One Video Ads template made for many products in one go (video_batches): each product becomes its own project and run, made one after another."
+    },
+    {
+      "name": "Video Ads Templates",
+      "description": "Finished Video Ads runs saved as reusable recipes (social_templates), and making a new video from one with new product photos."
+    }
+  ],
+  "paths": {
+    "/api/social": {
+      "get": {
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "Video Ads"
+        ],
+        "operationId": "Social_listProjects",
+        "summary": "List the brand's Video Ads projects",
+        "description": "Returns the 30 newest social_projects rows of the current brand, newest first (createdAt descending), as full rows. When no brand is configured the list is empty (200 with projects: []), not an error. Read only; nothing generates.",
+        "responses": {
+          "200": {
+            "description": "The projects of the current brand.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialProjectListResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "Video Ads"
+        ],
+        "operationId": "Social_createProject",
+        "summary": "Start a Video Ads project from a reference video",
+        "description": "Stores the reference video (an uploaded file, or a link downloaded later in the background) and the product photos, inserts a social_projects row, stamps the signed-in user as its creator and starts the analysis in the background (not awaited; the page polls GET /api/social/{id}). Either `video` (non-empty file) or `videoLink` is required; when both are sent the file wins and the link is ignored. A link must be http(s) and must not point to localhost, *.local or a private address (validateVideoLink); it is fetched with yt-dlp (max 200MB). The uploaded video is saved under public/ keyed by its SHA-256. Each photo is re-encoded to JPEG with ffmpeg (long edge capped at 1280px, transparency flattened onto white) and saved. Defaults: name = \"<productName> clone\", aspectRatio 9:16, styleId hyper-realism, adKind social (an unknown adKind also becomes social), textMode onscreen for adKind social and captions otherwise when not given or invalid. The project starts with status \"downloading\" (link) or \"analyzing\" (file). Background status flow: downloading → analyzing → planning → ready, or failed with error set. The analysis detects shots with ffmpeg, then makes several Claude model calls (lib/social/analyze.ts structured: through the Claude Code backend when it is signed in, else the Anthropic API) — these spend Claude plan usage or API money: the reference is read shot by shot (ReferenceAnalysis) and the clone is planned (ClonePlan). The voice is then prepared: the reference's speech is transcribed with ElevenLabs speech-to-text (Scribe, paid per audio minute) and our lines are rewritten by Claude. No frame or video is drawn and no credits are held at this stage. A web-process restart during the analysis leaves the project marked failed with \"Interrupted — …\" after 3 minutes.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialCreateProjectFormDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Project created; the analysis runs in the background.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialProjectResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No brand configured (\"No brand configured.\"), the body is not multipart (\"bad form\"), neither file nor link (\"Paste a link to the reference video, or upload the file.\"), a bad link (e.g. \"That is not a link. Paste the full address, starting with https://\", \"Only http(s) links are supported.\", \"Links to local or private addresses are not allowed.\"), an unsupported video type (\"Unsupported video \\\"<type>\\\" — use MP4, MOV or WebM.\"), a video over 200MB (\"The video is over 200MB.\"), no productName (\"Name the product.\"), no photo (\"Add at least one product photo.\"), more than 10 photos (\"At most 10 photos.\"), a photo that is not PNG/JPEG/WebP (\"\\\"<name>\\\" is not PNG, JPEG or WebP.\") or over 15MB (\"\\\"<name>\\\" is over 15MB.\"), an aspect ratio other than 9:16, 1:1, 16:9 (\"bad aspect ratio\"), or an unknown styleId (\"unknown style \\\"<id>\\\"\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/social/{id}": {
+      "get": {
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "Video Ads"
+        ],
+        "operationId": "Social_getProject",
+        "summary": "Get a Video Ads project with its pipeline and unit prices",
+        "description": "Returns the social_projects row plus what the plan page needs to quote it: the shot pipeline in force (SOCIAL_PIPELINE setting: \"prompt\" or \"copy\"), the unit prices of the current price sheet (frame, copied frame, video per second, before markup) and freeLength (true when the VIDEO_PROVIDER setting is grok, which takes any whole clip length). Side effect: when this project says it is being prepared (downloading, analyzing, planning, adapting), has not been updated for 3 minutes and no job in this process works on it, it is first marked failed with error \"Interrupted — the app restarted while this was being prepared. Press Try again, or delete it.\" Only a project of the current brand is returned (checked before the side effect). This is the endpoint the pages poll while a project is analysed or adapted.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id of the Video Ads project (social_projects.id).",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c2b8e-6a4d-4e2f-9b1a-0c5d7e8f9a10"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialProjectDetailResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No project with this id. Message: \"not found\". A project of another brand, or an id that is not a UUID, answers the same.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "Video Ads"
+        ],
+        "operationId": "Social_updateProject",
+        "summary": "Edit a Video Ads project's plan and settings",
+        "description": "Applies the edits of the plan page. Every field is optional and applied independently; unknown fields and values outside the allowed sets are ignored silently (audioSource, adKind, textMode). Nothing generates and nothing is charged here. shot: merges a partial ShotSpec into the plan shot whose refIndex matches (needs a stored plan; validated with ShotSpec.partial()). skipped / includedExtras replace the plan's lists (numbers). styleId and voiceId must exist in the catalogues. productFacts, talent and brief are trimmed, cut to 6000 characters, and an empty string stores null. voiceLines edits the text of stored lines by index (each text cut to 400 characters); ignored when the project has no voice lines yet. name is trimmed and cut to 120 characters; an empty name is ignored. updatedAt is always bumped. Refused once the project has a run.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id of the Video Ads project (social_projects.id).",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c2b8e-6a4d-4e2f-9b1a-0c5d7e8f9a10"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialUpdateProjectDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated project row.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialProjectResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The shot spec failed validation (\"bad shot spec\"), the styleId is unknown (\"unknown style\") or the voiceId is unknown (\"unknown voice\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No project with this id (\"not found\"). A project of another brand, or an id that is not a UUID, answers the same.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The project already has a run. Message: \"This clone has already been created.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "Video Ads"
+        ],
+        "operationId": "Social_deleteProject",
+        "summary": "Delete a Video Ads project",
+        "description": "Deletes the social_projects row (its plan, analysis and voice lines). A run made from it is kept (runs list, editor), and so are templates saved from it, which carry their own copy of the recipe. Refused while the project is really being prepared (status downloading, analyzing, planning or adapting, and either worked on in this process or updated less than 3 minutes ago). Files under public/ are not removed.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id of the Video Ads project (social_projects.id).",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c2b8e-6a4d-4e2f-9b1a-0c5d7e8f9a10"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No project with this id (\"not found\"). A project of another brand, or an id that is not a UUID, answers the same.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Still being prepared. Message: \"It is still being prepared — delete it once that finishes.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/social/{id}/analyze": {
+      "post": {
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "Video Ads"
+        ],
+        "operationId": "Social_analyzeProject",
+        "summary": "Analyse the reference video again from the start",
+        "description": "Clears the plan and error, sets status \"analyzing\" and runs the whole analysis again in the background: shot detection, first and last frames, the reference analysis and the plan, then the voice (transcript only when none is stored yet, then the lines rewritten). Used for a plan made before shots were copied (no frames to copy, no photo checklist), or to retry a failed project. Spends money: Claude model calls (lib/social/analyze.ts structured: through the Claude Code backend when it is signed in, else the Anthropic API) — these spend Claude plan usage or API money, and ElevenLabs speech-to-text (Scribe, paid per audio minute) when the transcript is missing. No body. Does not download again when the reference video is already stored.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id of the Video Ads project (social_projects.id).",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c2b8e-6a4d-4e2f-9b1a-0c5d7e8f9a10"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Analysis started.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No project with this id (\"not found\"). A project of another brand, or an id that is not a UUID, answers the same.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The project already has a run (\"Already created.\"), or it is still being prepared (\"Already analysing.\"). A project left analysing by a restart for 3 minutes or more can be analysed again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/social/{id}/create": {
+      "post": {
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "Video Ads"
+        ],
+        "operationId": "Social_createRun",
+        "summary": "Create the run from the plan (spends credits)",
+        "description": "Turns the plan into an ordinary run (runs + segments rows) and hands it to the worker. Idempotent: when the project already has a run, its runId is returned with 201 and nothing else happens. Steps: the image and video models are checked (the body's choices, \"default\" or empty = the environment's); the shot list is built from the plan (kept reference shots in order, chosen extra scenes after theirs); the estimate is computed (same as GET /api/social/{id}/estimate); the soundtrack is built (reference audio, music, silence, or the voice lines read now with ElevenLabs text-to-speech (paid per character; takes are cached by text and voice) when audioSource is voice). A run is inserted as draft, then **credits for the whole estimate are held** (credits.hold; refused when the balance is too low, unless billing is off). For the copy pipeline the framing of each copied frame is described by Claude model calls (lib/social/analyze.ts structured: through the Claude Code backend when it is signed in, else the Anthropic API) — these spend Claude plan usage or API money. The sound of the run is transcribed in the background with ElevenLabs speech-to-text (Scribe, paid per audio minute) when audioSource is reference or voice. Each segment is written (method replicate/ai → frames to draw; photo/text → built locally), then the run is set to approved_plan: the worker draws the generated frames (paid image model calls) and stops at the frame review. Videos are paid only after the frames are approved on the run. The project goes to status \"created\" with runId set. When anything fails after the run row was inserted, the hold is released and the run deleted (or marked failed).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id of the Video Ads project (social_projects.id).",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c2b8e-6a4d-4e2f-9b1a-0c5d7e8f9a10"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialCreateRunDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The run was created (or already existed).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialCreateRunResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Any other failure, with the thrown message: a model problem (e.g. \"unknown image model \\\"x\\\"\", \"<label>: <hint>\", \"A real video model needs real starter frames: pick an image model too (the default is mock).\"), \"Analyse the reference video first.\", \"Every shot was removed — keep at least one.\", \"The sound is set to a new voiceover, but it has no lines yet — write them, or pick another sound.\", \"Insufficient credits: need <x>, have <y>\", or a provider error from the voiceover.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No project with this id, or it is another brand's, or the id is not a UUID. Message: \"Social project not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/social/{id}/estimate": {
+      "get": {
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "Video Ads"
+        ],
+        "operationId": "Social_estimateProject",
+        "summary": "Estimate what creating this video will cost",
+        "description": "The same estimate the run will hold (lib/social/build.ts), so the creator shows the figure the server uses. For a project made from a template: estimateTemplate on the template's shots (every shot copied, 2 frames for shots with an end scene, one talent portrait when a shot shows a person). For a clone: estimateClone on the current plan (skipped shots and chosen extras applied; frames priced at the image or copy-image price, one extra frame for the character or talent portrait; videos at the per-second price). Credits include PRICE_MARKUP. Returns estimate null when the project has no plan or no detected shots yet. Nothing generates and nothing is charged.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id of the Video Ads project (social_projects.id).",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c2b8e-6a4d-4e2f-9b1a-0c5d7e8f9a10"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The estimate, or null when not planned yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialEstimateResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No project with this id (\"not found\"), or its template was deleted (\"template not found\"). A project of another brand, or an id that is not a UUID, answers the same.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/social/{id}/music": {
+      "post": {
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "Video Ads"
+        ],
+        "operationId": "Social_uploadMusic",
+        "summary": "Upload the music of a Video Ads project",
+        "description": "Music the user has the rights to — never the reference video's. Saves the file under public/ (keyed by its SHA-256) and sets musicUrl. as=bed (default) plays it under the clone's own sound, ducked while the voice speaks; as=only sets audioSource to \"music\" (the music is the whole sound). volume (0-1, clamped) sets musicVolume when it is a number; otherwise the level is left as it was. Locked once the video is created (change it in the editor's Music tab then). No paid call.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id of the Video Ads project (social_projects.id).",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c2b8e-6a4d-4e2f-9b1a-0c5d7e8f9a10"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialMusicFormDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated project row.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialProjectResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No file in `music` (\"No file.\"), an unsupported type (\"Unsupported audio \\\"<type>\\\" — use MP3, M4A or WAV.\"; accepted: audio/mpeg, audio/mp4, audio/x-m4a, audio/wav, audio/x-wav, audio/aac), or over 30MB (\"Over 30MB.\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No project with this id (\"not found\"). A project of another brand, or an id that is not a UUID, answers the same.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The project already has a run. Message: \"This video is already created — change its music in the editor.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "Video Ads"
+        ],
+        "operationId": "Social_setMusicVolume",
+        "summary": "Set the music level",
+        "description": "Sets musicVolume (clamped to 0-1). Like POST and DELETE, refused once the video is created (change the level in the editor's Music tab then).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id of the Video Ads project (social_projects.id).",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c2b8e-6a4d-4e2f-9b1a-0c5d7e8f9a10"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialMusicVolumeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated project row.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialProjectResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "volume is missing or not a number. Message: \"volume 0-1\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No project with this id. Message: \"not found\". A project of another brand, or an id that is not a UUID, answers the same.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The project already has a run. Message: \"This video is already created — change its music in the editor.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "Video Ads"
+        ],
+        "operationId": "Social_removeMusic",
+        "summary": "Remove the music",
+        "description": "Clears musicUrl. When the music was the whole sound (audioSource music), audioSource becomes \"none\" (silence). The file under public/ is kept.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id of the Video Ads project (social_projects.id).",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c2b8e-6a4d-4e2f-9b1a-0c5d7e8f9a10"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No project with this id. Message: \"not found\". A project of another brand, or an id that is not a UUID, answers the same.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The project already has a run. Message: \"This video is already created — change its music in the editor.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/social/{id}/photos": {
+      "post": {
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "Video Ads"
+        ],
+        "operationId": "Social_addPhotos",
+        "summary": "Add product photos and re-plan",
+        "description": "Adds the photos the coverage check (the plan's photo checklist) asked for, then re-plans in the background: status becomes \"planning\", then \"ready\" (or \"failed\"). Each photo is re-encoded to JPEG (long edge 1280px, white background) and appended to the project's photos; at most 10 photos in total. Re-planning spends money: Claude model calls (lib/social/analyze.ts structured: through the Claude Code backend when it is signed in, else the Anthropic API) — these spend Claude plan usage or API money (the plan, then our voice lines rewritten), and ElevenLabs speech-to-text (Scribe, paid per audio minute) when the transcript is missing. The analysis is not run again.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id of the Video Ads project (social_projects.id).",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c2b8e-6a4d-4e2f-9b1a-0c5d7e8f9a10"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialPhotosFormDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Photos stored; re-planning started.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No photo (\"No photos.\"), more than 10 in total with the existing ones (\"At most 10 photos.\"), a file that is not PNG/JPEG/WebP (\"\\\"<name>\\\" is not PNG, JPEG or WebP.\") or a file over 15MB (\"\\\"<name>\\\" is over 15MB.\"). Every file is checked before any is saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No project with this id (\"not found\"). A project of another brand, or an id that is not a UUID, answers the same.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The project already has a run (\"Already created.\"), or the analysis has not finished (\"Wait for the analysis to finish.\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/social/{id}/template": {
+      "post": {
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "Video Ads"
+        ],
+        "operationId": "Social_saveTemplate",
+        "summary": "Save the project's finished run as a template",
+        "description": "Synchronous (the request lasts as long as the model calls). Requires a run whose every shot has its clip and whose timeline is the reference's (no shot added or removed). For each shot it works out which moment of the reference the frame copies and what of the product it shows, and describes each frame's framing — Claude model calls (lib/social/analyze.ts structured: through the Claude Code backend when it is signed in, else the Anthropic API) — these spend Claude plan usage or API money, several per shot. Reference frames are extracted with ffmpeg. The preview is the run's current export; when there is none or the clips changed since, an export job is queued for the worker and the template is saved without a preview (the render fills it in later). Inserts a social_templates row (name trimmed to 120 characters; empty = the project's name). No credits are held.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id of the Video Ads project (social_projects.id).",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c2b8e-6a4d-4e2f-9b1a-0c5d7e8f9a10"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialSaveTemplateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Template saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialSaveTemplateResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Any other failure, with the thrown message: \"Create the video first: a template is saved from a finished run.\", \"Run not found\", \"The run has no shots.\", \"Every shot needs its clip before the run can be a template.\", \"This run does not follow the reference video shot for shot (shots added or removed), so it cannot be a template yet.\", or a model error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No project with this id, or it is another brand's, or the id is not a UUID. Message: \"Social project not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/social/{id}/voice": {
+      "post": {
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "Video Ads"
+        ],
+        "operationId": "Social_voiceAction",
+        "summary": "Transcribe, rewrite or listen to the project's voice",
+        "description": "The clone's voice on the plan page, by action: transcribe — writes down again what the reference says (ElevenLabs speech-to-text (Scribe, paid per audio minute)), then rewrites our lines (Claude); rewrite — our lines again from the reference's transcript (Claude model calls (lib/social/analyze.ts structured: through the Claude Code backend when it is signed in, else the Anthropic API) — these spend Claude plan usage or API money; does nothing when there is no transcript with speech); listen — reads our lines with the project's voice (or the ad kind's default) on the clone's timeline (skipped shots and extra scenes applied, no line dropped) with ElevenLabs text-to-speech (paid per character; takes are cached by text and voice), and returns the mixed audio file — costs cents. transcribe and rewrite answer with the reloaded project and are refused once the video is created; listen is allowed after creation and answers { audioUrl }. Rewriting may switch audioSource from reference to voice the first time lines are written.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id of the Video Ads project (social_projects.id).",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c2b8e-6a4d-4e2f-9b1a-0c5d7e8f9a10"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialVoiceActionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "transcribe/rewrite: the updated project. listen: the URL of the audio file.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SocialProjectResponseDto"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SocialVoiceListenResponseDto"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "listen with no line that has text (\"No lines to read yet.\"), or an unknown action (\"unknown action\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No project with this id (\"not found\"). A project of another brand, or an id that is not a UUID, answers the same.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "transcribe or rewrite on a project that already has a run. Message: \"This clone has already been created.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The transcription failed (its message, e.g. \"ELEVENLABS_API_KEY is not set. Add it on the Accounts page.\" or \"No reference video.\"), or any provider error during rewrite or listen.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/social/batches": {
+      "get": {
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "Video Ads Batches"
+        ],
+        "operationId": "SocialBatches_listOrEstimate",
+        "summary": "List batches, or estimate a batch",
+        "description": "Two modes. With ?estimate=<templateId>: what a batch of n products from this template will cost — the template estimate per video, times n (n clamped to 1..20, default 1). Nothing starts and nothing is charged; the template must be the current brand's. Without it: the current brand's 50 newest batches, newest first, each with its product counts (items themselves left out).",
+        "parameters": [
+          {
+            "name": "estimate",
+            "in": "query",
+            "required": false,
+            "description": "A template id: switches to estimate mode.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "7b0e4a2c-1d3f-4c5b-8a6e-9f0d1c2b3a4e"
+            }
+          },
+          {
+            "name": "n",
+            "in": "query",
+            "required": false,
+            "description": "Estimate mode: number of products, clamped to 1-20. Not a number = 1.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20,
+              "default": 1,
+              "example": 5
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Estimate mode: { estimate, max }. List mode: { batches }.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SocialBatchEstimateResponseDto"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SocialBatchListResponseDto"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No brand configured. Message: \"No brand configured.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Estimate mode: no template with this id for the current brand, or the id is not a UUID. Message: \"Template not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "Video Ads Batches"
+        ],
+        "operationId": "SocialBatches_start",
+        "summary": "Start a batch: one template, many products (spends credits)",
+        "description": "Validates the form, checks that the confirmed total equals the current estimate (± 0.01), saves the product photos (re-encoded to JPEG), inserts a video_batches row with status running and starts processing in the background (not awaited). Processing, one product after another: a product given only as a link has its title, photos (up to 10) and facts read from the page (Etsy, Shopify, plain pages); a project is started from the template (as POST /api/social/templates/{id}/use: the shot instructions adapted to the product with Claude model calls (lib/social/analyze.ts structured: through the Claude Code backend when it is signed in, else the Anthropic API) — these spend Claude plan usage or API money, the voice lines rewritten, the run created with **credits held for its estimate**), then the batch waits up to 20 minutes for that project's run. Each run stops at its own frame review: the worker draws its frames (paid image calls) and nothing beyond the frames is paid for until the user approves that run's frames; no run is approved on the user's behalf. Item statuses: queued → preparing → created, or failed with error. The batch ends \"done\", or stays \"stopped\" after a stop. options: each string value is cut to 600 characters; empty or \"default\" means null. Keys read: notes, lettering, imageProvider, videoProvider, adKind, voiceId, textMode, talent. Name defaults to \"<template name> · batch\" (cut to 120). Each product: productName cut to 140, link kept only when it starts with http(s)://, facts cut to 2000; it needs a name or a link, and photos or a link.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialBatchStartFormDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Batch started.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialBatchStartResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No brand (\"No brand configured.\"), not multipart (\"bad form\"), items not JSON (\"bad items\"), no product (\"Add at least one product.\"), over 20 products (\"At most 20 products in one batch.\"), over 10 photos for a product (\"Product <n>: at most 10 photos.\"), a photo not PNG/JPEG/WebP (\"\\\"<name>\\\" is not PNG, JPEG or WebP.\") or over 15MB (\"\\\"<name>\\\" is over 15MB.\"), a product with neither name nor link (\"Product <n>: give a name or a link.\") or with neither photos nor link (\"Product <n> (<name>): add photos or a product link.\"). Every product and photo is checked before any photo is saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The template is not this brand's, was deleted, or the id is not a UUID. Message: \"This template no longer exists.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "confirmTotal is missing or differs from the current estimate by more than 0.01 (prices or the template changed). Message: \"The estimate changed since it was shown. Check it again and confirm.\" The body carries the current estimate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialBatchEstimateConflictDto"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected failure while storing the batch (its message).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/social/batches/{id}": {
+      "get": {
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "Video Ads Batches"
+        ],
+        "operationId": "SocialBatches_get",
+        "summary": "Get a batch with each product's project and run",
+        "description": "Returns the batch of the current brand with, per product, its project status and its run (status, error, estimate, actual cost). Read only: nothing starts here. A batch interrupted by a restart answers status \"running\" with running false — nothing works on it until POST /api/social/batches/{id} { action: \"resume\" } (the batch page shows a Resume button for it).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id of the batch (video_batches.id).",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c2b8e-6a4d-4e2f-9b1a-0c5d7e8f9a10"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The batch.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialBatchViewResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No batch with this id for the current brand, the id is not a UUID, or no brand configured. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "Video Ads Batches"
+        ],
+        "operationId": "SocialBatches_control",
+        "summary": "Stop or resume a batch",
+        "description": "stop: sets status \"stopped\"; no further product is started (checked between two products); runs already made stay, and the product being prepared finishes. resume: sets status \"running\" and carries on (also the way to continue a batch interrupted by a restart — GET never does) with the products not started yet (and ones still being prepared); this starts new paid work — Claude adaptation and a credit hold per product. Resuming a batch already being worked on in this process does not start a second processor. A batch that ended \"done\" with failed items is not retried: failed and created items are skipped.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id of the batch (video_batches.id).",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c2b8e-6a4d-4e2f-9b1a-0c5d7e8f9a10"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialBatchActionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The batch after the action.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialBatchViewResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "action is neither stop nor resume. Message: \"unknown action\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No batch with this id for the current brand, the id is not a UUID, or no brand configured. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/social/templates": {
+      "get": {
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "Video Ads Templates"
+        ],
+        "operationId": "SocialTemplates_list",
+        "summary": "List the brand's Video Ads templates",
+        "description": "The current brand's templates, newest first, with what a card needs: the preview as it was saved (previewFrozenUrl, else previewUrl), the source run when it still exists, who saved it and whether the signed-in user may change it (the owner, or who saved it), the number of shots, whether it speaks, its QC notes and how many videos were made from it. Side effect: templates with a preview but no frozen preview get previewFrozenUrl set from previewUrl first. Empty list when no brand is configured. Nothing generates.",
+        "responses": {
+          "200": {
+            "description": "The templates.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialTemplateListResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/social/templates/{id}": {
+      "patch": {
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "Video Ads Templates"
+        ],
+        "operationId": "SocialTemplates_update",
+        "summary": "Rename a template or edit its notes",
+        "description": "Changes name (trimmed, cut to 120; empty refused), and description, productKind, qcNotes (trimmed, cut to 4000; empty string stores null). Only string fields are read; others are ignored. Clones already made from it keep their own names. Allowed for the owner, or the user who saved the template; the template must be the current brand's. No paid call.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id of the Video Ads template (social_templates.id).",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c2b8e-6a4d-4e2f-9b1a-0c5d7e8f9a10"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialTemplateUpdateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The template's id and name after the change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialTemplateUpdateResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No brand configured (\"No brand configured.\"), an empty name (\"The name cannot be empty.\"), or no recognised field (\"Nothing to change.\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member who did not save this template. Message: \"Only the owner, or the person who made it, can change or delete this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No template with this id for the current brand (\"not found\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "Video Ads Templates"
+        ],
+        "operationId": "SocialTemplates_delete",
+        "summary": "Delete a template",
+        "description": "Deletes the social_templates row. Projects, runs and batches made from it are kept. Allowed for the owner, or the user who saved the template; the template must be the current brand's. Files under public/ are not removed.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id of the Video Ads template (social_templates.id).",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c2b8e-6a4d-4e2f-9b1a-0c5d7e8f9a10"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No brand configured. Message: \"No brand configured.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member who did not save this template. Message: \"Only the owner, or the person who made it, can change or delete this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No template with this id for the current brand (\"not found\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/social/templates/{id}/estimate": {
+      "get": {
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "Video Ads Templates"
+        ],
+        "operationId": "SocialTemplates_estimate",
+        "summary": "Estimate what a video from this template will cost",
+        "description": "The estimate a run made from this template will hold (estimateTemplate): frames at the copy-image price (2 for shots with an end scene, plus one talent portrait when any shot shows a person) and every shot's clip length at the video price per second, with PRICE_MARKUP. Only a template of the current brand. Nothing generates and nothing is charged.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id of the Video Ads template (social_templates.id).",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c2b8e-6a4d-4e2f-9b1a-0c5d7e8f9a10"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The estimate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialEstimateResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No template with this id (\"not found\"). A template of another brand, or an id that is not a UUID, answers the same.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/social/templates/{id}/use": {
+      "post": {
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "Video Ads Templates"
+        ],
+        "operationId": "SocialTemplates_use",
+        "summary": "Make a video from a template (spends credits)",
+        "description": "Answers at once with a new project (status \"adapting\"); the run is created in the background — poll GET /api/social/{id} until status \"created\" (runId set) or \"failed\". No download and no analysis: the template's reference, format, style, sound and shots are reused. In the background: the shot instructions are adapted to the new product (Claude model calls (lib/social/analyze.ts structured: through the Claude Code backend when it is signed in, else the Anthropic API) — these spend Claude plan usage or API money); the template's spoken lines are rewritten for it (Claude; the reference is transcribed with ElevenLabs speech-to-text (Scribe, paid per audio minute) first when the template has no transcript and plays its reference audio); the run is created — reference frames extracted, the voiceover read with ElevenLabs text-to-speech (paid per character; takes are cached by text and voice) when the sound is a voice, and **credits held for the template's estimate** — then handed to the worker, which draws the frames (paid image calls) and stops at the frame review. The template's uses counter is incremented once the run exists. Form: lettering \"stitched\" or \"printed\" adds a fixed sentence about how the lettering is made (stored in the brief and product facts); other values are ignored. For the string options, an empty value or \"default\" means the template's or the environment's. adKind and textMode outside their sets are ignored. Name defaults to \"<productName> · template\". The template is checked before any photo is saved. The signed-in user is stamped as the project's creator.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id of the Video Ads template (social_templates.id).",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c2b8e-6a4d-4e2f-9b1a-0c5d7e8f9a10"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialTemplateUseFormDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Project created; adapting in the background.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialTemplateUseResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No brand (\"No brand configured.\"), not multipart (\"bad form\"), no productName (\"Name the product.\"), no photo (\"Add the product photos (front and back at least).\"), over 10 photos (\"At most 10 photos.\"), a photo not PNG/JPEG/WebP (\"\\\"<name>\\\" is not PNG, JPEG or WebP.\") or over 15MB (\"\\\"<name>\\\" is over 15MB.\"), or an error starting the project (e.g. \"Template not found\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No or invalid session cookie (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The template is not this brand's or was deleted. Message: \"This template no longer exists.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "schemas": {
+    "SocialPhotoDto": {
+      "type": "object",
+      "description": "A product photo as stored on the project.",
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "Public URL of the re-encoded JPEG under public/.",
+          "example": "/media/ab/abcdef1234.jpg"
+        },
+        "view": {
+          "type": "string",
+          "description": "Which view the plan classified it as (set after planning).",
+          "example": "front",
+          "enum": [
+            "front",
+            "back",
+            "detail",
+            "worn",
+            "flat_lay",
+            "packaging",
+            "other"
+          ]
+        },
+        "description": {
+          "type": "string",
+          "description": "What the photo shows, as described by the plan (set after planning).",
+          "example": "Navy baseball jersey, front, white stitched lettering \"TIGERS\"."
+        }
+      },
+      "required": [
+        "url"
+      ]
+    },
+    "SocialVoiceLineDto": {
+      "type": "object",
+      "description": "One spoken line: the reference's words and ours in the same place.",
+      "properties": {
+        "start": {
+          "type": "number",
+          "description": "Start in seconds on the reference timeline.",
+          "example": 0.4
+        },
+        "end": {
+          "type": "number",
+          "description": "End in seconds.",
+          "example": 2.1
+        },
+        "ref": {
+          "type": "string",
+          "description": "What the reference says here.",
+          "example": "This hoodie changed my winter."
+        },
+        "text": {
+          "type": "string",
+          "description": "Our line for the product (empty = silent here).",
+          "example": "This jersey is my new game-day favourite."
+        }
+      }
+    },
+    "SocialTranscriptDto": {
+      "type": "object",
+      "description": "What the reference says (ElevenLabs speech-to-text), with word times.",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "The whole transcript.",
+          "example": "This hoodie changed my winter."
+        },
+        "words": {
+          "type": "array",
+          "description": "Words with times in seconds.",
+          "items": {
+            "type": "object",
+            "description": "A timed word.",
+            "properties": {
+              "word": {
+                "type": "string",
+                "description": "The word.",
+                "example": "hoodie"
+              },
+              "start": {
+                "type": "number",
+                "description": "Start (s).",
+                "example": 0.62
+              },
+              "end": {
+                "type": "number",
+                "description": "End (s).",
+                "example": 0.98
+              }
+            }
+          }
+        }
+      },
+      "nullable": true
+    },
+    "SocialProjectDto": {
+      "type": "object",
+      "description": "A social_projects row: a Video Ads project (reference video, product photos, analysis, plan, sound settings). Becomes an ordinary run (runId) when created.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Project id.",
+          "example": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+          "format": "uuid"
+        },
+        "brandId": {
+          "type": "string",
+          "description": "Owning brand.",
+          "example": "b0b1b2b3-c4c5-4d6d-8e7e-9f8f7a6b5c4d",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name.",
+          "example": "Tigers jersey clone"
+        },
+        "productName": {
+          "type": "string",
+          "description": "The product's name.",
+          "example": "Tigers jersey"
+        },
+        "brief": {
+          "type": "string",
+          "description": "Free notes about the product or the video.",
+          "example": "Highlight the stitched lettering.",
+          "nullable": true
+        },
+        "aspectRatio": {
+          "type": "string",
+          "description": "Format of the video.",
+          "example": "9:16",
+          "enum": [
+            "9:16",
+            "1:1",
+            "16:9"
+          ]
+        },
+        "referenceVideoUrl": {
+          "type": "string",
+          "description": "Stored reference video (empty string while a link is still downloading).",
+          "example": "/media/cd/cdef5678.mp4"
+        },
+        "sourceUrl": {
+          "type": "string",
+          "description": "The link the reference was downloaded from, when it came from a link.",
+          "example": "https://www.tiktok.com/@example/video/1234567890",
+          "nullable": true
+        },
+        "durationS": {
+          "type": "number",
+          "description": "Reference duration in seconds (0 until analysed).",
+          "example": 14.6
+        },
+        "photos": {
+          "type": "array",
+          "description": "Product photos.",
+          "items": {
+            "$ref": "#/components/schemas/SocialPhotoDto"
+          }
+        },
+        "analysis": {
+          "type": "object",
+          "description": "The reference shot by shot (lib/social/schema.ts ReferenceAnalysis: summary, pacing, look, musicMood, shots[]) plus detected[] — the shots found by ffmpeg with index, startS, endS, keyframeUrl, firstFrameUrl, lastFrameUrl. Null until analysed.",
+          "additionalProperties": true,
+          "nullable": true
+        },
+        "plan": {
+          "type": "object",
+          "description": "The clone plan (ClonePlan: photos[], product, checklist[], character, shots[] of ShotSpec with refIndex, note, advice, suggestions; extraScenes[]) plus the UI's skipped[] and includedExtras[]. Null until planned.",
+          "additionalProperties": true,
+          "nullable": true
+        },
+        "musicUrl": {
+          "type": "string",
+          "description": "Uploaded music.",
+          "example": "/media/ef/ef901234.mp3",
+          "nullable": true
+        },
+        "musicVolume": {
+          "type": "number",
+          "description": "Music level 0-1.",
+          "example": 0.35,
+          "nullable": true,
+          "minimum": 0,
+          "maximum": 1
+        },
+        "adKind": {
+          "type": "string",
+          "description": "What kind of ad the reference is turned into; sets defaults (voice, register).",
+          "example": "social",
+          "enum": [
+            "social",
+            "ugc",
+            "vsl"
+          ]
+        },
+        "referenceTranscript": {
+          "$ref": "#/components/schemas/SocialTranscriptDto"
+        },
+        "voiceLines": {
+          "type": "array",
+          "description": "The reference's lines and ours in the same places; null = not written yet.",
+          "items": {
+            "$ref": "#/components/schemas/SocialVoiceLineDto"
+          },
+          "nullable": true
+        },
+        "voiceId": {
+          "type": "string",
+          "description": "Catalogue voice that reads voiceLines (lib/domain/voices.ts).",
+          "example": "house-m1",
+          "nullable": true
+        },
+        "textMode": {
+          "type": "string",
+          "description": "Words on screen: the reference's on-screen text rewritten, captions following the voice, or none.",
+          "example": "onscreen",
+          "enum": [
+            "onscreen",
+            "captions",
+            "none"
+          ]
+        },
+        "audioSource": {
+          "type": "string",
+          "description": "reference = the reference's own audio; music = musicUrl; none = silent; voice = voiceLines read by voiceId.",
+          "example": "voice",
+          "enum": [
+            "reference",
+            "music",
+            "none",
+            "voice"
+          ]
+        },
+        "styleId": {
+          "type": "string",
+          "description": "Visual style id (lib/domain/styles.ts).",
+          "example": "hyper-realism"
+        },
+        "runId": {
+          "type": "string",
+          "description": "The run made from it; null until created.",
+          "example": "c9d8e7f6-a5b4-4c3d-8e2f-1a0b9c8d7e6f",
+          "format": "uuid",
+          "nullable": true
+        },
+        "templateId": {
+          "type": "string",
+          "description": "The template it was made from, if any.",
+          "example": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+          "format": "uuid",
+          "nullable": true
+        },
+        "productFacts": {
+          "type": "string",
+          "description": "What the user confirmed about the product, one fact per line (used by the frame and clip checks).",
+          "example": "Patch on the LEFT sleeve.",
+          "nullable": true
+        },
+        "talent": {
+          "type": "string",
+          "description": "Who stands in for the reference's person in copied shots that show a face; null = the default talent.",
+          "example": "Woman in her late twenties, shoulder-length brown hair.",
+          "nullable": true
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "Signed-in user who made it (app_users.id).",
+          "example": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+          "format": "uuid",
+          "nullable": true
+        },
+        "batchId": {
+          "type": "string",
+          "description": "The batch it was made in, if any.",
+          "example": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+          "format": "uuid",
+          "nullable": true
+        },
+        "status": {
+          "type": "string",
+          "description": "Lifecycle: downloading → analyzing → planning → ready (clone), adapting (template), created (run made), failed.",
+          "example": "ready",
+          "enum": [
+            "draft",
+            "downloading",
+            "analyzing",
+            "planning",
+            "ready",
+            "adapting",
+            "created",
+            "failed"
+          ]
+        },
+        "error": {
+          "type": "string",
+          "description": "Why it failed.",
+          "example": "Interrupted — the app restarted while this was being prepared. Press Try again, or delete it.",
+          "nullable": true
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Created at.",
+          "example": "2026-10-20T09:15:00.000Z",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last change.",
+          "example": "2026-10-20T09:15:00.000Z",
+          "format": "date-time"
+        }
+      }
+    },
+    "SocialProjectListResponseDto": {
+      "type": "object",
+      "description": "Projects of the current brand.",
+      "properties": {
+        "projects": {
+          "type": "array",
+          "description": "Up to 30 rows, newest first.",
+          "items": {
+            "$ref": "#/components/schemas/SocialProjectDto"
+          }
+        }
+      },
+      "required": [
+        "projects"
+      ]
+    },
+    "SocialProjectResponseDto": {
+      "type": "object",
+      "description": "One project row.",
+      "properties": {
+        "project": {
+          "$ref": "#/components/schemas/SocialProjectDto"
+        }
+      },
+      "required": [
+        "project"
+      ]
+    },
+    "SocialPricesDto": {
+      "type": "object",
+      "description": "Unit prices of the current price sheet, in USD, before markup.",
+      "properties": {
+        "frameUsd": {
+          "type": "number",
+          "description": "One generated frame (the dearer of the image and image-edit models).",
+          "example": 0.04
+        },
+        "copyFrameUsd": {
+          "type": "number",
+          "description": "One copied frame (the Social copy image model; = frameUsd when not priced).",
+          "example": 0.15
+        },
+        "videoUsdPerSec": {
+          "type": "number",
+          "description": "One second of generated video.",
+          "example": 0.05
+        }
+      }
+    },
+    "SocialProjectDetailResponseDto": {
+      "type": "object",
+      "description": "A project with what the plan page needs.",
+      "properties": {
+        "project": {
+          "$ref": "#/components/schemas/SocialProjectDto"
+        },
+        "pipeline": {
+          "type": "string",
+          "description": "How shots are made (SOCIAL_PIPELINE): prompt = Claude writes the picture prompt and the image model draws it with our photos; copy = the reference frame is redrawn with our product by an edit model.",
+          "example": "prompt",
+          "enum": [
+            "prompt",
+            "copy"
+          ]
+        },
+        "prices": {
+          "$ref": "#/components/schemas/SocialPricesDto"
+        },
+        "freeLength": {
+          "type": "boolean",
+          "description": "True when VIDEO_PROVIDER is grok (any whole clip length 1-15s).",
+          "example": true
+        }
+      },
+      "required": [
+        "project",
+        "pipeline",
+        "prices",
+        "freeLength"
+      ]
+    },
+    "SocialShotSpecPatchDto": {
+      "type": "object",
+      "description": "Any subset of a plan shot's ShotSpec (lib/social/schema.ts).",
+      "properties": {
+        "method": {
+          "type": "string",
+          "description": "replicate = the reference shot redrawn with our product; photo = motion over one of our photos; ai = new scene; text = text card.",
+          "example": "replicate",
+          "enum": [
+            "replicate",
+            "photo",
+            "ai",
+            "text"
+          ]
+        },
+        "photoIndex": {
+          "type": "integer",
+          "description": "Our photo that best shows what this shot shows; null for text.",
+          "example": 0,
+          "nullable": true
+        },
+        "detailPhotoIndex": {
+          "type": "integer",
+          "description": "A second photo, of a detail shown close.",
+          "example": 2,
+          "nullable": true
+        },
+        "swap": {
+          "type": "string",
+          "description": "replicate: what in the reference frame becomes what of our product.",
+          "example": "the cream jersey becomes our navy jersey"
+        },
+        "useEndFrame": {
+          "type": "boolean",
+          "description": "replicate: redraw the last frame too.",
+          "example": false
+        },
+        "photoMove": {
+          "type": "string",
+          "description": "Camera move over the photo.",
+          "example": "push-in",
+          "nullable": true,
+          "enum": [
+            "push-in",
+            "pull-out",
+            "pan-left",
+            "pan-right",
+            "pan-up",
+            "pan-down"
+          ]
+        },
+        "framePrompt": {
+          "type": "string",
+          "description": "The picture prompt for the image model.",
+          "example": "Close-up of a navy jersey on a wooden hanger against a white wall…"
+        },
+        "motionPrompt": {
+          "type": "string",
+          "description": "What moves, for the image-to-video model.",
+          "example": "A hand slowly turns the hanger."
+        },
+        "sameSetAs": {
+          "type": "integer",
+          "description": "refIndex of an earlier shot in the same set.",
+          "example": 1,
+          "nullable": true
+        },
+        "hasPerson": {
+          "type": "boolean",
+          "description": "A face is visible.",
+          "example": false
+        },
+        "overlayText": {
+          "type": "string",
+          "description": "On-screen text in our words; empty for none.",
+          "example": "GAME DAY READY"
+        },
+        "overlayPosition": {
+          "type": "string",
+          "description": "Where the text sits.",
+          "example": "bottom",
+          "enum": [
+            "top",
+            "middle",
+            "bottom"
+          ]
+        },
+        "overlaySize": {
+          "type": "string",
+          "description": "Text size.",
+          "example": "small",
+          "enum": [
+            "small",
+            "medium",
+            "large"
+          ]
+        }
+      }
+    },
+    "SocialUpdateProjectDto": {
+      "type": "object",
+      "description": "Edits from the plan page. All optional.",
+      "properties": {
+        "shot": {
+          "type": "object",
+          "description": "A shot edit: the plan shot with this refIndex gets spec merged in.",
+          "properties": {
+            "refIndex": {
+              "type": "integer",
+              "description": "Reference shot index.",
+              "example": 3
+            },
+            "spec": {
+              "$ref": "#/components/schemas/SocialShotSpecPatchDto"
+            }
+          },
+          "required": [
+            "refIndex"
+          ]
+        },
+        "skipped": {
+          "type": "array",
+          "description": "Reference shot indexes removed from the clone (replaces the list).",
+          "items": {
+            "type": "integer"
+          },
+          "example": [
+            2,
+            5
+          ]
+        },
+        "includedExtras": {
+          "type": "array",
+          "description": "Indexes into plan.extraScenes to include (replaces the list).",
+          "items": {
+            "type": "integer"
+          },
+          "example": [
+            0
+          ]
+        },
+        "styleId": {
+          "type": "string",
+          "description": "Visual style id; must exist.",
+          "example": "hyper-realism"
+        },
+        "audioSource": {
+          "type": "string",
+          "description": "Sound of the video.",
+          "example": "voice",
+          "enum": [
+            "reference",
+            "music",
+            "none",
+            "voice"
+          ]
+        },
+        "adKind": {
+          "type": "string",
+          "description": "Kind of ad.",
+          "example": "ugc",
+          "enum": [
+            "social",
+            "ugc",
+            "vsl"
+          ]
+        },
+        "textMode": {
+          "type": "string",
+          "description": "Words on screen.",
+          "example": "captions",
+          "enum": [
+            "onscreen",
+            "captions",
+            "none"
+          ]
+        },
+        "productFacts": {
+          "type": "string",
+          "description": "Trimmed, max 6000; empty = null.",
+          "example": "Patch on the LEFT sleeve."
+        },
+        "talent": {
+          "type": "string",
+          "description": "Trimmed, max 6000; empty = null.",
+          "example": "Man in his thirties, short beard."
+        },
+        "brief": {
+          "type": "string",
+          "description": "Trimmed, max 6000; empty = null.",
+          "example": "Highlight the stitching."
+        },
+        "voiceId": {
+          "type": "string",
+          "description": "Catalogue voice id; must exist.",
+          "example": "house-m2"
+        },
+        "voiceLines": {
+          "type": "array",
+          "description": "Edits of stored lines' text by index (text cut to 400).",
+          "items": {
+            "type": "object",
+            "description": "One line edit.",
+            "properties": {
+              "index": {
+                "type": "integer",
+                "description": "Line index.",
+                "example": 0
+              },
+              "text": {
+                "type": "string",
+                "description": "New text.",
+                "example": "Made for game day."
+              }
+            },
+            "required": [
+              "index",
+              "text"
+            ]
+          }
+        },
+        "name": {
+          "type": "string",
+          "description": "Trimmed, max 120; empty ignored.",
+          "example": "Tigers jersey · TikTok remake"
+        }
+      }
+    },
+    "SocialCreateProjectFormDto": {
+      "type": "object",
+      "description": "multipart/form-data fields.",
+      "properties": {
+        "video": {
+          "description": "The reference video (MP4, MOV or WebM, max 200MB). Either this or videoLink. Or an http(s) URL instead of the file: the server downloads it with the same type and size limits (public hosts only, at most 3 redirects, 30 s).",
+          "oneOf": [
+            {
+              "type": "string",
+              "format": "binary"
+            },
+            {
+              "type": "string",
+              "format": "uri",
+              "description": "An http(s) URL the server downloads (same limits as the file).",
+              "example": "https://example.com/photo.jpg"
+            }
+          ]
+        },
+        "videoLink": {
+          "type": "string",
+          "description": "Link to the reference post (Instagram, TikTok, YouTube Shorts, Facebook, X… — anything yt-dlp knows). Used when no file is sent.",
+          "example": "https://www.tiktok.com/@example/video/1234567890"
+        },
+        "photos": {
+          "type": "array",
+          "description": "Product photos, 1-10, PNG/JPEG/WebP, max 15MB each (repeat the field). Or an http(s) URL instead of the file: the server downloads it with the same type and size limits (public hosts only, at most 3 redirects, 30 s).",
+          "items": {
+            "oneOf": [
+              {
+                "type": "string",
+                "format": "binary"
+              },
+              {
+                "type": "string",
+                "format": "uri",
+                "description": "An http(s) URL the server downloads (same limits as the file).",
+                "example": "https://example.com/photo.jpg"
+              }
+            ]
+          }
+        },
+        "productName": {
+          "type": "string",
+          "description": "Required. The product's name.",
+          "example": "Tigers jersey"
+        },
+        "name": {
+          "type": "string",
+          "description": "Project name; default \"<productName> clone\".",
+          "example": "Tigers jersey clone"
+        },
+        "brief": {
+          "type": "string",
+          "description": "Free notes.",
+          "example": "Highlight the stitched lettering."
+        },
+        "aspectRatio": {
+          "type": "string",
+          "description": "Default 9:16.",
+          "example": "9:16",
+          "enum": [
+            "9:16",
+            "1:1",
+            "16:9"
+          ]
+        },
+        "styleId": {
+          "type": "string",
+          "description": "Default hyper-realism; must exist.",
+          "example": "hyper-realism"
+        },
+        "adKind": {
+          "type": "string",
+          "description": "Default social; unknown values become social.",
+          "example": "social",
+          "enum": [
+            "social",
+            "ugc",
+            "vsl"
+          ]
+        },
+        "productFacts": {
+          "type": "string",
+          "description": "What the user states about the product.",
+          "example": "Patch on the LEFT sleeve."
+        },
+        "talent": {
+          "type": "string",
+          "description": "Who stands in for the reference's person.",
+          "example": "Woman in her late twenties."
+        },
+        "textMode": {
+          "type": "string",
+          "description": "Default onscreen for social, captions otherwise.",
+          "example": "onscreen",
+          "enum": [
+            "onscreen",
+            "captions",
+            "none"
+          ]
+        }
+      },
+      "required": [
+        "photos",
+        "productName"
+      ]
+    },
+    "SocialCreateRunDto": {
+      "type": "object",
+      "description": "Optional body. The run's own models (lib/providers/catalog.ts option ids); missing, empty or \"default\" = the environment's.",
+      "properties": {
+        "imageProvider": {
+          "type": "string",
+          "description": "Image model choice (e.g. default, chatgpt, codex, openai, flow).",
+          "example": "chatgpt"
+        },
+        "videoProvider": {
+          "type": "string",
+          "description": "Video model choice (e.g. default, grok, fal, flow).",
+          "example": "grok"
+        }
+      }
+    },
+    "SocialCreateRunResponseDto": {
+      "type": "object",
+      "description": "The run.",
+      "properties": {
+        "runId": {
+          "type": "string",
+          "description": "The created (or existing) run.",
+          "example": "c9d8e7f6-a5b4-4c3d-8e2f-1a0b9c8d7e6f",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "runId"
+      ]
+    },
+    "SocialEstimateLineDto": {
+      "type": "object",
+      "description": "One line of an estimate.",
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "Line key.",
+          "example": "frames",
+          "enum": [
+            "frames",
+            "videos"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "description": "Label.",
+          "example": "Frames"
+        },
+        "detail": {
+          "type": "string",
+          "description": "What is counted.",
+          "example": "13 frames for 12 shots"
+        },
+        "credits": {
+          "type": "number",
+          "description": "Credits for this line (USD × PRICE_MARKUP, 3 decimals).",
+          "example": 1.95
+        }
+      }
+    },
+    "SocialEstimateDto": {
+      "type": "object",
+      "description": "What a video will cost: the figure the run holds in credits.",
+      "properties": {
+        "lines": {
+          "type": "array",
+          "description": "Frames and videos.",
+          "items": {
+            "$ref": "#/components/schemas/SocialEstimateLineDto"
+          }
+        },
+        "total": {
+          "type": "number",
+          "description": "Total credits (3 decimals).",
+          "example": 4.35
+        }
+      },
+      "required": [
+        "lines",
+        "total"
+      ]
+    },
+    "SocialEstimateResponseDto": {
+      "type": "object",
+      "description": "An estimate.",
+      "properties": {
+        "estimate": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/SocialEstimateDto"
+            }
+          ],
+          "nullable": true,
+          "description": "Null for a clone not planned yet (GET /api/social/{id}/estimate only)."
+        }
+      },
+      "required": [
+        "estimate"
+      ]
+    },
+    "SocialMusicFormDto": {
+      "type": "object",
+      "description": "multipart/form-data fields.",
+      "properties": {
+        "music": {
+          "description": "Required. MP3, M4A, WAV or AAC, max 30MB. Or an http(s) URL instead of the file: the server downloads it with the same type and size limits (public hosts only, at most 3 redirects, 30 s).",
+          "oneOf": [
+            {
+              "type": "string",
+              "format": "binary"
+            },
+            {
+              "type": "string",
+              "format": "uri",
+              "description": "An http(s) URL the server downloads (same limits as the file).",
+              "example": "https://example.com/photo.jpg"
+            }
+          ]
+        },
+        "as": {
+          "type": "string",
+          "description": "bed (default): under the clone's own sound, ducked under the voice; only: the music is the whole sound.",
+          "example": "bed",
+          "enum": [
+            "bed",
+            "only"
+          ]
+        },
+        "volume": {
+          "type": "number",
+          "description": "Level 0-1 (clamped); ignored when not a number.",
+          "example": 0.35
+        }
+      },
+      "required": [
+        "music"
+      ]
+    },
+    "SocialMusicVolumeDto": {
+      "type": "object",
+      "description": "The music level.",
+      "properties": {
+        "volume": {
+          "type": "number",
+          "description": "0-1, clamped.",
+          "example": 0.35
+        }
+      },
+      "required": [
+        "volume"
+      ]
+    },
+    "SocialPhotosFormDto": {
+      "type": "object",
+      "description": "multipart/form-data fields.",
+      "properties": {
+        "photos": {
+          "type": "array",
+          "description": "Photos to add (PNG/JPEG/WebP); with the existing ones at most 10. Or an http(s) URL instead of the file: the server downloads it with the same type and size limits (public hosts only, at most 3 redirects, 30 s).",
+          "items": {
+            "oneOf": [
+              {
+                "type": "string",
+                "format": "binary"
+              },
+              {
+                "type": "string",
+                "format": "uri",
+                "description": "An http(s) URL the server downloads (same limits as the file).",
+                "example": "https://example.com/photo.jpg"
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "photos"
+      ]
+    },
+    "SocialSaveTemplateDto": {
+      "type": "object",
+      "description": "The template's card.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Trimmed, max 120; empty = the project's name.",
+          "example": "Jersey on hanger — turn reveal"
+        },
+        "description": {
+          "type": "string",
+          "description": "What it is good for; empty = null.",
+          "example": "A hanging garment turned front to back, three detail close-ups.",
+          "nullable": true
+        },
+        "productKind": {
+          "type": "string",
+          "description": "What kind of product it fits; empty = null.",
+          "example": "baseball jersey on a hanger",
+          "nullable": true
+        }
+      }
+    },
+    "SocialSaveTemplateResponseDto": {
+      "type": "object",
+      "description": "The new template.",
+      "properties": {
+        "templateId": {
+          "type": "string",
+          "description": "Template id.",
+          "example": "7b0e4a2c-1d3f-4c5b-8a6e-9f0d1c2b3a4e",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "templateId"
+      ]
+    },
+    "SocialVoiceActionDto": {
+      "type": "object",
+      "description": "What to do with the voice.",
+      "properties": {
+        "action": {
+          "type": "string",
+          "description": "transcribe (ElevenLabs STT + Claude rewrite), rewrite (Claude), listen (ElevenLabs TTS, cents).",
+          "example": "listen",
+          "enum": [
+            "transcribe",
+            "rewrite",
+            "listen"
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    "SocialVoiceListenResponseDto": {
+      "type": "object",
+      "description": "The voice read on the clone's timeline.",
+      "properties": {
+        "audioUrl": {
+          "type": "string",
+          "description": "Mixed audio file under public/.",
+          "example": "/media/12/12ab34cd.wav"
+        }
+      },
+      "required": [
+        "audioUrl"
+      ]
+    },
+    "SocialBatchEstimateLineDto": {
+      "type": "object",
+      "description": "One estimate line multiplied by the number of products.",
+      "properties": {
+        "label": {
+          "type": "string",
+          "description": "Label.",
+          "example": "Videos"
+        },
+        "detail": {
+          "type": "string",
+          "description": "What is counted, \"× n\".",
+          "example": "12 clips · 48s generated × 5"
+        },
+        "credits": {
+          "type": "number",
+          "description": "Credits for this line, all products.",
+          "example": 12
+        }
+      }
+    },
+    "SocialBatchEstimateDto": {
+      "type": "object",
+      "description": "What a batch will cost.",
+      "properties": {
+        "perVideo": {
+          "type": "number",
+          "description": "Credits per video (the template estimate).",
+          "example": 4.35
+        },
+        "total": {
+          "type": "number",
+          "description": "perVideo × products (3 decimals). Confirm this in confirmTotal.",
+          "example": 21.75
+        },
+        "lines": {
+          "type": "array",
+          "description": "Lines for all products.",
+          "items": {
+            "$ref": "#/components/schemas/SocialBatchEstimateLineDto"
+          }
+        }
+      },
+      "required": [
+        "perVideo",
+        "total",
+        "lines"
+      ]
+    },
+    "SocialBatchEstimateResponseDto": {
+      "type": "object",
+      "description": "Estimate mode.",
+      "properties": {
+        "estimate": {
+          "$ref": "#/components/schemas/SocialBatchEstimateDto"
+        },
+        "max": {
+          "type": "integer",
+          "description": "Most products in one batch.",
+          "example": 20
+        }
+      },
+      "required": [
+        "estimate",
+        "max"
+      ]
+    },
+    "SocialBatchEstimateConflictDto": {
+      "type": "object",
+      "description": "The estimate changed since it was shown.",
+      "properties": {
+        "error": {
+          "type": "string",
+          "description": "Fixed message.",
+          "example": "The estimate changed since it was shown. Check it again and confirm."
+        },
+        "estimate": {
+          "$ref": "#/components/schemas/SocialBatchEstimateDto"
+        }
+      },
+      "required": [
+        "error",
+        "estimate"
+      ]
+    },
+    "SocialBatchSummaryDto": {
+      "type": "object",
+      "description": "A batch in the list.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Batch id.",
+          "example": "e1d2c3b4-a5f6-4e7d-9c8b-7a6f5e4d3c2b",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "description": "Name.",
+          "example": "Jersey on hanger · batch"
+        },
+        "status": {
+          "type": "string",
+          "description": "running, done or stopped.",
+          "example": "running",
+          "enum": [
+            "running",
+            "done",
+            "stopped"
+          ]
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Created at.",
+          "example": "2026-10-20T09:15:00.000Z",
+          "format": "date-time"
+        },
+        "products": {
+          "type": "integer",
+          "description": "Number of products.",
+          "example": 5
+        },
+        "created": {
+          "type": "integer",
+          "description": "Products whose run was created.",
+          "example": 3
+        },
+        "failed": {
+          "type": "integer",
+          "description": "Products that failed.",
+          "example": 1
+        }
+      }
+    },
+    "SocialBatchListResponseDto": {
+      "type": "object",
+      "description": "List mode.",
+      "properties": {
+        "batches": {
+          "type": "array",
+          "description": "Up to 50, newest first.",
+          "items": {
+            "$ref": "#/components/schemas/SocialBatchSummaryDto"
+          }
+        }
+      },
+      "required": [
+        "batches"
+      ]
+    },
+    "SocialBatchStartFormDto": {
+      "type": "object",
+      "description": "multipart/form-data fields.",
+      "properties": {
+        "templateId": {
+          "type": "string",
+          "description": "Required. A template of the current brand.",
+          "example": "7b0e4a2c-1d3f-4c5b-8a6e-9f0d1c2b3a4e",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "description": "Batch name, max 120; default \"<template name> · batch\".",
+          "example": "Autumn jerseys"
+        },
+        "confirmTotal": {
+          "type": "number",
+          "description": "Required. The estimate total the user saw (GET /api/social/batches?estimate=…&n=…).",
+          "example": 21.75
+        },
+        "options": {
+          "type": "string",
+          "description": "JSON object of string options, each cut to 600; empty or \"default\" = null. Keys used: notes, lettering, imageProvider, videoProvider, adKind (social|ugc|vsl), voiceId, textMode (onscreen|captions|none), talent.",
+          "example": "{\"adKind\":\"ugc\",\"voiceId\":\"house-m1\",\"imageProvider\":\"default\"}"
+        },
+        "items": {
+          "type": "string",
+          "description": "Required. JSON array, 1-20 products: [{ productName?, link?, facts? }]. Each needs a name or a link, and photos or a link.",
+          "example": "[{\"productName\":\"Tigers jersey\",\"facts\":\"Patch on the LEFT sleeve.\"},{\"link\":\"https://shop.example.com/products/lions-jersey\"}]"
+        },
+        "photos_0": {
+          "type": "array",
+          "description": "Photos of product 0 (repeat for photos_1, photos_2…): up to 10, PNG/JPEG/WebP, max 15MB each. Empty files are ignored. Or an http(s) URL instead of the file: the server downloads it with the same type and size limits (public hosts only, at most 3 redirects, 30 s).",
+          "items": {
+            "oneOf": [
+              {
+                "type": "string",
+                "format": "binary"
+              },
+              {
+                "type": "string",
+                "format": "uri",
+                "description": "An http(s) URL the server downloads (same limits as the file).",
+                "example": "https://example.com/photo.jpg"
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "templateId",
+        "confirmTotal",
+        "items"
+      ]
+    },
+    "SocialBatchStartResponseDto": {
+      "type": "object",
+      "description": "The batch.",
+      "properties": {
+        "batchId": {
+          "type": "string",
+          "description": "Batch id.",
+          "example": "e1d2c3b4-a5f6-4e7d-9c8b-7a6f5e4d3c2b",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "batchId"
+      ]
+    },
+    "SocialBatchRunDto": {
+      "type": "object",
+      "description": "The run made for a product.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Run id.",
+          "example": "c9d8e7f6-a5b4-4c3d-8e2f-1a0b9c8d7e6f",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "description": "Run name.",
+          "example": "Tigers jersey · Autumn jerseys"
+        },
+        "status": {
+          "type": "string",
+          "description": "Run status (runs.status), e.g. approved_plan, awaiting_frame_review, done, failed.",
+          "example": "awaiting_frame_review"
+        },
+        "error": {
+          "type": "string",
+          "description": "Run error.",
+          "example": null,
+          "nullable": true
+        },
+        "estimate": {
+          "type": "object",
+          "description": "The estimate the run holds ({ lines, total }).",
+          "additionalProperties": true,
+          "nullable": true
+        },
+        "actualUsd": {
+          "type": "number",
+          "description": "What it actually cost so far.",
+          "example": 1.2,
+          "nullable": true
+        }
+      },
+      "nullable": true
+    },
+    "SocialBatchItemDto": {
+      "type": "object",
+      "description": "One product of a batch.",
+      "properties": {
+        "productName": {
+          "type": "string",
+          "description": "Name (from the page when given as a link).",
+          "example": "Tigers jersey"
+        },
+        "link": {
+          "type": "string",
+          "description": "Product page link.",
+          "example": "https://shop.example.com/products/tigers-jersey",
+          "nullable": true
+        },
+        "photos": {
+          "type": "array",
+          "description": "Photos used.",
+          "items": {
+            "type": "object",
+            "description": "A photo.",
+            "properties": {
+              "url": {
+                "type": "string",
+                "description": "URL.",
+                "example": "/media/ab/abcdef1234.jpg"
+              }
+            }
+          }
+        },
+        "facts": {
+          "type": "string",
+          "description": "Facts about the product.",
+          "example": "Patch on the LEFT sleeve.",
+          "nullable": true
+        },
+        "projectId": {
+          "type": "string",
+          "description": "Its project once started.",
+          "example": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+          "format": "uuid",
+          "nullable": true
+        },
+        "status": {
+          "type": "string",
+          "description": "queued → preparing → created, or failed.",
+          "example": "created",
+          "enum": [
+            "queued",
+            "preparing",
+            "created",
+            "failed"
+          ]
+        },
+        "error": {
+          "type": "string",
+          "description": "Why it failed.",
+          "example": "Still preparing after 20 minutes — open it to retry.",
+          "nullable": true
+        },
+        "run": {
+          "$ref": "#/components/schemas/SocialBatchRunDto"
+        },
+        "projectStatus": {
+          "type": "string",
+          "description": "Its project's status.",
+          "example": "created",
+          "nullable": true,
+          "enum": [
+            "draft",
+            "downloading",
+            "analyzing",
+            "planning",
+            "ready",
+            "adapting",
+            "created",
+            "failed"
+          ]
+        }
+      }
+    },
+    "SocialBatchViewDto": {
+      "type": "object",
+      "description": "A video_batches row with each product's project and run.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Batch id.",
+          "example": "e1d2c3b4-a5f6-4e7d-9c8b-7a6f5e4d3c2b",
+          "format": "uuid"
+        },
+        "brandId": {
+          "type": "string",
+          "description": "Brand.",
+          "example": "b0b1b2b3-c4c5-4d6d-8e7e-9f8f7a6b5c4d",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "description": "Name.",
+          "example": "Autumn jerseys"
+        },
+        "templateId": {
+          "type": "string",
+          "description": "Template used.",
+          "example": "7b0e4a2c-1d3f-4c5b-8a6e-9f0d1c2b3a4e",
+          "format": "uuid"
+        },
+        "templateName": {
+          "type": "string",
+          "description": "Template name; null when deleted.",
+          "example": "Jersey on hanger — turn reveal",
+          "nullable": true
+        },
+        "items": {
+          "type": "array",
+          "description": "Products.",
+          "items": {
+            "$ref": "#/components/schemas/SocialBatchItemDto"
+          }
+        },
+        "options": {
+          "type": "object",
+          "description": "Options given at start (string or null values).",
+          "additionalProperties": {
+            "type": "string",
+            "nullable": true
+          },
+          "example": {
+            "adKind": "ugc",
+            "voiceId": "house-m1",
+            "notes": null
+          }
+        },
+        "estimateTotal": {
+          "type": "number",
+          "description": "The total confirmed at start.",
+          "example": 21.75,
+          "nullable": true
+        },
+        "status": {
+          "type": "string",
+          "description": "running, done or stopped.",
+          "example": "running",
+          "enum": [
+            "running",
+            "done",
+            "stopped"
+          ]
+        },
+        "running": {
+          "type": "boolean",
+          "description": "True when this process is working on it right now.",
+          "example": true
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "Who started it.",
+          "example": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+          "format": "uuid",
+          "nullable": true
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Created at.",
+          "example": "2026-10-20T09:15:00.000Z",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last change.",
+          "example": "2026-10-20T09:15:00.000Z",
+          "format": "date-time"
+        }
+      }
+    },
+    "SocialBatchViewResponseDto": {
+      "type": "object",
+      "description": "One batch.",
+      "properties": {
+        "batch": {
+          "$ref": "#/components/schemas/SocialBatchViewDto"
+        }
+      },
+      "required": [
+        "batch"
+      ]
+    },
+    "SocialBatchActionDto": {
+      "type": "object",
+      "description": "What to do.",
+      "properties": {
+        "action": {
+          "type": "string",
+          "description": "stop or resume.",
+          "example": "stop",
+          "enum": [
+            "stop",
+            "resume"
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    "SocialTemplateCardDto": {
+      "type": "object",
+      "description": "A template as the picker shows it.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Template id.",
+          "example": "7b0e4a2c-1d3f-4c5b-8a6e-9f0d1c2b3a4e",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "description": "Name.",
+          "example": "Jersey on hanger — turn reveal"
+        },
+        "description": {
+          "type": "string",
+          "description": "Description.",
+          "example": "A hanging garment turned front to back.",
+          "nullable": true
+        },
+        "productKind": {
+          "type": "string",
+          "description": "What kind of product it fits.",
+          "example": "baseball jersey on a hanger",
+          "nullable": true
+        },
+        "durationS": {
+          "type": "number",
+          "description": "Duration in seconds.",
+          "example": 14.6
+        },
+        "aspectRatio": {
+          "type": "string",
+          "description": "Format.",
+          "example": "9:16",
+          "enum": [
+            "9:16",
+            "1:1",
+            "16:9"
+          ]
+        },
+        "thumbnailUrl": {
+          "type": "string",
+          "description": "A frame of the finished video.",
+          "example": "/media/34/34cd56ef.jpg",
+          "nullable": true
+        },
+        "previewUrl": {
+          "type": "string",
+          "description": "The preview as saved (frozen), else the current one.",
+          "example": "/media/56/56ef7890.mp4",
+          "nullable": true
+        },
+        "sourceRunId": {
+          "type": "string",
+          "description": "The run it came from, when it still exists.",
+          "example": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+          "format": "uuid",
+          "nullable": true
+        },
+        "sourceRunName": {
+          "type": "string",
+          "description": "That run's name.",
+          "example": "Tigers jersey clone",
+          "nullable": true
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "Who saved it.",
+          "example": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+          "format": "uuid",
+          "nullable": true
+        },
+        "createdByName": {
+          "type": "string",
+          "description": "Their username.",
+          "example": "jane",
+          "nullable": true
+        },
+        "canChange": {
+          "type": "boolean",
+          "description": "The signed-in user may rename or delete it (owner, or who saved it).",
+          "example": true
+        },
+        "sourceUrl": {
+          "type": "string",
+          "description": "Link of the original reference post.",
+          "example": "https://www.tiktok.com/@example/video/1234567890",
+          "nullable": true
+        },
+        "shots": {
+          "type": "integer",
+          "description": "Number of shots.",
+          "example": 12
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Saved at.",
+          "example": "2026-10-20T09:15:00.000Z",
+          "format": "date-time"
+        },
+        "adKind": {
+          "type": "string",
+          "description": "Kind of ad.",
+          "example": "social",
+          "enum": [
+            "social",
+            "ugc",
+            "vsl"
+          ]
+        },
+        "audioSource": {
+          "type": "string",
+          "description": "Sound.",
+          "example": "reference",
+          "enum": [
+            "reference",
+            "music",
+            "none",
+            "voice"
+          ]
+        },
+        "hasVoice": {
+          "type": "boolean",
+          "description": "It speaks: voice lines with text, or a transcript of 8+ words.",
+          "example": true
+        },
+        "voiceId": {
+          "type": "string",
+          "description": "Voice.",
+          "example": "house-m1",
+          "nullable": true
+        },
+        "qcNotes": {
+          "type": "string",
+          "description": "What every clone of it must get right.",
+          "example": "The patch stays on the left sleeve.",
+          "nullable": true
+        },
+        "uses": {
+          "type": "integer",
+          "description": "Videos made from it.",
+          "example": 7
+        },
+        "exampleProduct": {
+          "type": "string",
+          "description": "The product it was built with, as described then.",
+          "example": "Tigers jersey\nNavy, white stitched lettering."
+        }
+      }
+    },
+    "SocialTemplateListResponseDto": {
+      "type": "object",
+      "description": "Templates of the current brand.",
+      "properties": {
+        "templates": {
+          "type": "array",
+          "description": "Newest first.",
+          "items": {
+            "$ref": "#/components/schemas/SocialTemplateCardDto"
+          }
+        }
+      },
+      "required": [
+        "templates"
+      ]
+    },
+    "SocialTemplateUpdateDto": {
+      "type": "object",
+      "description": "Fields to change; at least one string field.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Trimmed, max 120; must not be empty.",
+          "example": "Jersey turn — v2"
+        },
+        "description": {
+          "type": "string",
+          "description": "Trimmed, max 4000; empty = null.",
+          "example": "Front to back reveal."
+        },
+        "productKind": {
+          "type": "string",
+          "description": "Trimmed, max 4000; empty = null.",
+          "example": "jersey on a hanger"
+        },
+        "qcNotes": {
+          "type": "string",
+          "description": "Trimmed, max 4000; empty = null.",
+          "example": "The hanger hook stays visible."
+        }
+      }
+    },
+    "SocialTemplateUpdateResponseDto": {
+      "type": "object",
+      "description": "The template after the change.",
+      "properties": {
+        "template": {
+          "type": "object",
+          "description": "Id and name.",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Template id.",
+              "example": "7b0e4a2c-1d3f-4c5b-8a6e-9f0d1c2b3a4e",
+              "format": "uuid"
+            },
+            "name": {
+              "type": "string",
+              "description": "Name.",
+              "example": "Jersey turn — v2"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ]
+        }
+      },
+      "required": [
+        "template"
+      ]
+    },
+    "SocialTemplateUseFormDto": {
+      "type": "object",
+      "description": "multipart/form-data fields.",
+      "properties": {
+        "productName": {
+          "type": "string",
+          "description": "Required.",
+          "example": "Lions jersey"
+        },
+        "photos": {
+          "type": "array",
+          "description": "Required, 1-10 (front and back at least), PNG/JPEG/WebP, max 15MB each. Empty files are ignored. Or an http(s) URL instead of the file: the server downloads it with the same type and size limits (public hosts only, at most 3 redirects, 30 s).",
+          "items": {
+            "oneOf": [
+              {
+                "type": "string",
+                "format": "binary"
+              },
+              {
+                "type": "string",
+                "format": "uri",
+                "description": "An http(s) URL the server downloads (same limits as the file).",
+                "example": "https://example.com/photo.jpg"
+              }
+            ]
+          }
+        },
+        "name": {
+          "type": "string",
+          "description": "Project name; default \"<productName> · template\".",
+          "example": "Lions jersey · template"
+        },
+        "notes": {
+          "type": "string",
+          "description": "Free notes, stored as the brief.",
+          "example": "Gold trim on the collar."
+        },
+        "lettering": {
+          "type": "string",
+          "description": "How the lettering is made; other values ignored.",
+          "example": "stitched",
+          "enum": [
+            "stitched",
+            "printed"
+          ]
+        },
+        "imageProvider": {
+          "type": "string",
+          "description": "Image model; empty or default = the environment's.",
+          "example": "default"
+        },
+        "videoProvider": {
+          "type": "string",
+          "description": "Video model; empty or default = the environment's.",
+          "example": "grok"
+        },
+        "adKind": {
+          "type": "string",
+          "description": "Kind of ad; default the template's.",
+          "example": "ugc",
+          "enum": [
+            "social",
+            "ugc",
+            "vsl"
+          ]
+        },
+        "voiceId": {
+          "type": "string",
+          "description": "Voice; default the template's.",
+          "example": "house-m2"
+        },
+        "textMode": {
+          "type": "string",
+          "description": "Words on screen; default the project default (onscreen).",
+          "example": "captions",
+          "enum": [
+            "onscreen",
+            "captions",
+            "none"
+          ]
+        },
+        "talent": {
+          "type": "string",
+          "description": "Who stands in for a person.",
+          "example": "Man in his thirties, short beard."
+        },
+        "productFacts": {
+          "type": "string",
+          "description": "What the user states about the product.",
+          "example": "Patch on the RIGHT sleeve."
+        }
+      },
+      "required": [
+        "productName",
+        "photos"
+      ]
+    },
+    "SocialTemplateUseResponseDto": {
+      "type": "object",
+      "description": "The new project; poll GET /api/social/{id}.",
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "description": "Project id.",
+          "example": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "projectId"
+      ]
+    }
+  }
+}

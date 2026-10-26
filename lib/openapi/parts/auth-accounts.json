@@ -1,0 +1,5256 @@
+{
+  "tags": [
+    {
+      "name": "Auth",
+      "description": "App sign-in: first-run owner set-up, sign-in with the ct_session cookie, sign-out and changing your own password."
+    },
+    {
+      "name": "Users",
+      "description": "The owner manages the app's users: add, reset password, turn on/off, sign out, change role, remove."
+    },
+    {
+      "name": "Accounts",
+      "description": "The Google Flow and ChatGPT browser accounts the tool drives, and encrypted backups of every account store."
+    },
+    {
+      "name": "Account Health",
+      "description": "Shared health of every account (rests, sign-in, on/off, proxy), its event history, pacing, warm-up and try order."
+    },
+    {
+      "name": "API Keys",
+      "description": "Provider API keys (Claude, OpenAI, ElevenLabs, fal, Grok, Etsy) kept on this computer, tested and rotated."
+    },
+    {
+      "name": "Proxies",
+      "description": "Outgoing proxies accounts go through: add, test, watch IP changes, and plan one proxy per account."
+    },
+    {
+      "name": "Notifications",
+      "description": "Telegram / webhook notices about account and video events that need a person."
+    },
+    {
+      "name": "Plan Sign-ins",
+      "description": "ChatGPT · direct (Codex OAuth) and Claude · plan (Claude Code) sign-ins, slots 1–5, with their plan usage."
+    }
+  ],
+  "paths": {
+    "/api/auth/state": {
+      "get": {
+        "summary": "Read the sign-in state",
+        "description": "Used by /login. Counts app_users (setup is true when there is none, so the page shows the owner set-up) and resolves the ct_session cookie, if any, to its user. Public: no session needed. A cookie that is missing, expired, revoked or belongs to a turned-off user gives user null.",
+        "operationId": "Auth_state",
+        "tags": [
+          "Auth"
+        ],
+        "responses": {
+          "200": {
+            "description": "Whether set-up is needed, and who is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthStateResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/auth/setup": {
+      "post": {
+        "summary": "Create the owner account on first visit",
+        "description": "Creates the first user, with role owner, and signs it in. Public. The insert runs as one statement guarded by \"where not exists (select 1 from app_users)\", so it only succeeds while the table is empty and two set-ups at once cannot both win. The password is hashed with scrypt (N=2^15, r=8, p=1, random salt). On success a session is created in app_sessions (only the SHA-256 of the token is stored, 30 days, user agent kept up to 300 characters), lastLoginAt is set, ended sessions are deleted, and the ct_session cookie is set.",
+        "operationId": "Auth_setup",
+        "tags": [
+          "Auth"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthCredentialsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Owner created and signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthSignInResponseDto"
+                }
+              }
+            },
+            "headers": {
+              "Set-Cookie": {
+                "description": "ct_session=<random 32-byte base64url token>; Path=/; Max-Age=2592000 (30 days); HttpOnly; SameSite=Lax; Secure only when the request is https (URL scheme or x-forwarded-proto: https).",
+                "schema": {
+                  "type": "string",
+                  "example": "ct_session=Q2hhbmdlTWUtbm90LWEtcmVhbC10b2tlbg; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax; Secure"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The user name is not 3–32 letters, digits, dot, dash or underscore (\"User name: 3–32 letters, digits, dot, dash or underscore.\"), or the password is too weak: \"Use at least 10 characters.\", \"That password is too long.\" (over 200), \"Use more than one repeated character.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A user already exists. Message: \"The owner account already exists: sign in instead.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/auth/login": {
+      "post": {
+        "summary": "Sign in and receive the session cookie",
+        "description": "Public. The user name is trimmed and lower-cased. Failed sign-ins are counted in app_login_failures under two keys, \"user:<name>\" and \"ip:<address>\" (the first x-forwarded-for entry, else x-real-ip, else \"unknown\"). Before anything else, when either key has 5 or more failures in the last 15 minutes the request is refused with 429 until 15 minutes after the fifth most recent of them. A wrong name is compared against a dummy hash so it takes as long as a wrong password. A wrong name, a wrong password or a turned-off user each record one failure under both keys (failures older than 24 h are purged) and answer 401. On success only the \"user:<name>\" failures are cleared (the address count stays), a session is created in app_sessions (the cookie holds a random 32-byte token, the table only its SHA-256; 30 days, renewed while the session is used), lastLoginAt is set, and the ct_session cookie is set. Session lookups are cached 15 s per process.",
+        "operationId": "Auth_login",
+        "tags": [
+          "Auth"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthCredentialsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthSignInResponseDto"
+                }
+              }
+            },
+            "headers": {
+              "Set-Cookie": {
+                "description": "ct_session=<random 32-byte base64url token>; Path=/; Max-Age=2592000 (30 days); HttpOnly; SameSite=Lax; Secure only when the request is https (URL scheme or x-forwarded-proto: https).",
+                "schema": {
+                  "type": "string",
+                  "example": "ct_session=Q2hhbmdlTWUtbm90LWEtcmVhbC10b2tlbg; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax; Secure"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unknown user or wrong password: \"Wrong user name or password.\" The password is right but the user is turned off: \"This user is turned off. Ask the owner.\" (a turned-off user with a wrong password gets the first message).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The name or the address is locked (5 failures in 15 minutes). Message: \"Too many failed sign-ins. Try again in <n> min.\" (n at least 1).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/auth/logout": {
+      "post": {
+        "summary": "Sign this browser out",
+        "description": "Public. Deletes the app_sessions row of the ct_session cookie sent (if any) and drops it from the session cache, then clears the cookie. Always answers 200, also without a cookie. Other browsers of the same user stay signed in.",
+        "operationId": "Auth_logout",
+        "tags": [
+          "Auth"
+        ],
+        "responses": {
+          "200": {
+            "description": "Signed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponseDto"
+                }
+              }
+            },
+            "headers": {
+              "Set-Cookie": {
+                "description": "Clears the session cookie: ct_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax",
+                "schema": {
+                  "type": "string",
+                  "example": "ct_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/auth/password": {
+      "post": {
+        "summary": "Change your own password",
+        "description": "Requires a session (any role). Verifies current against the stored scrypt hash, checks next (10–200 characters, not one character repeated), stores its new hash in app_users, then deletes every other session of the user: other browsers are signed out, this one stays. Refused to API tokens (403 \"Not with an API token: sign in to the app for this.\"): only a signed-in browser can do this.",
+        "operationId": "Auth_changePassword",
+        "tags": [
+          "Auth"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthChangePasswordDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Password changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "current is wrong (or the user row is gone): \"The current password is wrong.\" next is too weak: \"Use at least 10 characters.\", \"That password is too long.\", \"Use more than one repeated character.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is ended, revoked or its user is turned off (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request used an API token: \"Not with an API token: sign in to the app for this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/auth/users": {
+      "get": {
+        "summary": "List the app users",
+        "description": "Every row of app_users (oldest first) without the password hash, with the number of its open sessions (app_sessions rows not expired), and the id of the requesting owner. The handler checks the session and role itself as well as proxy.ts. Password hashes never leave the server. Owner only. Refused to API tokens (403 \"Not with an API token: sign in to the app for this.\"): only a signed-in browser can do this.",
+        "operationId": "Users_list",
+        "tags": [
+          "Users"
+        ],
+        "responses": {
+          "200": {
+            "description": "The users.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsersListResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is ended, revoked or its user is turned off (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\" Also returned when the request used an API token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Add a user",
+        "description": "Creates a user in app_users with a scrypt hash of the password. role is \"owner\" only when the body says exactly \"owner\", otherwise member. The user name is stored lower-case and must be unused. The handler checks the session and role itself as well as proxy.ts. Password hashes never leave the server. Owner only. Refused to API tokens (403 \"Not with an API token: sign in to the app for this.\"): only a signed-in browser can do this.",
+        "operationId": "Users_create",
+        "tags": [
+          "Users"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UsersCreateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Added; every user is returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsersMutationResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad user name (\"User name: 3–32 letters, digits, dot, dash or underscore.\"), weak password (\"Use at least 10 characters.\", \"That password is too long.\", \"Use more than one repeated character.\"), or \"That user name is taken.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is ended, revoked or its user is turned off (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\" Also returned when the request used an API token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "summary": "Change a user (password, on/off, sessions, role)",
+        "description": "One action on one user. reset: new password hash, then every session of the user ends (except this browser when it is yourself). disable: refused for yourself and for the last enabled owner; sets disabled and ends every session of the user. enable: clears disabled (no checks). signout: ends every session of the user (except this browser when it is yourself). role: \"owner\" or member; demoting the last enabled owner or yourself is refused; ends the user's sessions (except this browser when it is yourself). Ended sessions are dropped from the session cache at once. The handler checks the session and role itself as well as proxy.ts. Password hashes never leave the server. Owner only. Refused to API tokens (403 \"Not with an API token: sign in to the app for this.\"): only a signed-in browser can do this.",
+        "operationId": "Users_update",
+        "tags": [
+          "Users"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UsersUpdateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Changed; every user is returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsersMutationResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "reset with a weak password (\"Use at least 10 characters.\" …); disable yourself: \"You cannot turn yourself off.\"; disable or demote the only enabled owner: \"This is the only owner: make another owner first.\"; demote yourself: \"Ask another owner to change your role.\"; any other action: \"unknown action\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is ended, revoked or its user is turned off (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\" Also returned when the request used an API token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No user with this id. Message: \"No such user.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "summary": "Remove a user",
+        "description": "Deletes the user from app_users (its sessions are deleted too) and clears the session cache. You cannot remove yourself, and the only enabled owner cannot be removed. The handler checks the session and role itself as well as proxy.ts. Password hashes never leave the server. Owner only. Refused to API tokens (403 \"Not with an API token: sign in to the app for this.\"): only a signed-in browser can do this.",
+        "operationId": "Users_remove",
+        "tags": [
+          "Users"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UsersDeleteDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Removed; every user left is returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsersMutationResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "id is your own: \"You cannot remove yourself.\" (checked before the lookup); the user is the only enabled owner: \"This is the only owner.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is ended, revoked or its user is turned off (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\" Also returned when the request used an API token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No user with this id. Message: \"No such user.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/accounts": {
+      "get": {
+        "summary": "List the browser accounts with live status",
+        "description": "Every browser account the tool drives — for Google Flow and ChatGPT, the first account then each added one (\"flow-2\"…, from accounts.json in the stores folder next to the browser profiles) — with its status, checked in parallel. For an account whose Chrome is up, the check opens a scratch tab in that Chrome (closed afterwards), loads the service (Flow: flow.google.com, waits 3.5 s, reads the avatar email and the credits; ChatGPT: calls its /api/auth/session from inside the tab, up to 4 tries). Side effects: accounts.json is updated with signedIn/email and Flow credits; the account health record is flagged \"needs sign-in\" when signed out, or cleared when signed in. When a job holds the browser, the check waits 5 s and then answers from the last check with busy: true. A closed Chrome is not opened: the answer comes from accounts.json (remembered). Can take several seconds per open browser. Owner only.",
+        "operationId": "Accounts_list",
+        "tags": [
+          "Accounts"
+        ],
+        "responses": {
+          "200": {
+            "description": "Every browser account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountsListResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is ended, revoked or its user is turned off (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/accounts/{service}": {
+      "post": {
+        "summary": "Connect, check, close, sign out, add or remove a browser account",
+        "description": "One action on one browser account. connect: opens its Chrome (launched if needed, through its proxy when it has one) on the sign-in page — Google sign-in for Flow, chatgpt.com/auth/login for ChatGPT — and brings it to the front. check: re-reads its status only. close: closes its Chrome (the login stays in the profile) and waits 0.8 s for the port to be freed. disconnect: clears every cookie of its Chrome profile, records it as signed out in accounts.json and flags it \"needs sign-in\" (\"Signed out on the Accounts page.\"). add: takes the next free slot (2–5) of the path's service, records it in accounts.json as not signed in, and opens it on the sign-in page; the status returned is the new account's. remove: takes an added account off accounts.json and deletes its health record and proxy assignment; its Chrome profile stays on disk. Except for remove, the answer is the account's status after the action (same check as GET /api/accounts). Owner only.",
+        "operationId": "Accounts_action",
+        "tags": [
+          "Accounts"
+        ],
+        "parameters": [
+          {
+            "name": "service",
+            "in": "path",
+            "required": true,
+            "description": "Account key: \"flow\" or \"chatgpt\" (first account), or \"flow-2\"…\"flow-5\" / \"chatgpt-2\"…\"chatgpt-5\". For \"add\" only its service matters.",
+            "schema": {
+              "type": "string",
+              "pattern": "^(flow|chatgpt)(-[1-5])?$",
+              "example": "flow-2"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountsActionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The account's status after the action, or for remove the key taken off the list.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AccountsActionResponseDto"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AccountsRemovedResponseDto"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "action is none of the six. Message: \"unknown action\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is ended, revoked or its user is turned off (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The path is not a known account key (unknown service or slot outside 1–5). Message: \"unknown account\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The action threw, with its message — e.g. add when 5 accounts exist (\"At most 5 accounts per service.\"), remove on the first account (\"The first account of a service cannot be removed; sign out instead.\"), Chrome failing to start, or disconnect on a closed Chrome.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/accounts/backup": {
+      "get": {
+        "summary": "List the account-store copies on this computer",
+        "description": "First takes today's copy if none exists yet (backups/accounts-YYYY-MM-DD under the stores folder next to the browser profiles; the last 7 daily copies are kept, before-restore copies 30 days), then lists every copy, newest first, with counts and file names only. A copy holds api-keys.json, proxies.json, account-settings.json, accounts.json, flow-project.json, every codex-auth*.json and every claude-code*/.credentials.json and .claude.json that exist. Chrome profiles are never included. Owner only. Includes the settings files too: General (app-settings.json), Notifications (notify-settings.json, sealed), the webhooks' Public URL (webhook-settings.json) and the database backup schedule (db-backup-settings.json); the summary counts them as `settings`. The database itself is backed up by /api/settings/backup-db.",
+        "operationId": "Accounts_listBackups",
+        "tags": [
+          "Accounts"
+        ],
+        "responses": {
+          "200": {
+            "description": "The copies.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountsBackupListResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is ended, revoked or its user is turned off (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Export, inspect or restore an accounts backup",
+        "description": "export: returns the encrypted backup file as a download — the store files (secret stores unsealed from this computer's key) encrypted with AES-256-GCM, key from scrypt of the password (N=2^15, r=8, p=1, random salt). The file contains API keys, proxy passwords and sign-in tokens in encrypted form. inspect: decrypts file with password and returns its counts and created time; nothing changes. restore: decrypts file and writes its files back — only known store file names inside the stores folder are written (secret stores are sealed again with this computer's key, mode 0600) — after copying what is there now to backups/before-restore-<time>. restore-copy: the same with a copy on this computer, by name. A restore replaces API keys, proxies, pacing settings, the browser account list and the ChatGPT · direct / Claude · plan sign-ins. Nothing returned contains a key, token or proxy password. Owner only. Includes the settings files too: General (app-settings.json), Notifications (notify-settings.json, sealed), the webhooks' Public URL (webhook-settings.json) and the database backup schedule (db-backup-settings.json); the summary counts them as `settings`. The database itself is backed up by /api/settings/backup-db.",
+        "operationId": "Accounts_backupAction",
+        "tags": [
+          "Accounts"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountsBackupRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "export: the backup file (attachment creative-tool-accounts-YYYY-MM-DD.ctbackup, cache-control no-store). inspect: { summary }. restore / restore-copy: { restored, copies }.",
+            "headers": {
+              "Content-Disposition": {
+                "description": "export only: attachment; filename=\"creative-tool-accounts-<YYYY-MM-DD>.ctbackup\"",
+                "schema": {
+                  "type": "string",
+                  "example": "attachment; filename=\"creative-tool-accounts-2026-10-26.ctbackup\""
+                }
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary",
+                  "description": "export: JSON text { format: \"creative-tool-accounts\", version: 1, createdAt, salt, iv, tag, data } (base64 fields)"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AccountsBackupInspectResponseDto"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AccountsBackupRestoreResponseDto"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Any failure, with its message: \"Use a password of at least 8 characters.\" (export), \"This is not a backup file.\", \"This is not a Creative Tool accounts backup.\", \"Wrong password, or the file is damaged.\", \"No such copy.\" (restore-copy), a file-system error, or \"unknown action\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is ended, revoked or its user is turned off (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/accounts/control": {
+      "get": {
+        "summary": "Read every account's health and proxy assignment",
+        "description": "Reads account-health.json and proxies.json (the stores folder next to the browser profiles). health covers every account with a health record or a proxy: API keys, ChatGPT · direct (codex:<slot>), Claude · plan (claude:<slot>) and browser accounts. Proxies come with passwords masked. No network calls. Owner only.",
+        "operationId": "AccountHealth_state",
+        "tags": [
+          "Account Health"
+        ],
+        "responses": {
+          "200": {
+            "description": "Health, proxies and assignments.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountHealthStateResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is ended, revoked or its user is turned off (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Use again, turn on/off, or set the proxy of an account",
+        "description": "clear: \"Use again\" — clears the account's rests, model rests, strikes, back-off and needs-sign-in flag (its on/off and its job start times, used for pacing, stay) and logs a \"manual\" event. off / on: sets the off flag and logs a \"manual\" event. proxy: assigns proxyId (null/missing removes the proxy) in proxies.json; refused when another account of the same kind (e.g. two ChatGPT · direct accounts) already uses that proxy. For a browser account whose Chrome is up, its Chrome is closed so it reopens through the new proxy — unless a job holds it, then it reopens after the job (see note). The id is not checked against existing accounts beyond its pattern. Answers the same state as GET plus note. Owner only.",
+        "operationId": "AccountHealth_control",
+        "tags": [
+          "Account Health"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountHealthControlDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The state after the change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountHealthControlResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "id does not match ^(key|codex|claude|browser):[\\w.-]+$ (\"unknown account\"), action is unknown (\"unknown action\"), the proxy does not exist (\"No such proxy.\"), or it is taken by an account of the same kind (\"<proxy name> is already used by <account>. Two accounts of the same kind must not share a proxy — pick another one.\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is ended, revoked or its user is turned off (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/accounts/events": {
+      "get": {
+        "summary": "Read the account event history",
+        "description": "Reads account-events.jsonl (the stores folder next to the browser profiles; kept 14 days and under about 5 MB), newest first: rests, strikes, lost sign-ins, job switches, all-resting, proxy down / IP change, pace caps, successes after trouble, hand changes and video events. Ids, kinds and sentences only — no key, token or proxy password. Reading stops at the first event older than since. Owner only.",
+        "operationId": "AccountHealth_events",
+        "tags": [
+          "Account Health"
+        ],
+        "parameters": [
+          {
+            "name": "account",
+            "in": "query",
+            "required": false,
+            "description": "Only events whose account field equals this exactly (an account id, a kind such as \"browser:flow\" for kind-wide events, or \"run:<id>\").",
+            "schema": {
+              "type": "string",
+              "example": "browser:flow-2"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Most events returned; clamped to 1–1000. Default 50 (also when not a number).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 50,
+              "example": 100
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "description": "Only events at or after this time, ms since the epoch. 0, missing or not a number: no limit.",
+            "schema": {
+              "type": "integer",
+              "example": 1793000000000
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The events.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountHealthEventsResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is ended, revoked or its user is turned off (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/accounts/pacing": {
+      "get": {
+        "summary": "Read pacing, warm-up and try order",
+        "description": "Pacing is per kind of account (browser:flow, browser:chatgpt, codex, claude; API keys are never paced): least seconds between two jobs and most jobs per hour and per day, 0 = no limit. Warm-up slows a new account: day 1 at 30% of the caps, day 2 at 50%, day 3 at 70% (gap doubled), full pace from day 4. Kept in account-settings.json (the stores folder next to the browser profiles). Returns each kind's pace, defaults, warm-up and try order, and for every paced account with a health record its jobs in the last hour / day, when the next is allowed, its warm-up stage and its effective limits. Reading may record an account's first-seen time (and, the very first time, mark every account present as already warmed) in account-settings.json. Owner only.",
+        "operationId": "AccountHealth_pacing",
+        "tags": [
+          "Account Health"
+        ],
+        "responses": {
+          "200": {
+            "description": "Pacing state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountHealthPacingResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is ended, revoked or its user is turned off (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Save a kind's pace and/or warm-up",
+        "description": "Pacing is per kind of account (browser:flow, browser:chatgpt, codex, claude; API keys are never paced): least seconds between two jobs and most jobs per hour and per day, 0 = no limit. Warm-up slows a new account: day 1 at 30% of the caps, day 2 at 50%, day 3 at 70% (gap doubled), full pace from day 4. Kept in account-settings.json (the stores folder next to the browser profiles). When any of gapS, perHour, perDay is present the pace is saved: present values are rounded, non-positive or non-numeric ones become 0 (no limit), missing ones keep their current value. warmup is saved only when it is a boolean. Answers the same state as GET. Owner only.",
+        "operationId": "AccountHealth_savePace",
+        "tags": [
+          "Account Health"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountHealthPaceUpdateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The pacing state after the change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountHealthPacingResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "kind is not one of browser:flow, browser:chatgpt, codex, claude (\"unknown kind\"), or the settings file could not be written (its message).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is ended, revoked or its user is turned off (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "summary": "Set the order accounts of a kind are tried in",
+        "description": "auto: each kind's own rule (Flow: most credits left; ChatGPT · direct and Claude: least used). manual: the accounts in order first, in that order, then any not in it in auto order. Health and pace still apply on top. Always send the whole order (duplicates and ids of 80+ characters are dropped); missing mode or order keeps the saved one. Saved in account-settings.json. Answers the same state as GET. Owner only.",
+        "operationId": "AccountHealth_savePriority",
+        "tags": [
+          "Account Health"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountHealthPriorityUpdateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The pacing state after the change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountHealthPacingResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "\"unknown kind\", \"mode is auto or manual\", \"order is a list of account ids\", or the settings file could not be written (its message).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is ended, revoked or its user is turned off (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/keys": {
+      "get": {
+        "summary": "List API-key providers and their keys",
+        "description": "Every provider (anthropic, openai, elevenlabs, fal, grok, etsy) with its keys: saved ones in try order, then the .env.local key when set and not also saved. Keys are kept in api-keys.json (the stores folder next to the browser profiles, sealed, mode 0600), never in the database, and never come back in full — only their last 4 characters. At most 10 saved keys per provider. Owner only.",
+        "operationId": "ApiKeys_list",
+        "tags": [
+          "API Keys"
+        ],
+        "responses": {
+          "200": {
+            "description": "Providers and keys.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeysListResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is ended, revoked or its user is turned off (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Test and add one key, or many at once",
+        "description": "Single (key): the key must be at least 8 characters without whitespace. It is tested with a call that costs nothing, sent directly (not through a proxy): anthropic GET /v1/models?limit=1, openai GET /v1/models, elevenlabs GET /v1/voices?page_size=1, grok GET api.x.ai /v1/models, etsy GET openapi-ping; fal has no free check. A 401/403 answer refuses the key and nothing is saved; any other outcome (2xx, other status, network error, missing permission) saves it, with check.ok true or null. A key already saved or equal to the .env.local key is refused. Adding resets the key's health record. Bulk (bulk is a string): each non-empty line (\"label | key\" or the key alone, at most 50) is tested and added the same way, one after the other, with a result per line; it answers 200 even when lines fail. Keys are kept in api-keys.json (the stores folder next to the browser profiles, sealed, mode 0600), never in the database, and never come back in full — only their last 4 characters. At most 10 saved keys per provider. Owner only.",
+        "operationId": "ApiKeys_add",
+        "tags": [
+          "API Keys"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiKeysAddDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Single: the check result and every provider. Bulk: a result per line and every provider.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiKeysAddResponseDto"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ApiKeysBulkResponseDto"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "\"unknown provider\"; single key too short or with whitespace: \"That does not look like a key.\"; refused by the service: \"The service refused this key (<status>).\"; \"This key is already on the list.\"; \"At most 10 keys per service.\"; bulk with more than 50 lines: \"At most 50 keys at once.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is ended, revoked or its user is turned off (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "summary": "Move a key first, rename it, or wake it",
+        "description": "wake: clears the key's rests, strikes and needs-sign-in flag (works for the .env.local key with id \"env\"). first: moves a saved key to the top of its list (tried first). label: renames it (empty/null clears the name). wake is applied before first/label. first or label on an id that is not a saved key fails. Keys are kept in api-keys.json (the stores folder next to the browser profiles, sealed, mode 0600), never in the database, and never come back in full — only their last 4 characters. At most 10 saved keys per provider. Owner only.",
+        "operationId": "ApiKeys_update",
+        "tags": [
+          "API Keys"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiKeysUpdateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Every provider after the change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeysListResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "provider unknown or id not a string (\"unknown key\"), or first/label on an id that is not saved (\"No such key.\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is ended, revoked or its user is turned off (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "summary": "Remove a saved key",
+        "description": "Removes the saved key with this id, its health record and its proxy assignment. An unknown id (including \"env\": the .env.local key cannot be removed here) changes nothing and still answers 200. Keys are kept in api-keys.json (the stores folder next to the browser profiles, sealed, mode 0600), never in the database, and never come back in full — only their last 4 characters. At most 10 saved keys per provider. Owner only.",
+        "operationId": "ApiKeys_remove",
+        "tags": [
+          "API Keys"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiKeysDeleteDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Every provider after the change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeysListResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "provider unknown or id not a string. Message: \"unknown key\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is ended, revoked or its user is turned off (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/proxies": {
+      "get": {
+        "summary": "List the proxies",
+        "description": "Every proxy with its last check, IP history, unacknowledged or acknowledged IP change, own-IP flag and the accounts using it. Side effect: every proxy assigned to an account whose last check is over 10 minutes old is checked again in the background (at most once a minute per process); the answer does not wait for it. Proxies are kept in proxies.json (the stores folder next to the browser profiles, sealed, mode 0600); passwords never come back. A test starts the proxy's local forwarder (scripts/proxy-forwarder.mjs on 127.0.0.1, port from 9500 up) if needed and reads the exit IP from api.ipify.org through it (15 s timeout); it records the result in the proxy's history (last 10), notes an IP change against the previous working check, flags a proxy whose IP equals this computer's own, and logs proxy-down / ip-change events for the accounts using it. Owner only.",
+        "operationId": "Proxies_list",
+        "tags": [
+          "Proxies"
+        ],
+        "parameters": [
+          {
+            "name": "ip",
+            "in": "query",
+            "required": false,
+            "description": "When present (any value), also read this computer's own IP from api.ipify.org (cached 10 minutes).",
+            "schema": {
+              "type": "string",
+              "example": "1"
+            },
+            "allowEmptyValue": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The proxies.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProxiesListResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is ended, revoked or its user is turned off (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Add a proxy, test one, or add many",
+        "description": "No action: normalises url, refuses a duplicate, saves it with a free local port, then tests it — the answer comes after the test even when it fails (check.ok false). action \"test\": tests proxy id. action \"bulk\": reads each line of text, adds every readable new proxy, then tests the added ones four at a time; lines whose check fails are marked not-working (they stay on the list); answers per line results and the pasted proxies that exit at the same IP. Proxies are kept in proxies.json (the stores folder next to the browser profiles, sealed, mode 0600); passwords never come back. A test starts the proxy's local forwarder (scripts/proxy-forwarder.mjs on 127.0.0.1, port from 9500 up) if needed and reads the exit IP from api.ipify.org through it (15 s timeout); it records the result in the proxy's history (last 10), notes an IP change against the previous working check, flags a proxy whose IP equals this computer's own, and logs proxy-down / ip-change events for the accounts using it. Owner only.",
+        "operationId": "Proxies_create",
+        "tags": [
+          "Proxies"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProxiesCreateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Add: { id, check, proxies }. test: { check, proxies }. bulk: { results, sameIp, proxies }.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ProxiesAddResponseDto"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ProxiesTestResponseDto"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ProxiesBulkResponseDto"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Any failure, with its message: \"Empty proxy.\", \"Unsupported proxy type \"<scheme>\" (use http or socks5).\", \"The proxy needs a host and a port.\", an invalid URL, \"This proxy is already on the list.\", \"No such proxy.\" (test), \"At most 100 proxies at once.\" (bulk).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is ended, revoked or its user is turned off (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "summary": "Rename a proxy, change its address, or acknowledge an IP change",
+        "description": "ack true: marks its IP change as seen (\"OK, keep it\") and returns only proxies. Otherwise: name (trimmed; empty keeps it) and/or url (normalised; clears its check, history, IP change and own-IP flag) are saved, and when url was given the proxy is tested again. Proxies are kept in proxies.json (the stores folder next to the browser profiles, sealed, mode 0600); passwords never come back. A test starts the proxy's local forwarder (scripts/proxy-forwarder.mjs on 127.0.0.1, port from 9500 up) if needed and reads the exit IP from api.ipify.org through it (15 s timeout); it records the result in the proxy's history (last 10), notes an IP change against the previous working check, flags a proxy whose IP equals this computer's own, and logs proxy-down / ip-change events for the accounts using it. Owner only.",
+        "operationId": "Proxies_update",
+        "tags": [
+          "Proxies"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProxiesUpdateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The proxies after the change (and the new check when url changed).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProxiesUpdateResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "\"No such proxy.\", or the new url is not a valid proxy (same messages as POST).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is ended, revoked or its user is turned off (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "summary": "Remove a proxy",
+        "description": "Deletes the proxy; every account that used it goes back to no proxy (its traffic then goes out directly) and is listed in freed. An unknown id removes nothing and answers 200 with freed empty. The local forwarder process is not stopped here. Proxies are kept in proxies.json (the stores folder next to the browser profiles, sealed, mode 0600); passwords never come back. A test starts the proxy's local forwarder (scripts/proxy-forwarder.mjs on 127.0.0.1, port from 9500 up) if needed and reads the exit IP from api.ipify.org through it (15 s timeout); it records the result in the proxy's history (last 10), notes an IP change against the previous working check, flags a proxy whose IP equals this computer's own, and logs proxy-down / ip-change events for the accounts using it. Owner only.",
+        "operationId": "Proxies_remove",
+        "tags": [
+          "Proxies"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProxiesDeleteDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Removed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProxiesDeleteResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The store could not be written (its message).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is ended, revoked or its user is turned off (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/proxies/auto": {
+      "get": {
+        "summary": "Plan a proxy for every account that has none",
+        "description": "\"Give every account its own proxy\": computes a plan, changes nothing — the page applies it one account at a time through POST /api/accounts/control. Accounts considered: the Flow and ChatGPT browser accounts, every signed-in ChatGPT · direct slot, every signed-in Claude · plan slot (reading these may run `claude auth status` per slot when its cached status is over 60 s old, and read Codex usage from chatgpt.com when none is cached), and with keys=1 every API key. Only proxies whose last check worked and that do not show this computer's own IP are used. Proxies with one exit IP count as one. For each account without a proxy, in that order, it picks an exit IP no account of its kind is on, the least loaded first; accounts with no such proxy are listed in left. Owner only.",
+        "operationId": "Proxies_autoPlan",
+        "tags": [
+          "Proxies"
+        ],
+        "parameters": [
+          {
+            "name": "keys",
+            "in": "query",
+            "required": false,
+            "description": "\"1\" to include API keys in the plan; anything else leaves them out.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "example": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The plan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProxiesAutoPlanResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is ended, revoked or its user is turned off (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/notify": {
+      "get": {
+        "summary": "Read notification settings",
+        "description": "Settings for notices sent outside the app (Telegram bot, webhook) from notify-settings.json, with the bot token and webhook URL masked, which event kinds are on, the last notice sent and the last error (notify-state.json, the stores folder next to the browser profiles). Owner only.",
+        "operationId": "Notifications_get",
+        "tags": [
+          "Notifications"
+        ],
+        "responses": {
+          "200": {
+            "description": "Masked settings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotifySettingsResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is ended, revoked or its user is turned off (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Save notification settings or send a test notice",
+        "description": "save: clearTelegram / clearWebhook remove a channel. Otherwise a non-empty telegramToken or telegramChatId sets Telegram (the empty one keeps the saved value; both are then validated), a non-empty webhookUrl sets the webhook, and kinds sets each known kind given as a boolean. Saved to notify-settings.json (mode 0600). test: sends \"✅ Creative Tool · notices reach this chat…\" right away, no dedupe, to every channel set — Telegram sendMessage and/or POST { text, content, event: null } to the webhook, 10 s timeout each, sent directly (never through an account proxy) — and records lastSent / lastError. Owner only.",
+        "operationId": "Notifications_action",
+        "tags": [
+          "Notifications"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotifyRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "save: the masked settings. test: the masked settings and result.ok true.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/NotifySettingsResponseDto"
+                    },
+                    {
+                      "$ref": "#/components/schemas/NotifyTestResponseDto"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "test failed: no channel set (result.error \"Set Telegram or a webhook first.\") or a channel refused — body is the masked settings with result.ok false. save failed or unknown action: { error } with \"That does not look like a Telegram bot token (123456:ABC…).\", \"The chat id is a number (e.g. 123456789, or -100… for a group) or @channel.\", \"The webhook is not a URL.\", \"The webhook must be an http(s) URL.\", or \"unknown action\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/NotifyTestResponseDto"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorResponseDto"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is ended, revoked or its user is turned off (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/codex": {
+      "get": {
+        "summary": "Read ChatGPT · direct sign-ins and Codex usage",
+        "description": "ChatGPT · direct: whether any of the 5 slots holds a sign-in (codex-auth.json, codex-auth-N.json; tokens are never returned), every signed-in slot with its Codex limits, and the slot and proxy an added account would use. Usage comes from the per-slot cache; a slot with no cache is read from chatgpt.com/backend-api/wham/usage through the slot's proxy (refreshing its access token when it expires within 5 minutes). With ?usage every slot is read now. Reading usage spends no credits. Owner only.",
+        "operationId": "PlanSignins_codexStatus",
+        "tags": [
+          "Plan Sign-ins"
+        ],
+        "parameters": [
+          {
+            "name": "usage",
+            "in": "query",
+            "required": false,
+            "description": "When present (any value), read every signed-in slot's usage from ChatGPT now instead of the cache.",
+            "schema": {
+              "type": "string",
+              "example": "1"
+            },
+            "allowEmptyValue": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sign-in state and usage.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanCodexStatusResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is ended, revoked or its user is turned off (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Start a ChatGPT · direct sign-in, or sign a slot out",
+        "description": "login: closes any waiting sign-in, then starts an OAuth PKCE sign-in like the Codex CLI: listens on 127.0.0.1:1455 for the callback (gives up after 10 minutes) and returns the auth.openai.com authorize URL. Without a valid slot it uses the first free slot (adds an account). When the slot has a proxy, the proxy is checked and the URL is opened here in a Chrome window going through it (opened true). When the callback arrives, the code is exchanged for tokens through the slot's proxy and saved to the slot's file; signing in to a ChatGPT account already kept in another slot is refused on the callback page. logout: deletes the slot's tokens and usage cache and its health record and proxy assignment (slot 1 when none is given); no error when the slot was empty. Owner only.",
+        "operationId": "PlanSignins_codexAction",
+        "tags": [
+          "Plan Sign-ins"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanCodexRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "login: the sign-in to open. logout: { ok: true }.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PlanSigninStartResponseDto"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OkResponseDto"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "action is neither login nor logout. Message: \"unknown action\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is ended, revoked or its user is turned off (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The action threw, with its message — e.g. all 5 slots taken (\"At most 5 ChatGPT accounts can be signed in.\"), the port is busy (\"Port 1455 is in use (is the Codex CLI signing in?). Close it and try again.\"), or the slot's proxy is down (\"Proxy \"<name>\" is not working (…)…\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/claude-plan": {
+      "get": {
+        "summary": "Read Claude · plan sign-ins and usage",
+        "description": "Every Claude account of the app (slot 1, then every claude-code-N folder, up to 5), from `claude auth status --json` run per slot with that slot's config folder and proxy (cached 60 s; tokens are never read or returned), with each signed-in slot's plan usage. Usage normally comes from the last noted rate-limit event (claude-plan-usage*.json); with ?usage it is asked of Claude Code now (its experimental /usage call through the Agent SDK, no message sent, no plan usage spent; on failure the last noted usage is returned). The top-level signedIn / email / plan / usage describe the first signed-in slot. Owner only.",
+        "operationId": "PlanSignins_claudeStatus",
+        "tags": [
+          "Plan Sign-ins"
+        ],
+        "parameters": [
+          {
+            "name": "fresh",
+            "in": "query",
+            "required": false,
+            "description": "When present, ignore the 60 s status cache and run `claude auth status` for every slot now.",
+            "schema": {
+              "type": "string",
+              "example": "1"
+            },
+            "allowEmptyValue": true
+          },
+          {
+            "name": "usage",
+            "in": "query",
+            "required": false,
+            "description": "When present, ask Claude Code for the usage now (every signed-in slot, or only slot).",
+            "schema": {
+              "type": "string",
+              "example": "1"
+            },
+            "allowEmptyValue": true
+          },
+          {
+            "name": "slot",
+            "in": "query",
+            "required": false,
+            "description": "With usage: only this slot is asked now; the others use the last noted usage.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5,
+              "example": 2
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Accounts and usage.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanClaudeStatusResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is ended, revoked or its user is turned off (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Sign in, add, finish with a code, sign out or remove a Claude account",
+        "description": "login: closes any waiting sign-in and starts `claude auth login --claudeai` for the slot (default 1) with that slot's config folder and proxy, waits up to 30 s for its authorize URL and returns it; it gives up after 10 minutes. Without a proxy Claude Code opens the person's own browser itself (opened false); with one, Claude Code's browser call is captured and the link is opened here in a Chrome window through the proxy (opened true). The sign-in finishes on its own when the browser returns to Claude Code; on success the slot's needs-sign-in flag is cleared. add: creates the next slot folder (2–5) and starts its sign-in the same way. code: writes the code the fallback page shows to the waiting sign-in. logout: runs `claude auth logout` for the slot and drops its health record and proxy assignment. remove: signs an added slot out and deletes its folder and usage file (not slot 1). Owner only.",
+        "operationId": "PlanSignins_claudeAction",
+        "tags": [
+          "Plan Sign-ins"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanClaudeRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "login / add: the sign-in to open. code / logout / remove: { ok: true }.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PlanSigninStartResponseDto"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OkResponseDto"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "action unknown, or action \"code\" without a string code. Message: \"unknown action\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is ended, revoked or its user is turned off (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The action threw, with its message — e.g. slot not an existing slot (\"unknown Claude account\"), all 5 slots exist (\"At most 5 Claude accounts.\"), remove on slot 1 (\"The first Claude account cannot be removed; sign out instead.\"), code with no sign-in waiting (\"No sign-in is waiting. Press Sign in again.\"), \"Claude Code did not start the sign-in.\", \"Claude Code sign-in ended (<code>): …\", or the slot's proxy is down.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    }
+  },
+  "schemas": {
+    "AuthCredentialsDto": {
+      "type": "object",
+      "required": [
+        "username",
+        "password"
+      ],
+      "properties": {
+        "username": {
+          "type": "string",
+          "description": "User name. Trimmed and lower-cased; must be 3–32 letters, digits, dot, dash or underscore (on sign-in an invalid name is only trimmed, lower-cased and cut to 64 characters, then simply not found).",
+          "example": "jane.doe"
+        },
+        "password": {
+          "type": "string",
+          "description": "Password. On set-up it must be 10–200 characters and not one character repeated.",
+          "example": "correct-horse-battery",
+          "format": "password"
+        }
+      }
+    },
+    "AuthUserDto": {
+      "type": "object",
+      "required": [
+        "username",
+        "role"
+      ],
+      "properties": {
+        "username": {
+          "type": "string",
+          "description": "Lower-case user name",
+          "example": "jane.doe"
+        },
+        "role": {
+          "type": "string",
+          "description": "owner: everything; member: the creative app, not Accounts / Settings",
+          "example": "owner",
+          "enum": [
+            "owner",
+            "member"
+          ]
+        }
+      }
+    },
+    "AuthStateResponseDto": {
+      "type": "object",
+      "required": [
+        "setup",
+        "user"
+      ],
+      "properties": {
+        "setup": {
+          "type": "boolean",
+          "description": "True when app_users is empty: the /login page then shows the owner set-up instead of the sign-in form.",
+          "example": false
+        },
+        "user": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/AuthUserDto"
+            }
+          ],
+          "nullable": true,
+          "description": "The user of the session cookie sent with the request; null when not signed in."
+        }
+      }
+    },
+    "AuthSignInResponseDto": {
+      "type": "object",
+      "required": [
+        "ok",
+        "user"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "description": "Always true",
+          "example": true,
+          "enum": [
+            true
+          ]
+        },
+        "user": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/AuthUserDto"
+            }
+          ],
+          "description": "The signed-in user"
+        }
+      }
+    },
+    "AuthChangePasswordDto": {
+      "type": "object",
+      "required": [
+        "current",
+        "next"
+      ],
+      "properties": {
+        "current": {
+          "type": "string",
+          "description": "The current password of the signed-in user",
+          "example": "old-password-123",
+          "format": "password"
+        },
+        "next": {
+          "type": "string",
+          "description": "The new password: 10–200 characters, not one character repeated",
+          "example": "new-password-456",
+          "format": "password"
+        }
+      }
+    },
+    "UsersRowDto": {
+      "type": "object",
+      "description": "A row of app_users without the password hash, with its open session count.",
+      "required": [
+        "id",
+        "username",
+        "role",
+        "disabled",
+        "createdAt",
+        "lastLoginAt",
+        "sessions"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "User id (uuid)",
+          "example": "3f1c2a9e-8d7b-4c1e-9a55-0b2d6f4e7a10",
+          "format": "uuid"
+        },
+        "username": {
+          "type": "string",
+          "description": "Lower-case user name",
+          "example": "jane.doe"
+        },
+        "role": {
+          "type": "string",
+          "description": "Role of the user",
+          "example": "member",
+          "enum": [
+            "owner",
+            "member"
+          ]
+        },
+        "disabled": {
+          "type": "boolean",
+          "description": "Turned off: cannot sign in and every session is refused",
+          "example": false
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "When the user was created",
+          "example": "2026-09-01T08:15:00.000Z",
+          "format": "date-time"
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "description": "When the user last signed in (a session was created); null when never",
+          "example": "2026-10-25T17:02:11.000Z",
+          "format": "date-time",
+          "nullable": true
+        },
+        "sessions": {
+          "type": "integer",
+          "description": "Open sessions (app_sessions rows not expired yet) of this user",
+          "example": 2
+        }
+      }
+    },
+    "UsersListResponseDto": {
+      "type": "object",
+      "required": [
+        "users",
+        "me"
+      ],
+      "properties": {
+        "users": {
+          "type": "array",
+          "description": "Every user, oldest first (by createdAt)",
+          "items": {
+            "$ref": "#/components/schemas/UsersRowDto"
+          }
+        },
+        "me": {
+          "type": "string",
+          "description": "Id of the signed-in owner making the request",
+          "example": "3f1c2a9e-8d7b-4c1e-9a55-0b2d6f4e7a10",
+          "format": "uuid"
+        }
+      }
+    },
+    "UsersMutationResponseDto": {
+      "type": "object",
+      "required": [
+        "users"
+      ],
+      "properties": {
+        "users": {
+          "type": "array",
+          "description": "Every user after the change, oldest first",
+          "items": {
+            "$ref": "#/components/schemas/UsersRowDto"
+          }
+        }
+      }
+    },
+    "UsersCreateDto": {
+      "type": "object",
+      "required": [
+        "username",
+        "password"
+      ],
+      "properties": {
+        "username": {
+          "type": "string",
+          "description": "3–32 letters, digits, dot, dash or underscore; stored lower-case and must be unused",
+          "example": "new.member"
+        },
+        "password": {
+          "type": "string",
+          "description": "10–200 characters, not one character repeated",
+          "example": "a-long-password-1",
+          "format": "password"
+        },
+        "role": {
+          "type": "string",
+          "description": "\"owner\" makes an owner; anything else (or missing) makes a member",
+          "example": "member",
+          "enum": [
+            "owner",
+            "member"
+          ],
+          "default": "member"
+        }
+      }
+    },
+    "UsersUpdateDto": {
+      "type": "object",
+      "required": [
+        "id",
+        "action"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Id of the user to change",
+          "example": "3f1c2a9e-8d7b-4c1e-9a55-0b2d6f4e7a10",
+          "format": "uuid"
+        },
+        "action": {
+          "type": "string",
+          "description": "reset: set a new password and sign the user out everywhere (except this browser when it is yourself); disable: turn the user off and end all its sessions; enable: turn it on again; signout: end all its sessions (except this browser when it is yourself); role: set its role and end its sessions (except this browser when it is yourself)",
+          "example": "reset",
+          "enum": [
+            "reset",
+            "disable",
+            "enable",
+            "signout",
+            "role"
+          ]
+        },
+        "password": {
+          "type": "string",
+          "description": "For action \"reset\": the new password, 10–200 characters, not one character repeated",
+          "example": "a-long-password-2",
+          "format": "password"
+        },
+        "role": {
+          "type": "string",
+          "description": "For action \"role\": \"owner\" or anything else for member",
+          "example": "owner",
+          "enum": [
+            "owner",
+            "member"
+          ]
+        }
+      }
+    },
+    "UsersDeleteDto": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Id of the user to remove",
+          "example": "3f1c2a9e-8d7b-4c1e-9a55-0b2d6f4e7a10",
+          "format": "uuid"
+        }
+      }
+    },
+    "AccountsCreditsDto": {
+      "type": "object",
+      "description": "The credits a service showed at its last read (Google Flow only).",
+      "required": [
+        "plan",
+        "extra",
+        "at"
+      ],
+      "properties": {
+        "plan": {
+          "type": "number",
+          "description": "Flow: the plan's monthly credits left",
+          "example": 1250,
+          "nullable": true
+        },
+        "extra": {
+          "type": "number",
+          "description": "Flow: the AI credits used once the plan's run out",
+          "example": 0,
+          "nullable": true
+        },
+        "resets": {
+          "type": "string",
+          "description": "Flow: what its account menu says about when the credits renew",
+          "example": "Renews Nov 3",
+          "nullable": true
+        },
+        "at": {
+          "type": "number",
+          "description": "When they were read, ms since the epoch",
+          "example": 1793000000000
+        }
+      }
+    },
+    "AccountsBlockedDto": {
+      "type": "object",
+      "description": "Something the service waits on from the account holder (a notice to answer, no credits), written by the worker when a job runs into it and cleared when the next job gets through.",
+      "required": [
+        "message",
+        "at"
+      ],
+      "properties": {
+        "message": {
+          "type": "string",
+          "description": "What the service waits on from the account holder",
+          "example": "Flow asks to accept its terms before generating."
+        },
+        "at": {
+          "type": "number",
+          "description": "When it was seen, ms since the epoch",
+          "example": 1793000000000
+        }
+      }
+    },
+    "AccountsStatusDto": {
+      "type": "object",
+      "description": "Live status of one browser account (lib/browser/status.ts AccountStatus).",
+      "required": [
+        "service",
+        "kind",
+        "slot",
+        "name",
+        "running",
+        "signedIn",
+        "email",
+        "url",
+        "profile",
+        "checkedAt"
+      ],
+      "properties": {
+        "service": {
+          "type": "string",
+          "description": "The account key: the first account of a service (\"flow\", \"chatgpt\"), or \"flow-2\"… \"flow-5\" / \"chatgpt-2\"… for added ones",
+          "example": "flow-2",
+          "pattern": "^(flow|chatgpt)(-[2-5])?$"
+        },
+        "kind": {
+          "type": "string",
+          "description": "The service the account belongs to",
+          "example": "flow",
+          "enum": [
+            "flow",
+            "chatgpt"
+          ]
+        },
+        "slot": {
+          "type": "integer",
+          "description": "1 for the first account of the service, 2–5 for added ones",
+          "example": 2,
+          "minimum": 1,
+          "maximum": 5
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name",
+          "example": "Google Flow #2"
+        },
+        "running": {
+          "type": "boolean",
+          "description": "Its Chrome window (remote-debugging port) is up",
+          "example": true
+        },
+        "signedIn": {
+          "type": "boolean",
+          "description": "Signed in, as found by this check. False when Chrome is closed (see remembered).",
+          "example": true
+        },
+        "email": {
+          "type": "string",
+          "description": "Email the service shows for the signed-in user",
+          "example": "user@example.com",
+          "nullable": true
+        },
+        "plan": {
+          "type": "string",
+          "description": "ChatGPT only: the subscription plan the session endpoint reports (free, plus, pro…)",
+          "example": "plus",
+          "nullable": true
+        },
+        "url": {
+          "type": "string",
+          "description": "URL of the scratch tab after the check; null when Chrome is closed or the check failed",
+          "example": "https://flow.google.com/",
+          "nullable": true
+        },
+        "profile": {
+          "type": "string",
+          "description": "Chrome profile folder of the account on this computer",
+          "example": "C:/path/to/stores/flow-2"
+        },
+        "checkedAt": {
+          "type": "number",
+          "description": "When this status was produced, ms since the epoch",
+          "example": 1793000000000
+        },
+        "error": {
+          "type": "string",
+          "description": "The check failed in the running Chrome (message of the error); signedIn is then false",
+          "example": "ChatGPT did not answer its session check (still on the Cloudflare check?)."
+        },
+        "remembered": {
+          "type": "boolean",
+          "description": "Browser closed (or busy): whether it was signed in at the last check; null when never checked",
+          "example": true,
+          "nullable": true
+        },
+        "credits": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/AccountsCreditsDto"
+            }
+          ],
+          "nullable": true,
+          "description": "Flow credits at the last read; null when unknown"
+        },
+        "blocked": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/AccountsBlockedDto"
+            }
+          ],
+          "nullable": true,
+          "description": "What the service waits on from the account holder; null when nothing"
+        },
+        "busy": {
+          "type": "boolean",
+          "description": "A job holds this browser: the check waited 5 s and gave up; the rest comes from the last check (accounts.json)",
+          "example": false
+        },
+        "sameAs": {
+          "type": "string",
+          "description": "Name of another account of the same service signed in to the same email (two windows on one account rotate nothing)",
+          "example": "Google Flow",
+          "nullable": true
+        }
+      }
+    },
+    "AccountsListResponseDto": {
+      "type": "object",
+      "required": [
+        "accounts"
+      ],
+      "properties": {
+        "accounts": {
+          "type": "array",
+          "description": "Every browser account: per service (flow, chatgpt) the first account, then the added ones by slot",
+          "items": {
+            "$ref": "#/components/schemas/AccountsStatusDto"
+          }
+        }
+      }
+    },
+    "AccountsActionDto": {
+      "type": "object",
+      "required": [
+        "action"
+      ],
+      "properties": {
+        "action": {
+          "type": "string",
+          "description": "connect: open its Chrome on the service's sign-in page and bring it to the front; check: re-read whether it is signed in; close: close its Chrome (the login stays in the profile); disconnect: clear its cookies (signs it out) and flag it as needing sign-in; add: add the next free account of this service and open it to sign in; remove: take an added account off the list (its profile stays on disk)",
+          "example": "check",
+          "enum": [
+            "connect",
+            "check",
+            "close",
+            "disconnect",
+            "add",
+            "remove"
+          ]
+        }
+      }
+    },
+    "AccountsActionResponseDto": {
+      "type": "object",
+      "required": [
+        "account"
+      ],
+      "properties": {
+        "account": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/AccountsStatusDto"
+            }
+          ],
+          "description": "The account's status after the action (for \"add\": the new account's)"
+        }
+      }
+    },
+    "AccountsRemovedResponseDto": {
+      "type": "object",
+      "required": [
+        "removed"
+      ],
+      "properties": {
+        "removed": {
+          "type": "string",
+          "description": "Key of the account taken off the list",
+          "example": "flow-3"
+        }
+      }
+    },
+    "AccountsBackupSummaryDto": {
+      "type": "object",
+      "description": "Counts and file names of a backup. Never a key, token or proxy password.",
+      "required": [
+        "apiKeys",
+        "proxies",
+        "codexSignIns",
+        "claudeSignIns",
+        "files"
+      ],
+      "properties": {
+        "apiKeys": {
+          "type": "integer",
+          "description": "API keys in the backup (all providers)",
+          "example": 4
+        },
+        "proxies": {
+          "type": "integer",
+          "description": "Proxies in the backup",
+          "example": 6
+        },
+        "codexSignIns": {
+          "type": "integer",
+          "description": "ChatGPT · direct sign-ins (codex-auth*.json files)",
+          "example": 2
+        },
+        "claudeSignIns": {
+          "type": "integer",
+          "description": "Claude · plan sign-ins (claude-code*/.credentials.json files)",
+          "example": 1
+        },
+        "files": {
+          "type": "array",
+          "description": "Store files it holds",
+          "items": {
+            "type": "string",
+            "description": "Store file, relative to the stores folder",
+            "example": "proxies.json"
+          },
+          "example": [
+            "api-keys.json",
+            "proxies.json",
+            "account-settings.json",
+            "accounts.json",
+            "codex-auth.json",
+            "claude-code/.credentials.json"
+          ]
+        }
+      }
+    },
+    "AccountsBackupInspectSummaryDto": {
+      "allOf": [
+        {
+          "$ref": "#/components/schemas/AccountsBackupSummaryDto"
+        },
+        {
+          "type": "object",
+          "required": [
+            "createdAt"
+          ],
+          "properties": {
+            "createdAt": {
+              "type": "number",
+              "description": "When the backup was made, ms since the epoch",
+              "example": 1793000000000
+            }
+          }
+        }
+      ]
+    },
+    "AccountsBackupSnapshotDto": {
+      "allOf": [
+        {
+          "type": "object",
+          "required": [
+            "name",
+            "at",
+            "kind"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "Folder name of the copy under backups/",
+              "example": "accounts-2026-10-26",
+              "pattern": "^accounts-\\d{4}-\\d{2}-\\d{2}$|^before-restore-"
+            },
+            "at": {
+              "type": "number",
+              "description": "Modification time of the copy folder, ms since the epoch",
+              "example": 1793000000000
+            },
+            "kind": {
+              "type": "string",
+              "description": "daily: the first-save-of-the-day copy (last 7 kept); before-restore: what was there before a restore (kept 30 days)",
+              "example": "daily",
+              "enum": [
+                "daily",
+                "before-restore"
+              ]
+            }
+          }
+        },
+        {
+          "$ref": "#/components/schemas/AccountsBackupSummaryDto"
+        }
+      ],
+      "description": "A copy of the account stores kept on this computer."
+    },
+    "AccountsBackupListResponseDto": {
+      "type": "object",
+      "required": [
+        "copies"
+      ],
+      "properties": {
+        "copies": {
+          "type": "array",
+          "description": "Copies on this computer, newest first",
+          "items": {
+            "$ref": "#/components/schemas/AccountsBackupSnapshotDto"
+          }
+        }
+      }
+    },
+    "AccountsBackupRequestDto": {
+      "type": "object",
+      "required": [
+        "action"
+      ],
+      "properties": {
+        "action": {
+          "type": "string",
+          "description": "export: download an encrypted backup; inspect: decrypt a backup and summarise it (nothing changes); restore: put a backup back; restore-copy: put a copy on this computer back",
+          "example": "export",
+          "enum": [
+            "export",
+            "inspect",
+            "restore",
+            "restore-copy"
+          ]
+        },
+        "password": {
+          "type": "string",
+          "description": "export / inspect / restore: the backup password. export needs at least 8 characters.",
+          "example": "backup-pass-123",
+          "format": "password"
+        },
+        "file": {
+          "type": "string",
+          "description": "inspect / restore: the full text of the .ctbackup file (JSON with format \"creative-tool-accounts\")",
+          "example": "{\"format\":\"creative-tool-accounts\",\"version\":1,\"salt\":\"…\",\"iv\":\"…\",\"tag\":\"…\",\"data\":\"…\"}"
+        },
+        "name": {
+          "type": "string",
+          "description": "restore-copy: name of the copy, as listed by GET",
+          "example": "accounts-2026-10-26"
+        }
+      }
+    },
+    "AccountsBackupInspectResponseDto": {
+      "type": "object",
+      "required": [
+        "summary"
+      ],
+      "properties": {
+        "summary": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/AccountsBackupInspectSummaryDto"
+            }
+          ],
+          "description": "What the backup holds and when it was made"
+        }
+      }
+    },
+    "AccountsBackupRestoreResponseDto": {
+      "type": "object",
+      "required": [
+        "restored",
+        "copies"
+      ],
+      "properties": {
+        "restored": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/AccountsBackupSummaryDto"
+            }
+          ],
+          "description": "What was written back (only known store files are written)"
+        },
+        "copies": {
+          "type": "array",
+          "description": "Copies on this computer after the restore, newest first (now including the before-restore copy)",
+          "items": {
+            "$ref": "#/components/schemas/AccountsBackupSnapshotDto"
+          }
+        }
+      }
+    },
+    "AccountHealthModelRestDto": {
+      "type": "object",
+      "required": [
+        "model",
+        "until",
+        "reason"
+      ],
+      "properties": {
+        "model": {
+          "type": "string",
+          "description": "Model family the rest holds for",
+          "example": "opus"
+        },
+        "until": {
+          "type": "number",
+          "description": "When it ends, ms since the epoch",
+          "example": 1793003600000
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why",
+          "example": "Claude plan limit reached (seven day opus)"
+        }
+      }
+    },
+    "AccountHealthRowDto": {
+      "type": "object",
+      "description": "What holds now for an account (lib/accounts/health.ts healthRow).",
+      "required": [
+        "state",
+        "reason",
+        "until",
+        "models"
+      ],
+      "properties": {
+        "state": {
+          "type": "string",
+          "description": "off: turned off by hand; login: its sign-in or key is gone and needs attention; resting: rests after a refusal; ok: usable (pacing is not shown here)",
+          "example": "resting",
+          "enum": [
+            "ok",
+            "resting",
+            "login",
+            "off"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why, in words; null when ok",
+          "example": "429 rate limited",
+          "nullable": true
+        },
+        "until": {
+          "type": "number",
+          "description": "When the account-wide rest ends (resting only), ms since the epoch",
+          "example": 1793000300000,
+          "nullable": true
+        },
+        "models": {
+          "type": "array",
+          "description": "Rests that hold for one model only and have not ended",
+          "items": {
+            "$ref": "#/components/schemas/AccountHealthModelRestDto"
+          }
+        }
+      }
+    },
+    "ProxiesCheckDto": {
+      "type": "object",
+      "description": "The last check of a proxy.",
+      "required": [
+        "ok",
+        "ip",
+        "ms",
+        "error",
+        "at"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "description": "The proxy answered and the IP was read",
+          "example": true
+        },
+        "ip": {
+          "type": "string",
+          "description": "Exit IP the world sees through the proxy (from api.ipify.org)",
+          "example": "203.0.113.24",
+          "nullable": true
+        },
+        "ms": {
+          "type": "integer",
+          "description": "How long the check took",
+          "example": 842,
+          "nullable": true
+        },
+        "error": {
+          "type": "string",
+          "description": "Why it failed (at most 200 characters)",
+          "example": null,
+          "nullable": true
+        },
+        "at": {
+          "type": "number",
+          "description": "When it was checked, ms since the epoch",
+          "example": 1793000000000
+        }
+      }
+    },
+    "AccountHealthProxyRefDto": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "address",
+        "check"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Proxy id (uuid)",
+          "example": "9b0f8c2e-1a4d-4e6b-8c3a-2f7d5e9a1b04",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "description": "Proxy name",
+          "example": "US residential 1"
+        },
+        "address": {
+          "type": "string",
+          "description": "Scheme, host and port; the user name shortened to 3 characters and the password masked",
+          "example": "http://usr•••:•••@proxy.example.net:8080"
+        },
+        "check": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/ProxiesCheckDto"
+            }
+          ],
+          "nullable": true,
+          "description": "Its last check; null when never checked"
+        }
+      }
+    },
+    "AccountHealthUserDto": {
+      "type": "object",
+      "required": [
+        "service",
+        "label"
+      ],
+      "properties": {
+        "service": {
+          "type": "string",
+          "description": "Kind of the account (two accounts of one kind must not share a proxy): \"browser:flow\", \"browser:chatgpt\", \"codex\", \"claude\" or \"key:<provider>\"",
+          "example": "browser:flow"
+        },
+        "label": {
+          "type": "string",
+          "description": "The account in words",
+          "example": "Google Flow #2"
+        }
+      }
+    },
+    "AccountHealthStateResponseDto": {
+      "type": "object",
+      "required": [
+        "health",
+        "proxies",
+        "assign",
+        "users"
+      ],
+      "properties": {
+        "health": {
+          "type": "object",
+          "description": "By account id (\"key:<fingerprint>\", \"codex:<slot>\", \"claude:<slot>\", \"browser:<flow|flow-2|chatgpt…>\"), for every account with a health record or a proxy",
+          "additionalProperties": {
+            "$ref": "#/components/schemas/AccountHealthRowDto"
+          }
+        },
+        "proxies": {
+          "type": "array",
+          "description": "Every proxy, passwords masked",
+          "items": {
+            "$ref": "#/components/schemas/AccountHealthProxyRefDto"
+          }
+        },
+        "assign": {
+          "type": "object",
+          "description": "Account id → proxy id it goes out through",
+          "additionalProperties": {
+            "type": "string",
+            "description": "Proxy id",
+            "example": "9b0f8c2e-1a4d-4e6b-8c3a-2f7d5e9a1b04"
+          },
+          "example": {
+            "browser:flow-2": "9b0f8c2e-1a4d-4e6b-8c3a-2f7d5e9a1b04"
+          }
+        },
+        "users": {
+          "type": "object",
+          "description": "For every account that has a proxy: its kind and name (the page greys a proxy out for other accounts of that kind)",
+          "additionalProperties": {
+            "$ref": "#/components/schemas/AccountHealthUserDto"
+          }
+        }
+      }
+    },
+    "AccountHealthControlDto": {
+      "type": "object",
+      "required": [
+        "id",
+        "action"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Account id",
+          "example": "browser:flow-2",
+          "pattern": "^(key|codex|claude|browser):[\\w.-]+$"
+        },
+        "action": {
+          "type": "string",
+          "description": "clear: \"Use again\" — rests, strikes and the sign-in flag cleared (on/off and the pace history stay); off / on: turn the account off or on; proxy: give it the proxy proxyId (null or missing: none)",
+          "example": "proxy",
+          "enum": [
+            "clear",
+            "off",
+            "on",
+            "proxy"
+          ]
+        },
+        "proxyId": {
+          "type": "string",
+          "description": "For action \"proxy\": the proxy id, or null for no proxy",
+          "example": "9b0f8c2e-1a4d-4e6b-8c3a-2f7d5e9a1b04",
+          "nullable": true
+        }
+      }
+    },
+    "AccountHealthControlResponseDto": {
+      "allOf": [
+        {
+          "$ref": "#/components/schemas/AccountHealthStateResponseDto"
+        },
+        {
+          "type": "object",
+          "required": [
+            "note"
+          ],
+          "properties": {
+            "note": {
+              "type": "string",
+              "description": "For action \"proxy\" on a browser account whose Chrome is up: \"Its browser was closed; it reopens through the new proxy.\" or, when a job holds it, \"A job is using this browser: it reopens through the new proxy after the job.\" Otherwise null.",
+              "example": "Its browser was closed; it reopens through the new proxy.",
+              "nullable": true
+            }
+          }
+        }
+      ]
+    },
+    "AccountHealthEventDto": {
+      "type": "object",
+      "required": [
+        "at",
+        "account",
+        "kind",
+        "text"
+      ],
+      "properties": {
+        "at": {
+          "type": "number",
+          "description": "When it happened, ms since the epoch",
+          "example": 1793000000000
+        },
+        "account": {
+          "type": "string",
+          "description": "Account id, a kind (\"browser:flow\", \"codex\") for kind-wide events, or \"run:<id>\" for video events",
+          "example": "browser:flow-2"
+        },
+        "kind": {
+          "type": "string",
+          "description": "needs-login: a sign-in or key is gone; rest: rests after a refusal; strike: three refusals in a minute (15 min rest); switch: a job moved to the next account; all-resting: no account of a kind can take a job; proxy-down; ip-change; pace: hour/day cap reached; success: a job got through after trouble; manual: a person changed it; frames-ready / clips-ready / video-ready / run-failed: video events; api-token: an API token passed its paid-call alert level or hit its daily cap (account \"token:<id>:alert|cap:<day>\"); backup-failed: the database backup failed (account \"backup:db\")",
+          "example": "rest",
+          "enum": [
+            "needs-login",
+            "rest",
+            "strike",
+            "switch",
+            "all-resting",
+            "proxy-down",
+            "ip-change",
+            "pace",
+            "success",
+            "manual",
+            "frames-ready",
+            "clips-ready",
+            "video-ready",
+            "run-failed",
+            "api-token",
+            "backup-failed"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "description": "One sentence (at most 300 characters). Never a key, token or proxy password.",
+          "example": "rests 5 min (until 10:35:12): 429 rate limited"
+        }
+      }
+    },
+    "AccountHealthEventsResponseDto": {
+      "type": "object",
+      "required": [
+        "events"
+      ],
+      "properties": {
+        "events": {
+          "type": "array",
+          "description": "Events, newest first",
+          "items": {
+            "$ref": "#/components/schemas/AccountHealthEventDto"
+          }
+        }
+      }
+    },
+    "AccountHealthPaceDto": {
+      "type": "object",
+      "required": [
+        "gapS",
+        "perHour",
+        "perDay"
+      ],
+      "properties": {
+        "gapS": {
+          "type": "integer",
+          "description": "Least seconds between two jobs on one account (0 = no limit)",
+          "example": 20
+        },
+        "perHour": {
+          "type": "integer",
+          "description": "Most jobs in an hour (0 = no limit)",
+          "example": 30
+        },
+        "perDay": {
+          "type": "integer",
+          "description": "Most jobs in 24 hours (0 = no limit)",
+          "example": 300
+        }
+      }
+    },
+    "AccountHealthWarmupDto": {
+      "type": "object",
+      "required": [
+        "day",
+        "factor"
+      ],
+      "properties": {
+        "day": {
+          "type": "integer",
+          "description": "Warm-up day (1–3) since the account was first seen",
+          "example": 1
+        },
+        "factor": {
+          "type": "number",
+          "description": "Share of the kind's caps it gets (0.3, 0.5, 0.7); the gap is doubled",
+          "example": 0.3
+        }
+      }
+    },
+    "AccountHealthPriorityDto": {
+      "type": "object",
+      "required": [
+        "mode",
+        "order"
+      ],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "description": "auto: each kind's own rule (Flow: most credits left; ChatGPT · direct and Claude: least used); manual: the order below first, then the rest in auto order",
+          "example": "auto",
+          "enum": [
+            "auto",
+            "manual"
+          ]
+        },
+        "order": {
+          "type": "array",
+          "description": "Account ids in the manual order",
+          "items": {
+            "type": "string",
+            "description": "Account id",
+            "example": "codex:2"
+          },
+          "example": [
+            "codex:2",
+            "codex:1"
+          ]
+        }
+      }
+    },
+    "AccountHealthPaceKindDto": {
+      "type": "object",
+      "required": [
+        "kind",
+        "name",
+        "pace",
+        "defaults",
+        "warmup",
+        "warmupDefault",
+        "priority"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "Paced kind of account",
+          "example": "browser:flow",
+          "enum": [
+            "browser:flow",
+            "browser:chatgpt",
+            "codex",
+            "claude"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "description": "Name of the kind",
+          "example": "Google Flow"
+        },
+        "pace": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/AccountHealthPaceDto"
+            }
+          ],
+          "description": "The saved pace of this kind (saved values over the defaults)"
+        },
+        "defaults": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/AccountHealthPaceDto"
+            }
+          ],
+          "description": "The built-in pace of this kind (flow 20 s / 30 h / 300 d; chatgpt browser 30 / 25 / 150; codex 5 / 60 / 400; claude 0 / 0 / 0)"
+        },
+        "warmup": {
+          "type": "boolean",
+          "description": "Warm-up on for this kind",
+          "example": true
+        },
+        "warmupDefault": {
+          "type": "boolean",
+          "description": "Built-in warm-up setting (on for flow, chatgpt browser and codex; off for claude)",
+          "example": true
+        },
+        "priority": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/AccountHealthPriorityDto"
+            }
+          ],
+          "description": "The order accounts of this kind are tried in"
+        }
+      }
+    },
+    "AccountHealthPaceUsageDto": {
+      "type": "object",
+      "required": [
+        "hour",
+        "day",
+        "nextAt",
+        "warmup",
+        "limits"
+      ],
+      "properties": {
+        "hour": {
+          "type": "integer",
+          "description": "Jobs started in the last hour",
+          "example": 4
+        },
+        "day": {
+          "type": "integer",
+          "description": "Jobs started in the last 24 hours",
+          "example": 37
+        },
+        "nextAt": {
+          "type": "number",
+          "description": "When the next job is allowed (ms since the epoch); null when now",
+          "example": null,
+          "nullable": true
+        },
+        "warmup": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/AccountHealthWarmupDto"
+            }
+          ],
+          "nullable": true,
+          "description": "Warm-up stage; null once warmed or with warm-up off"
+        },
+        "limits": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/AccountHealthPaceDto"
+            }
+          ],
+          "nullable": true,
+          "description": "The pace that applies to this account, warm-up included; null when not paced"
+        }
+      }
+    },
+    "AccountHealthPacingResponseDto": {
+      "type": "object",
+      "required": [
+        "kinds",
+        "usage"
+      ],
+      "properties": {
+        "kinds": {
+          "type": "array",
+          "description": "One entry per paced kind: browser:flow, browser:chatgpt, codex, claude",
+          "items": {
+            "$ref": "#/components/schemas/AccountHealthPaceKindDto"
+          }
+        },
+        "usage": {
+          "type": "object",
+          "description": "By account id, for every account with a health record whose kind is paced (API keys are never paced)",
+          "additionalProperties": {
+            "$ref": "#/components/schemas/AccountHealthPaceUsageDto"
+          }
+        }
+      }
+    },
+    "AccountHealthPaceUpdateDto": {
+      "type": "object",
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "Paced kind",
+          "example": "browser:flow",
+          "enum": [
+            "browser:flow",
+            "browser:chatgpt",
+            "codex",
+            "claude"
+          ]
+        },
+        "gapS": {
+          "type": "number",
+          "description": "Seconds between jobs. A value that is not a positive number becomes 0 (no limit); rounded. Left out: kept.",
+          "example": 20
+        },
+        "perHour": {
+          "type": "number",
+          "description": "Jobs per hour, same rules",
+          "example": 30
+        },
+        "perDay": {
+          "type": "number",
+          "description": "Jobs per day, same rules",
+          "example": 300
+        },
+        "warmup": {
+          "type": "boolean",
+          "description": "Warm-up on/off for the kind; only applied when a boolean",
+          "example": true
+        }
+      }
+    },
+    "AccountHealthPriorityUpdateDto": {
+      "type": "object",
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "Paced kind",
+          "example": "codex",
+          "enum": [
+            "browser:flow",
+            "browser:chatgpt",
+            "codex",
+            "claude"
+          ]
+        },
+        "mode": {
+          "type": "string",
+          "description": "Try order mode; left out: kept",
+          "example": "manual",
+          "enum": [
+            "auto",
+            "manual"
+          ]
+        },
+        "order": {
+          "type": "array",
+          "description": "The whole manual order (account ids), always all of it. Duplicates and ids of 80+ characters are dropped. Left out: kept.",
+          "items": {
+            "type": "string",
+            "description": "Account id",
+            "example": "codex:2"
+          },
+          "example": [
+            "codex:2",
+            "codex:1"
+          ]
+        }
+      }
+    },
+    "ApiKeysRowDto": {
+      "type": "object",
+      "required": [
+        "id",
+        "accountId",
+        "label",
+        "last4",
+        "source"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Key id: a uuid for keys added here, \"env\" for the one from .env.local (keys saved by the first store version have a 16-hex fingerprint as id)",
+          "example": "5d2b7a1c-3e4f-4a6b-9c8d-0e1f2a3b4c5d"
+        },
+        "accountId": {
+          "type": "string",
+          "description": "Account id for health, on/off and proxy (\"key:\" + 16 hex of the key's SHA-256)",
+          "example": "key:0123456789abcdef"
+        },
+        "label": {
+          "type": "string",
+          "description": "Name given to the key (\".env.local\" for the env key)",
+          "example": "Team key",
+          "nullable": true
+        },
+        "last4": {
+          "type": "string",
+          "description": "Last 4 characters of the key — never more",
+          "example": "x9Qa"
+        },
+        "source": {
+          "type": "string",
+          "description": "saved: added on the Accounts page; env: from .env.local (shown only when not also saved)",
+          "example": "saved",
+          "enum": [
+            "saved",
+            "env"
+          ]
+        }
+      }
+    },
+    "ApiKeysProviderDto": {
+      "type": "object",
+      "required": [
+        "id",
+        "env",
+        "name",
+        "use",
+        "placeholder",
+        "link",
+        "keys"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Provider",
+          "example": "anthropic",
+          "enum": [
+            "anthropic",
+            "openai",
+            "elevenlabs",
+            "fal",
+            "grok",
+            "etsy"
+          ]
+        },
+        "env": {
+          "type": "string",
+          "description": "Environment variable of the provider's key",
+          "example": "ANTHROPIC_API_KEY",
+          "enum": [
+            "ANTHROPIC_API_KEY",
+            "OPENAI_API_KEY",
+            "ELEVENLABS_API_KEY",
+            "FAL_KEY",
+            "GROK_VIDEO_API_KEY",
+            "ETSY_API_KEY"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name",
+          "example": "Claude API"
+        },
+        "use": {
+          "type": "string",
+          "description": "What the app uses it for",
+          "example": "The AI Copywriter; the planner, Social analysis, QC and copy when the Claude plan is not signed in. Billed per token."
+        },
+        "placeholder": {
+          "type": "string",
+          "description": "Input placeholder showing the key format",
+          "example": "sk-ant-…"
+        },
+        "link": {
+          "type": "string",
+          "description": "Where to make a key",
+          "example": "https://console.anthropic.com/settings/keys"
+        },
+        "keys": {
+          "type": "array",
+          "description": "Its keys in the order calls try them (saved ones in list order, then .env.local's)",
+          "items": {
+            "$ref": "#/components/schemas/ApiKeysRowDto"
+          }
+        }
+      }
+    },
+    "ApiKeysListResponseDto": {
+      "type": "object",
+      "required": [
+        "providers"
+      ],
+      "properties": {
+        "providers": {
+          "type": "array",
+          "description": "Every provider: anthropic, openai, elevenlabs, fal, grok, etsy",
+          "items": {
+            "$ref": "#/components/schemas/ApiKeysProviderDto"
+          }
+        }
+      }
+    },
+    "ApiKeysAddDto": {
+      "type": "object",
+      "required": [
+        "provider"
+      ],
+      "properties": {
+        "provider": {
+          "type": "string",
+          "description": "Provider",
+          "example": "openai",
+          "enum": [
+            "anthropic",
+            "openai",
+            "elevenlabs",
+            "fal",
+            "grok",
+            "etsy"
+          ]
+        },
+        "key": {
+          "type": "string",
+          "description": "One key: at least 8 characters, no whitespace (trimmed). Ignored when bulk is given.",
+          "example": "sk-test-0000000000000000"
+        },
+        "label": {
+          "type": "string",
+          "description": "Name for a single key (trimmed; empty → null)",
+          "example": "Backup key",
+          "nullable": true
+        },
+        "bulk": {
+          "type": "string",
+          "description": "Several keys, one per line: \"label | key\" or the key alone. Empty lines skipped, at most 50 non-empty lines.",
+          "example": "Main | sk-test-0000000000000001\nsk-test-0000000000000002"
+        }
+      }
+    },
+    "ApiKeysCheckDto": {
+      "type": "object",
+      "required": [
+        "ok",
+        "detail"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "description": "true: the free check passed; null: no free check (fal), the check could not reach the service, it answered an unexpected status, or the key lacks a permission — saved unchecked",
+          "example": true,
+          "nullable": true
+        },
+        "detail": {
+          "type": "string",
+          "description": "The check result in words",
+          "example": "Key works."
+        }
+      }
+    },
+    "ApiKeysAddResponseDto": {
+      "type": "object",
+      "required": [
+        "check",
+        "providers"
+      ],
+      "properties": {
+        "check": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/ApiKeysCheckDto"
+            }
+          ],
+          "description": "Result of the free check made before saving"
+        },
+        "providers": {
+          "type": "array",
+          "description": "Every provider after the change",
+          "items": {
+            "$ref": "#/components/schemas/ApiKeysProviderDto"
+          }
+        }
+      }
+    },
+    "ApiKeysBulkResultDto": {
+      "type": "object",
+      "required": [
+        "line",
+        "label",
+        "last4",
+        "status",
+        "detail"
+      ],
+      "properties": {
+        "line": {
+          "type": "integer",
+          "description": "Line number in the pasted text (1-based, counting empty lines)",
+          "example": 1
+        },
+        "label": {
+          "type": "string",
+          "description": "Label before the \"|\", or null",
+          "example": "Main",
+          "nullable": true
+        },
+        "last4": {
+          "type": "string",
+          "description": "Last 4 characters of the key; null when the line is not a key",
+          "example": "x9Qa",
+          "nullable": true
+        },
+        "status": {
+          "type": "string",
+          "description": "added; duplicate: already on the list; refused: the service refused it (401/403); bad: not a key, or could not be added (e.g. 10 keys already)",
+          "example": "added",
+          "enum": [
+            "added",
+            "duplicate",
+            "refused",
+            "bad"
+          ]
+        },
+        "detail": {
+          "type": "string",
+          "description": "Check result or error message",
+          "example": "Key works."
+        }
+      }
+    },
+    "ApiKeysBulkResponseDto": {
+      "type": "object",
+      "required": [
+        "results",
+        "providers"
+      ],
+      "properties": {
+        "results": {
+          "type": "array",
+          "description": "A result per non-empty line",
+          "items": {
+            "$ref": "#/components/schemas/ApiKeysBulkResultDto"
+          }
+        },
+        "providers": {
+          "type": "array",
+          "description": "Every provider after the change",
+          "items": {
+            "$ref": "#/components/schemas/ApiKeysProviderDto"
+          }
+        }
+      }
+    },
+    "ApiKeysUpdateDto": {
+      "type": "object",
+      "required": [
+        "provider",
+        "id"
+      ],
+      "properties": {
+        "provider": {
+          "type": "string",
+          "description": "Provider",
+          "example": "openai",
+          "enum": [
+            "anthropic",
+            "openai",
+            "elevenlabs",
+            "fal",
+            "grok",
+            "etsy"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "description": "Key id (from GET); \"env\" works for wake only",
+          "example": "5d2b7a1c-3e4f-4a6b-9c8d-0e1f2a3b4c5d"
+        },
+        "first": {
+          "type": "boolean",
+          "description": "Move the saved key to the top of its list (tried first)",
+          "example": true
+        },
+        "label": {
+          "type": "string",
+          "description": "New name (trimmed; empty or null clears it)",
+          "example": "Main key",
+          "nullable": true
+        },
+        "wake": {
+          "type": "boolean",
+          "description": "Take it out of its rest now (\"Use again\": rests, strikes and the sign-in flag cleared)",
+          "example": false
+        }
+      }
+    },
+    "ApiKeysDeleteDto": {
+      "type": "object",
+      "required": [
+        "provider",
+        "id"
+      ],
+      "properties": {
+        "provider": {
+          "type": "string",
+          "description": "Provider",
+          "example": "openai",
+          "enum": [
+            "anthropic",
+            "openai",
+            "elevenlabs",
+            "fal",
+            "grok",
+            "etsy"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "description": "Id of a saved key",
+          "example": "5d2b7a1c-3e4f-4a6b-9c8d-0e1f2a3b4c5d"
+        }
+      }
+    },
+    "ProxiesHistoryEntryDto": {
+      "type": "object",
+      "required": [
+        "ok",
+        "ip",
+        "at"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "description": "Check worked",
+          "example": true
+        },
+        "ip": {
+          "type": "string",
+          "description": "Exit IP seen",
+          "example": "203.0.113.24",
+          "nullable": true
+        },
+        "at": {
+          "type": "number",
+          "description": "When, ms since the epoch",
+          "example": 1793000000000
+        }
+      }
+    },
+    "ProxiesIpChangeDto": {
+      "type": "object",
+      "required": [
+        "from",
+        "to",
+        "at",
+        "acknowledged"
+      ],
+      "properties": {
+        "from": {
+          "type": "string",
+          "description": "IP of the previous working check",
+          "example": "203.0.113.24"
+        },
+        "to": {
+          "type": "string",
+          "description": "IP of the new check",
+          "example": "198.51.100.7"
+        },
+        "at": {
+          "type": "number",
+          "description": "When the change was seen, ms since the epoch",
+          "example": 1793000000000
+        },
+        "acknowledged": {
+          "type": "boolean",
+          "description": "Set by PATCH { ack: true } (\"OK, keep it\")",
+          "example": false
+        }
+      }
+    },
+    "ProxiesRowDto": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "address",
+        "check",
+        "history",
+        "ipChange",
+        "sameAsOwn",
+        "accounts"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Proxy id (uuid)",
+          "example": "9b0f8c2e-1a4d-4e6b-8c3a-2f7d5e9a1b04",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "description": "Name (defaults to host:port)",
+          "example": "US residential 1"
+        },
+        "address": {
+          "type": "string",
+          "description": "Scheme, host and port; user name shortened to 3 characters, password masked",
+          "example": "socks5://usr•••:•••@proxy.example.net:1080"
+        },
+        "check": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/ProxiesCheckDto"
+            }
+          ],
+          "nullable": true,
+          "description": "Last check; null when never checked"
+        },
+        "history": {
+          "type": "array",
+          "description": "The last 10 checks, oldest first",
+          "items": {
+            "$ref": "#/components/schemas/ProxiesHistoryEntryDto"
+          }
+        },
+        "ipChange": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/ProxiesIpChangeDto"
+            }
+          ],
+          "nullable": true,
+          "description": "The last exit-IP change between two working checks; null when none"
+        },
+        "sameAsOwn": {
+          "type": "boolean",
+          "description": "Its exit IP is this computer's own IP: it hides nothing",
+          "example": false
+        },
+        "accounts": {
+          "type": "array",
+          "description": "Account ids that go out through it",
+          "items": {
+            "type": "string",
+            "description": "Account id",
+            "example": "browser:flow-2"
+          },
+          "example": [
+            "browser:flow-2",
+            "codex:1"
+          ]
+        }
+      }
+    },
+    "ProxiesListResponseDto": {
+      "type": "object",
+      "required": [
+        "proxies",
+        "ownIp"
+      ],
+      "properties": {
+        "proxies": {
+          "type": "array",
+          "description": "Every proxy",
+          "items": {
+            "$ref": "#/components/schemas/ProxiesRowDto"
+          }
+        },
+        "ownIp": {
+          "type": "string",
+          "description": "This computer's own IP; only read when the query has \"ip\" (otherwise null), and null when it could not be read",
+          "example": "192.0.2.10",
+          "nullable": true
+        }
+      }
+    },
+    "ProxiesCreateDto": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "description": "Missing (or anything else): add the proxy in url; \"test\": check proxy id; \"bulk\": add every line of text",
+          "example": "test",
+          "enum": [
+            "test",
+            "bulk"
+          ]
+        },
+        "url": {
+          "type": "string",
+          "description": "Add: the proxy. Accepted forms: http://user:pass@host:port, socks5://host:port, host:port, host:port:user:pass, user:pass@host:port (no scheme means http). Schemes http, https, socks, socks5, socks5h; host and port required.",
+          "example": "http://user:pass@proxy.example.net:8080"
+        },
+        "name": {
+          "type": "string",
+          "description": "Add: name (default host:port)",
+          "example": "US residential 1",
+          "nullable": true
+        },
+        "id": {
+          "type": "string",
+          "description": "test: id of the proxy to check",
+          "example": "9b0f8c2e-1a4d-4e6b-8c3a-2f7d5e9a1b04"
+        },
+        "text": {
+          "type": "string",
+          "description": "bulk: one proxy per line — \"name | proxy\", \"proxy # name\" or the proxy alone; empty lines and lines starting with // skipped; at most 100",
+          "example": "US 1 | proxy.example.net:8080:user:pass\nsocks5://proxy2.example.net:1080 # EU 1"
+        }
+      }
+    },
+    "ProxiesAddResponseDto": {
+      "type": "object",
+      "required": [
+        "id",
+        "check",
+        "proxies"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Id of the new proxy",
+          "example": "9b0f8c2e-1a4d-4e6b-8c3a-2f7d5e9a1b04",
+          "format": "uuid"
+        },
+        "check": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/ProxiesCheckDto"
+            }
+          ],
+          "description": "Result of the check run right after adding it"
+        },
+        "proxies": {
+          "type": "array",
+          "description": "Every proxy after the change",
+          "items": {
+            "$ref": "#/components/schemas/ProxiesRowDto"
+          }
+        }
+      }
+    },
+    "ProxiesTestResponseDto": {
+      "type": "object",
+      "required": [
+        "check",
+        "proxies"
+      ],
+      "properties": {
+        "check": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/ProxiesCheckDto"
+            }
+          ],
+          "description": "Result of the check just made"
+        },
+        "proxies": {
+          "type": "array",
+          "description": "Every proxy after the check",
+          "items": {
+            "$ref": "#/components/schemas/ProxiesRowDto"
+          }
+        }
+      }
+    },
+    "ProxiesBulkLineDto": {
+      "type": "object",
+      "required": [
+        "line",
+        "name",
+        "address",
+        "status",
+        "ip",
+        "error"
+      ],
+      "properties": {
+        "line": {
+          "type": "integer",
+          "description": "Line number in the pasted text (1-based)",
+          "example": 1
+        },
+        "name": {
+          "type": "string",
+          "description": "Name given on the line (for added lines: the stored name)",
+          "example": "US 1",
+          "nullable": true
+        },
+        "address": {
+          "type": "string",
+          "description": "Scheme, host and port (password masked); null when the line could not be read as a proxy",
+          "example": "http://use•••:•••@proxy.example.net:8080",
+          "nullable": true
+        },
+        "status": {
+          "type": "string",
+          "description": "added; duplicate: already on the list; bad: unreadable or could not be added; not-working: added but its check failed",
+          "example": "added",
+          "enum": [
+            "added",
+            "duplicate",
+            "bad",
+            "not-working"
+          ]
+        },
+        "ip": {
+          "type": "string",
+          "description": "Exit IP seen by the check",
+          "example": "203.0.113.24",
+          "nullable": true
+        },
+        "error": {
+          "type": "string",
+          "description": "Why it is bad / not working",
+          "example": null,
+          "nullable": true
+        }
+      }
+    },
+    "ProxiesSameIpDto": {
+      "type": "object",
+      "required": [
+        "ip",
+        "lines"
+      ],
+      "properties": {
+        "ip": {
+          "type": "string",
+          "description": "Exit IP",
+          "example": "203.0.113.24"
+        },
+        "lines": {
+          "type": "array",
+          "description": "Lines whose proxies exit at this IP",
+          "items": {
+            "type": "integer",
+            "description": "Line number",
+            "example": 1
+          },
+          "example": [
+            1,
+            4
+          ]
+        }
+      }
+    },
+    "ProxiesBulkResponseDto": {
+      "type": "object",
+      "required": [
+        "results",
+        "sameIp",
+        "proxies"
+      ],
+      "properties": {
+        "results": {
+          "type": "array",
+          "description": "A result per line read",
+          "items": {
+            "$ref": "#/components/schemas/ProxiesBulkLineDto"
+          }
+        },
+        "sameIp": {
+          "type": "array",
+          "description": "Pasted proxies that exit at the same IP (two or more lines)",
+          "items": {
+            "$ref": "#/components/schemas/ProxiesSameIpDto"
+          }
+        },
+        "proxies": {
+          "type": "array",
+          "description": "Every proxy after the change",
+          "items": {
+            "$ref": "#/components/schemas/ProxiesRowDto"
+          }
+        }
+      }
+    },
+    "ProxiesUpdateDto": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Proxy id",
+          "example": "9b0f8c2e-1a4d-4e6b-8c3a-2f7d5e9a1b04"
+        },
+        "ack": {
+          "type": "boolean",
+          "description": "true: acknowledge its IP change (\"OK, keep it\"); name and url are then ignored",
+          "example": true
+        },
+        "name": {
+          "type": "string",
+          "description": "New name (trimmed; empty keeps the old one)",
+          "example": "US residential 2"
+        },
+        "url": {
+          "type": "string",
+          "description": "New address (same forms as POST); clears its check, history, IP change and own-IP flag, then it is tested again",
+          "example": "socks5://proxy.example.net:1080"
+        }
+      }
+    },
+    "ProxiesUpdateResponseDto": {
+      "type": "object",
+      "required": [
+        "proxies"
+      ],
+      "properties": {
+        "check": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/ProxiesCheckDto"
+            }
+          ],
+          "nullable": true,
+          "description": "The new check when url was changed; null otherwise. Absent for { ack: true }."
+        },
+        "proxies": {
+          "type": "array",
+          "description": "Every proxy after the change",
+          "items": {
+            "$ref": "#/components/schemas/ProxiesRowDto"
+          }
+        }
+      }
+    },
+    "ProxiesDeleteDto": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Proxy id",
+          "example": "9b0f8c2e-1a4d-4e6b-8c3a-2f7d5e9a1b04"
+        }
+      }
+    },
+    "ProxiesDeleteResponseDto": {
+      "type": "object",
+      "required": [
+        "freed",
+        "proxies"
+      ],
+      "properties": {
+        "freed": {
+          "type": "array",
+          "description": "Accounts that used it and now have no proxy",
+          "items": {
+            "type": "string",
+            "description": "Account id",
+            "example": "browser:flow-2"
+          },
+          "example": [
+            "browser:flow-2"
+          ]
+        },
+        "proxies": {
+          "type": "array",
+          "description": "Every proxy after the change",
+          "items": {
+            "$ref": "#/components/schemas/ProxiesRowDto"
+          }
+        }
+      }
+    },
+    "ProxiesAutoPlanItemDto": {
+      "type": "object",
+      "required": [
+        "account",
+        "label",
+        "proxyId",
+        "proxyName",
+        "ip"
+      ],
+      "properties": {
+        "account": {
+          "type": "string",
+          "description": "Account id",
+          "example": "codex:2"
+        },
+        "label": {
+          "type": "string",
+          "description": "Account in words (with its email for ChatGPT · direct and Claude · plan)",
+          "example": "ChatGPT · direct #2 (user@example.com)"
+        },
+        "proxyId": {
+          "type": "string",
+          "description": "Proxy to give it",
+          "example": "9b0f8c2e-1a4d-4e6b-8c3a-2f7d5e9a1b04"
+        },
+        "proxyName": {
+          "type": "string",
+          "description": "Name of that proxy",
+          "example": "US residential 1"
+        },
+        "ip": {
+          "type": "string",
+          "description": "Exit IP of that proxy at its last check",
+          "example": "203.0.113.24",
+          "nullable": true
+        }
+      }
+    },
+    "ProxiesAutoLeftItemDto": {
+      "type": "object",
+      "required": [
+        "account",
+        "label"
+      ],
+      "properties": {
+        "account": {
+          "type": "string",
+          "description": "Account id",
+          "example": "browser:chatgpt-3"
+        },
+        "label": {
+          "type": "string",
+          "description": "Account in words",
+          "example": "ChatGPT #3"
+        }
+      }
+    },
+    "ProxiesAutoPlanResponseDto": {
+      "type": "object",
+      "required": [
+        "plan",
+        "left",
+        "alreadySet",
+        "workingProxies",
+        "notWorking",
+        "sameAsOwn"
+      ],
+      "properties": {
+        "plan": {
+          "type": "array",
+          "description": "Account → proxy, for accounts without a proxy that one could be found for",
+          "items": {
+            "$ref": "#/components/schemas/ProxiesAutoPlanItemDto"
+          }
+        },
+        "left": {
+          "type": "array",
+          "description": "Accounts without a proxy for which no free working proxy exists",
+          "items": {
+            "$ref": "#/components/schemas/ProxiesAutoLeftItemDto"
+          }
+        },
+        "alreadySet": {
+          "type": "integer",
+          "description": "Accounts considered that already have a proxy",
+          "example": 3
+        },
+        "workingProxies": {
+          "type": "integer",
+          "description": "Proxies whose last check worked and that do not show this computer's IP",
+          "example": 5
+        },
+        "notWorking": {
+          "type": "integer",
+          "description": "Proxies whose last check failed or that were never checked",
+          "example": 1
+        },
+        "sameAsOwn": {
+          "type": "integer",
+          "description": "Working proxies that show this computer's own IP (not used)",
+          "example": 0
+        }
+      }
+    },
+    "NotifyKindsDto": {
+      "type": "object",
+      "description": "Which account / video event kinds are sent out. The same (kind, account) is sent at most once an hour.",
+      "properties": {
+        "needs-login": {
+          "type": "boolean",
+          "description": "Send \"needs-login\" events (default on)",
+          "example": true
+        },
+        "rest": {
+          "type": "boolean",
+          "description": "Send \"rest\" events (default off)",
+          "example": false
+        },
+        "strike": {
+          "type": "boolean",
+          "description": "Send \"strike\" events (default on)",
+          "example": true
+        },
+        "switch": {
+          "type": "boolean",
+          "description": "Send \"switch\" events (default off)",
+          "example": false
+        },
+        "all-resting": {
+          "type": "boolean",
+          "description": "Send \"all-resting\" events (default on)",
+          "example": true
+        },
+        "proxy-down": {
+          "type": "boolean",
+          "description": "Send \"proxy-down\" events (default on)",
+          "example": true
+        },
+        "ip-change": {
+          "type": "boolean",
+          "description": "Send \"ip-change\" events (default on)",
+          "example": true
+        },
+        "pace": {
+          "type": "boolean",
+          "description": "Send \"pace\" events (default off)",
+          "example": false
+        },
+        "success": {
+          "type": "boolean",
+          "description": "Send \"success\" events (default off)",
+          "example": false
+        },
+        "manual": {
+          "type": "boolean",
+          "description": "Send \"manual\" events (default off)",
+          "example": false
+        },
+        "frames-ready": {
+          "type": "boolean",
+          "description": "Send \"frames-ready\" events (default on)",
+          "example": true
+        },
+        "clips-ready": {
+          "type": "boolean",
+          "description": "Send \"clips-ready\" events (default off)",
+          "example": false
+        },
+        "video-ready": {
+          "type": "boolean",
+          "description": "Send \"video-ready\" events (default on)",
+          "example": true
+        },
+        "run-failed": {
+          "type": "boolean",
+          "description": "Send \"run-failed\" events (default on)",
+          "example": true
+        },
+        "api-token": {
+          "type": "boolean",
+          "description": "Send \"api-token\" events: a token passed its paid-call alert level or hit its daily cap (default on)",
+          "example": true
+        },
+        "backup-failed": {
+          "type": "boolean",
+          "description": "Send \"backup-failed\" events: the database backup failed or its copy to the second folder failed (default on)",
+          "example": true
+        }
+      }
+    },
+    "NotifySettingsResponseDto": {
+      "type": "object",
+      "required": [
+        "telegram",
+        "webhook",
+        "kinds",
+        "lastSent",
+        "lastError"
+      ],
+      "properties": {
+        "telegram": {
+          "type": "object",
+          "description": "Telegram channel; null when not set",
+          "required": [
+            "token",
+            "chatId"
+          ],
+          "properties": {
+            "token": {
+              "type": "string",
+              "description": "Bot token, masked: first 6 and last 4 characters (\"•••\" when 10 or shorter)",
+              "example": "123456•••wxyz"
+            },
+            "chatId": {
+              "type": "string",
+              "description": "Chat id or @channel",
+              "example": "123456789"
+            }
+          },
+          "nullable": true
+        },
+        "webhook": {
+          "type": "object",
+          "description": "Webhook channel; null when not set",
+          "required": [
+            "url"
+          ],
+          "properties": {
+            "url": {
+              "type": "string",
+              "description": "Webhook URL masked to scheme and host",
+              "example": "https://hooks.example.com/•••"
+            }
+          },
+          "nullable": true
+        },
+        "kinds": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/NotifyKindsDto"
+            }
+          ],
+          "description": "Event kinds on/off (saved values over the defaults)"
+        },
+        "lastSent": {
+          "type": "object",
+          "description": "The last notice sent; null when none",
+          "required": [
+            "at",
+            "text"
+          ],
+          "properties": {
+            "at": {
+              "type": "number",
+              "description": "When, ms since the epoch",
+              "example": 1793000000000
+            },
+            "text": {
+              "type": "string",
+              "description": "The notice text",
+              "example": "🔑 Creative Tool · Google Flow #2: Google Flow #2 is not signed in."
+            }
+          },
+          "nullable": true
+        },
+        "lastError": {
+          "type": "object",
+          "description": "The last send error; null when none",
+          "required": [
+            "at",
+            "error"
+          ],
+          "properties": {
+            "at": {
+              "type": "number",
+              "description": "When, ms since the epoch",
+              "example": 1793000000000
+            },
+            "error": {
+              "type": "string",
+              "description": "Error (secrets scrubbed, at most 300 characters)",
+              "example": "Telegram 401: Unauthorized"
+            }
+          },
+          "nullable": true
+        }
+      }
+    },
+    "NotifyRequestDto": {
+      "type": "object",
+      "required": [
+        "action"
+      ],
+      "properties": {
+        "action": {
+          "type": "string",
+          "description": "save: store settings; test: send a test notice now",
+          "example": "save",
+          "enum": [
+            "save",
+            "test"
+          ]
+        },
+        "telegramToken": {
+          "type": "string",
+          "description": "save: Telegram bot token (must look like 123456:ABC… with 20+ characters after the colon). Empty keeps the saved one.",
+          "example": "123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "telegramChatId": {
+          "type": "string",
+          "description": "save: chat id — a number (-100… for a group) or @channel. Empty keeps the saved one.",
+          "example": "123456789"
+        },
+        "webhookUrl": {
+          "type": "string",
+          "description": "save: an http(s) URL that receives POST { text, content, event }. Empty keeps the saved one.",
+          "example": "https://hooks.example.com/notify"
+        },
+        "clearTelegram": {
+          "type": "boolean",
+          "description": "save: true removes the Telegram channel",
+          "example": false
+        },
+        "clearWebhook": {
+          "type": "boolean",
+          "description": "save: true removes the webhook",
+          "example": false
+        },
+        "kinds": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/NotifyKindsDto"
+            }
+          ],
+          "description": "save: kinds to turn on/off; only known kinds given as booleans are applied, the rest keep their setting"
+        }
+      }
+    },
+    "NotifyTestResponseDto": {
+      "allOf": [
+        {
+          "$ref": "#/components/schemas/NotifySettingsResponseDto"
+        },
+        {
+          "type": "object",
+          "required": [
+            "result"
+          ],
+          "properties": {
+            "result": {
+              "type": "object",
+              "description": "Result of the test send",
+              "required": [
+                "ok",
+                "error"
+              ],
+              "properties": {
+                "ok": {
+                  "type": "boolean",
+                  "description": "Every channel accepted the notice",
+                  "example": true
+                },
+                "error": {
+                  "type": "string",
+                  "description": "Errors joined by \"; \" (secrets scrubbed); null when ok",
+                  "example": null,
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "PlanCodexWindowDto": {
+      "type": "object",
+      "required": [
+        "percent",
+        "windowSeconds",
+        "resetsAt"
+      ],
+      "properties": {
+        "percent": {
+          "type": "number",
+          "description": "Percent of the window used",
+          "example": 42
+        },
+        "windowSeconds": {
+          "type": "integer",
+          "description": "Window length in seconds (604800 = a week)",
+          "example": 604800,
+          "nullable": true
+        },
+        "resetsAt": {
+          "type": "number",
+          "description": "When it resets, ms since the epoch",
+          "example": 1793400000000,
+          "nullable": true
+        }
+      }
+    },
+    "PlanCodexUsageDto": {
+      "type": "object",
+      "description": "Codex limits of a ChatGPT plan (chatgpt.com/backend-api/wham/usage), cached per slot.",
+      "required": [
+        "plan",
+        "email",
+        "primary",
+        "secondary",
+        "limitReached",
+        "at"
+      ],
+      "properties": {
+        "plan": {
+          "type": "string",
+          "description": "Plan type the usage endpoint reports",
+          "example": "plus",
+          "nullable": true
+        },
+        "email": {
+          "type": "string",
+          "description": "Email the usage endpoint reports",
+          "example": "user@example.com",
+          "nullable": true
+        },
+        "primary": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/PlanCodexWindowDto"
+            }
+          ],
+          "nullable": true,
+          "description": "Primary window"
+        },
+        "secondary": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/PlanCodexWindowDto"
+            }
+          ],
+          "nullable": true,
+          "description": "Secondary window"
+        },
+        "limitReached": {
+          "type": "boolean",
+          "description": "The endpoint (or a refused image) said the limit is reached",
+          "example": false
+        },
+        "at": {
+          "type": "number",
+          "description": "When it was read, ms since the epoch",
+          "example": 1793000000000
+        }
+      }
+    },
+    "PlanCodexAccountDto": {
+      "type": "object",
+      "required": [
+        "slot",
+        "email",
+        "plan",
+        "usage",
+        "atLimit"
+      ],
+      "properties": {
+        "slot": {
+          "type": "integer",
+          "description": "Slot 1–5",
+          "example": 1,
+          "minimum": 1,
+          "maximum": 5
+        },
+        "email": {
+          "type": "string",
+          "description": "Email from the ID token",
+          "example": "user@example.com",
+          "nullable": true
+        },
+        "plan": {
+          "type": "string",
+          "description": "ChatGPT plan from the ID token",
+          "example": "plus",
+          "nullable": true
+        },
+        "usage": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/PlanCodexUsageDto"
+            }
+          ],
+          "nullable": true,
+          "description": "Usage; null when unknown"
+        },
+        "atLimit": {
+          "type": "boolean",
+          "description": "At its limit now, as last read (a window that has reset no longer counts)",
+          "example": false
+        }
+      }
+    },
+    "PlanCodexStatusResponseDto": {
+      "type": "object",
+      "required": [
+        "signedIn",
+        "email",
+        "plan",
+        "expiresAt",
+        "login",
+        "loginSlot",
+        "usage",
+        "accounts",
+        "max",
+        "nextSlot",
+        "nextId",
+        "nextProxy"
+      ],
+      "properties": {
+        "signedIn": {
+          "type": "boolean",
+          "description": "Any slot has a refresh token",
+          "example": true
+        },
+        "email": {
+          "type": "string",
+          "description": "Email of the first signed-in slot",
+          "example": "user@example.com",
+          "nullable": true
+        },
+        "plan": {
+          "type": "string",
+          "description": "Plan of the first signed-in slot",
+          "example": "plus",
+          "nullable": true
+        },
+        "expiresAt": {
+          "type": "number",
+          "description": "When the first slot's access token expires, ms since the epoch",
+          "example": 1793003000000,
+          "nullable": true
+        },
+        "login": {
+          "type": "string",
+          "description": "waiting while a sign-in listener on localhost:1455 is open",
+          "example": "idle",
+          "enum": [
+            "idle",
+            "waiting"
+          ]
+        },
+        "loginSlot": {
+          "type": "integer",
+          "description": "Slot the waiting sign-in is for",
+          "example": null,
+          "nullable": true
+        },
+        "usage": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/PlanCodexUsageDto"
+            }
+          ],
+          "nullable": true,
+          "description": "The first account's usage (kept for older callers)"
+        },
+        "accounts": {
+          "type": "array",
+          "description": "Every signed-in slot; empty when none is signed in",
+          "items": {
+            "$ref": "#/components/schemas/PlanCodexAccountDto"
+          }
+        },
+        "max": {
+          "type": "integer",
+          "description": "Most accounts (5)",
+          "example": 5
+        },
+        "nextSlot": {
+          "type": "integer",
+          "description": "First free slot an added account signs in to; null when all 5 are taken",
+          "example": 2,
+          "nullable": true
+        },
+        "nextId": {
+          "type": "string",
+          "description": "Account id of nextSlot",
+          "example": "codex:2",
+          "nullable": true
+        },
+        "nextProxy": {
+          "type": "string",
+          "description": "Name of the proxy the next sign-in would go through; null without one",
+          "example": "US residential 1",
+          "nullable": true
+        }
+      }
+    },
+    "PlanCodexRequestDto": {
+      "type": "object",
+      "required": [
+        "action"
+      ],
+      "properties": {
+        "action": {
+          "type": "string",
+          "description": "login: start a sign-in; logout: forget a slot's sign-in",
+          "example": "login",
+          "enum": [
+            "login",
+            "logout"
+          ]
+        },
+        "slot": {
+          "type": "integer",
+          "description": "Slot 1–5. An integer outside 1–5 (or missing) is ignored: login then uses the first free slot (adds an account), logout uses slot 1.",
+          "example": 2,
+          "minimum": 1,
+          "maximum": 5
+        }
+      }
+    },
+    "PlanSigninStartResponseDto": {
+      "type": "object",
+      "required": [
+        "url",
+        "slot",
+        "opened",
+        "proxyName"
+      ],
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "The sign-in URL to open",
+          "example": "https://auth.openai.com/oauth/authorize?response_type=code&client_id=app_example&…"
+        },
+        "slot": {
+          "type": "integer",
+          "description": "Slot the sign-in is for",
+          "example": 2
+        },
+        "opened": {
+          "type": "boolean",
+          "description": "Opened here in a Chrome window going through the slot's proxy — the page must not open it again. False without a proxy: the page opens the URL in the person's own browser.",
+          "example": false
+        },
+        "proxyName": {
+          "type": "string",
+          "description": "Name of the proxy the window goes through; null without one",
+          "example": null,
+          "nullable": true
+        }
+      }
+    },
+    "PlanClaudeWindowDto": {
+      "type": "object",
+      "required": [
+        "percent",
+        "resetsAt"
+      ],
+      "properties": {
+        "percent": {
+          "type": "number",
+          "description": "Percent of the window used, 0–100",
+          "example": 18.5,
+          "nullable": true
+        },
+        "resetsAt": {
+          "type": "number",
+          "description": "When it resets, ms since the epoch",
+          "example": 1793010000000,
+          "nullable": true
+        }
+      }
+    },
+    "PlanClaudeUsageDto": {
+      "type": "object",
+      "required": [
+        "plan",
+        "fiveHour",
+        "sevenDay",
+        "status",
+        "at"
+      ],
+      "properties": {
+        "plan": {
+          "type": "string",
+          "description": "Subscription type Claude Code reports (pro, max, team…)",
+          "example": "max",
+          "nullable": true
+        },
+        "fiveHour": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/PlanClaudeWindowDto"
+            }
+          ],
+          "nullable": true,
+          "description": "5-hour window"
+        },
+        "sevenDay": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/PlanClaudeWindowDto"
+            }
+          ],
+          "nullable": true,
+          "description": "Weekly window"
+        },
+        "status": {
+          "type": "string",
+          "description": "From the last call's rate-limit event",
+          "example": "allowed",
+          "enum": [
+            "allowed",
+            "allowed_warning",
+            "rejected"
+          ],
+          "nullable": true
+        },
+        "at": {
+          "type": "number",
+          "description": "When it was noted, ms since the epoch",
+          "example": 1793000000000
+        }
+      }
+    },
+    "PlanClaudeAccountDto": {
+      "type": "object",
+      "required": [
+        "slot",
+        "signedIn",
+        "email",
+        "plan",
+        "sameAs",
+        "usage",
+        "atLimit"
+      ],
+      "properties": {
+        "slot": {
+          "type": "integer",
+          "description": "Slot 1–5 (1 always exists)",
+          "example": 1,
+          "minimum": 1,
+          "maximum": 5
+        },
+        "signedIn": {
+          "type": "boolean",
+          "description": "`claude auth status` says logged in",
+          "example": true
+        },
+        "email": {
+          "type": "string",
+          "description": "Account email",
+          "example": "user@example.com",
+          "nullable": true
+        },
+        "plan": {
+          "type": "string",
+          "description": "Subscription type",
+          "example": "max",
+          "nullable": true
+        },
+        "proxyError": {
+          "type": "string",
+          "description": "The slot's proxy is down: the status could not be read and the last known one is shown",
+          "example": null,
+          "nullable": true
+        },
+        "sameAs": {
+          "type": "integer",
+          "description": "An earlier slot signed in to the same email (shares its limits)",
+          "example": null,
+          "nullable": true
+        },
+        "usage": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/PlanClaudeUsageDto"
+            }
+          ],
+          "nullable": true,
+          "description": "Usage; null when not signed in or never read"
+        },
+        "atLimit": {
+          "type": "boolean",
+          "description": "At a limit now, as last seen",
+          "example": false
+        }
+      }
+    },
+    "PlanClaudeStatusResponseDto": {
+      "type": "object",
+      "required": [
+        "signedIn",
+        "email",
+        "plan",
+        "usage",
+        "login",
+        "loginSlot",
+        "accounts",
+        "nextSlot",
+        "nextId",
+        "nextProxy"
+      ],
+      "properties": {
+        "signedIn": {
+          "type": "boolean",
+          "description": "Any slot is signed in",
+          "example": true
+        },
+        "email": {
+          "type": "string",
+          "description": "Email of the first signed-in slot",
+          "example": "user@example.com",
+          "nullable": true
+        },
+        "plan": {
+          "type": "string",
+          "description": "Plan of the first signed-in slot",
+          "example": "max",
+          "nullable": true
+        },
+        "usage": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/PlanClaudeUsageDto"
+            }
+          ],
+          "nullable": true,
+          "description": "Usage of the first signed-in slot"
+        },
+        "login": {
+          "type": "string",
+          "description": "waiting while a `claude auth login` is running",
+          "example": "idle",
+          "enum": [
+            "idle",
+            "waiting"
+          ]
+        },
+        "loginSlot": {
+          "type": "integer",
+          "description": "Slot the waiting sign-in is for",
+          "example": null,
+          "nullable": true
+        },
+        "accounts": {
+          "type": "array",
+          "description": "Every slot (1, then every claude-code-N folder), slot order",
+          "items": {
+            "$ref": "#/components/schemas/PlanClaudeAccountDto"
+          }
+        },
+        "nextSlot": {
+          "type": "integer",
+          "description": "Slot \"add\" would make (2–5); null when full",
+          "example": 2,
+          "nullable": true
+        },
+        "nextId": {
+          "type": "string",
+          "description": "Account id of nextSlot",
+          "example": "claude:2",
+          "nullable": true
+        },
+        "nextProxy": {
+          "type": "string",
+          "description": "Name of the proxy that sign-in would go through; null without one",
+          "example": null,
+          "nullable": true
+        }
+      }
+    },
+    "PlanClaudeRequestDto": {
+      "type": "object",
+      "required": [
+        "action"
+      ],
+      "properties": {
+        "action": {
+          "type": "string",
+          "description": "login: start `claude auth login` for slot; add: make the next slot and start its sign-in; code: pass the code the fallback page shows to the waiting sign-in; logout: sign slot out; remove: sign an added slot out and delete its folder",
+          "example": "login",
+          "enum": [
+            "login",
+            "add",
+            "code",
+            "logout",
+            "remove"
+          ]
+        },
+        "slot": {
+          "type": "integer",
+          "description": "login / logout / remove: an existing slot (default 1)",
+          "example": 1,
+          "minimum": 1,
+          "maximum": 5
+        },
+        "code": {
+          "type": "string",
+          "description": "code: the code shown on the sign-in page (trimmed); must be a string",
+          "example": "abc123#state456"
+        }
+      }
+    }
+  }
+}

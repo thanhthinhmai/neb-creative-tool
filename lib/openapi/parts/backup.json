@@ -1,0 +1,452 @@
+{
+  "tags": [
+    {
+      "name": "Backup",
+      "description": "Database backups with pg_dump: daily at a chosen hour, by hand, download, upload, restore (Settings › Backup). The accounts and settings backup is under Accounts (/api/accounts/backup)."
+    }
+  ],
+  "paths": {
+    "/api/settings/backup-db": {
+      "get": {
+        "summary": "Database backup status, or download a dump",
+        "operationId": "Backup_status",
+        "tags": [
+          "Backup"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "description": "Without `download`: how dumps are made here (pg_dump in the Docker container that publishes DATABASE_URL's port, pg_dump on the PATH, PG_BIN or PG_DUMP_DOCKER), the folder (BACKUP_DIR or <stores>/backups/db), the schedule, the last run and the dumps kept, newest first. With `download=<name>`: that file as application/octet-stream. Owner only, browser session only.",
+        "parameters": [
+          {
+            "name": "download",
+            "in": "query",
+            "required": false,
+            "description": "A dump name from the list, e.g. creative-2026-10-26-030000-auto.dump.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Status (JSON), or the dump file with download.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DbBackupStatusDto"
+                }
+              },
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session cookie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member (\"Only the owner can do this.\"), or an API token (\"Not with an API token: sign in to the app for this.\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "download names no kept dump: \"No such dump.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Back up now, change the schedule, restore, or upload a dump",
+        "operationId": "Backup_action",
+        "tags": [
+          "Backup"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "description": "JSON `{action:\"run\"}` starts a pg_dump in the background (202; poll GET until state.running is null). `{action:\"settings\"}` saves the schedule. `{action:\"restore\", name, confirm:\"RESTORE\"}` first dumps the database as it is (kind before-restore), then runs pg_restore --clean --if-exists --single-transaction --exit-on-error: the whole database is replaced by the dump, and on any error nothing changes. Sessions are restored too, so browsers may have to sign in again; stop the worker before and restart it after. multipart `file` keeps an uploaded pg_dump custom-format file (must start with PGDMP, max 2GB) in the list as kind upload; it is restored with the restore action. After a dump: dumps of kind auto/manual older than `keep` days are deleted (the newest is always kept; before-restore and upload: 30 days) and the file is copied to `copyDir` when set. A failed dump or copy sends a backup-failed notice (Settings › Notifications). Owner only, browser session only.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DbBackupActionDto"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "A .dump made by pg_dump -Fc."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Status, schedule and the dumps kept.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DbBackupStatusDto"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "run: the dump started in the background.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DbBackupStatusDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown action, a setting out of range (hour 0–23, keep 1–365, copyDir a full path that exists), restore without confirm \"RESTORE\", or an upload that is not a dump.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session cookie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member (\"Only the owner can do this.\"), or an API token (\"Not with an API token: sign in to the app for this.\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "restore names no kept dump.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "pg_dump is not available here, or a backup or restore is already running.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The restore failed: \"Nothing was changed: <pg_restore error>\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete a kept dump",
+        "operationId": "Backup_delete",
+        "tags": [
+          "Backup"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "description": "Removes the file from the backup folder (not from the second folder). Owner only, browser session only.",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The dump name."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Status, schedule and the dumps kept.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DbBackupStatusDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session cookie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member (\"Only the owner can do this.\"), or an API token (\"Not with an API token: sign in to the app for this.\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such dump.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "schemas": {
+    "DbBackupDumpDto": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "example": "creative-2026-10-26-030000-auto.dump"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "manual",
+            "before-restore",
+            "upload"
+          ]
+        },
+        "at": {
+          "type": "number",
+          "description": "Epoch ms.",
+          "example": 1793000000000
+        },
+        "bytes": {
+          "type": "integer",
+          "example": 832649
+        }
+      }
+    },
+    "DbBackupSettingsDto": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Daily automatic dump on.",
+          "example": true
+        },
+        "hour": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 23,
+          "description": "Hour of the day (server time).",
+          "example": 3
+        },
+        "keep": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 365,
+          "description": "Days auto and manual dumps are kept.",
+          "example": 14
+        },
+        "copyDir": {
+          "type": "string",
+          "description": "A full folder path every dump is also copied to; empty = none.",
+          "example": "/mnt/backup/creative"
+        }
+      }
+    },
+    "DbBackupStatusDto": {
+      "type": "object",
+      "properties": {
+        "method": {
+          "type": "string",
+          "example": "pg_dump in Docker container “creative_db”"
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "problem": {
+          "type": "string",
+          "nullable": true
+        },
+        "dir": {
+          "type": "string"
+        },
+        "settings": {
+          "$ref": "#/components/schemas/DbBackupSettingsDto"
+        },
+        "state": {
+          "type": "object",
+          "properties": {
+            "last": {
+              "type": "object",
+              "nullable": true,
+              "properties": {
+                "at": {
+                  "type": "number"
+                },
+                "ok": {
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "bytes": {
+                  "type": "integer"
+                },
+                "ms": {
+                  "type": "integer"
+                },
+                "error": {
+                  "type": "string",
+                  "nullable": true,
+                  "description": "Why it failed, or (ok) why the copy to copyDir failed."
+                },
+                "kind": {
+                  "type": "string"
+                }
+              }
+            },
+            "running": {
+              "type": "object",
+              "nullable": true,
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "since": {
+                  "type": "number"
+                }
+              }
+            }
+          }
+        },
+        "dumps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/DbBackupDumpDto"
+          }
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "note": {
+          "type": "string"
+        },
+        "safety": {
+          "type": "string",
+          "description": "restore: the dump made of the database just before."
+        }
+      }
+    },
+    "DbBackupActionDto": {
+      "type": "object",
+      "required": [
+        "action"
+      ],
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "run",
+            "settings",
+            "restore"
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "hour": {
+          "type": "integer"
+        },
+        "keep": {
+          "type": "integer"
+        },
+        "copyDir": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "description": "restore: the dump to put back."
+        },
+        "confirm": {
+          "type": "string",
+          "enum": [
+            "RESTORE"
+          ],
+          "description": "restore: must be exactly RESTORE."
+        }
+      }
+    }
+  }
+}

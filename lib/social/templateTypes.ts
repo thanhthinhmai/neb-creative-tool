@@ -1,0 +1,72 @@
+import type { OverlayStyle } from '../domain/captions';
+
+/**
+ * The edit applied to a shot's vendor clip before it fills the shot, kept in a
+ * template so a new product's clip gets the treatment the accepted one did.
+ *
+ *   fromS / toS    the stretch of the clip used, in the clip's own seconds
+ *                  (a Veo clip is 8s): the hand gliding in, before it wanders off
+ *   pushIn         a camera push added over the shot, as a fraction (0.13 = 13%),
+ *                  easing in — when the model left the camera still
+ *   interpolate    motion-interpolate when the stretch is slowed down, so a slow
+ *                  glide does not stutter
+ *   fadeOutS       fade to black over the shot's last seconds
+ */
+export interface ClipPost {
+  fromS?: number;
+  toS?: number;
+  pushIn?: number;
+  interpolate?: boolean;
+  fadeOutS?: number;
+  /** The motion prompt asks for the whole action inside fromS–toS (a very short shot), instead of over the whole clip. */
+  actionInWindow?: boolean;
+}
+
+/** One shot of a Social template. */
+export interface TemplateShot {
+  /** Position in the finished video. */
+  index: number;
+  startS: number;
+  endS: number;
+  /** The clip length asked of the video model (it may make longer, e.g. Veo's 8s). */
+  genLength: number;
+  /** The moment of the reference video the start frame copies (composition, set, hands, size of the product). */
+  sceneAt: number;
+  /** The moment the end frame copies, for a shot that must land somewhere (a jersey turned to its back). */
+  sceneEndAt: number | null;
+  /**
+   * A picture to recreate in place of the reference's frame at sceneAt /
+   * sceneEndAt: the clone changed this shot (the reference's hanging jersey
+   * made Veo spin it every take; the accepted shot is a hand turning the
+   * hanger front to back), so new products copy the example's frames instead.
+   */
+  sceneUrl?: string | null;
+  sceneEndUrl?: string | null;
+  /**
+   * What of the product this frame shows, briefly ("the FRONT: …, the patch at the LEFT side of the image"),
+   * written for the example product and adapted for a new one. The frame
+   * instruction is built around it (templateFrameInstruction).
+   */
+  view: string;
+  /**
+   * The reference frame's composition in words (how much of the product is
+   * in frame, where it starts and ends, where the hands are): the image model
+   * held the framing only when told it explicitly.
+   */
+  framing?: string | null;
+  endFraming?: string | null;
+  /** The end frame's view (the product turned to its back); null = no end frame or the same view. */
+  endView: string | null;
+  /** What moves, written for the example product, adapted for a new one. */
+  motion: string;
+  cameraFixed: boolean;
+  hasPerson: boolean;
+  overlayText: string | null;
+  overlayStyle: OverlayStyle | null;
+  post: ClipPost | null;
+  /**
+   * What this shot must look like and the mistakes it invites, learned from
+   * earlier clones — handed to the frame and clip checks.
+   */
+  qcNotes?: string | null;
+}

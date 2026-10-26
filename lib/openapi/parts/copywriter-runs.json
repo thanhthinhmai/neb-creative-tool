@@ -1,0 +1,4583 @@
+{
+  "tags": [
+    {
+      "name": "AI Copywriter",
+      "description": "Chat agent that writes ad copy grounded in the brand brief, saved documents and past runs; runs on the Claude plan via the Agent SDK, with an Anthropic API-key fallback."
+    },
+    {
+      "name": "Runs",
+      "description": "Video generation runs (Script → Ads and Social clones): create and queue for the worker, review and approve frames, retry, exports, voice, QC notes and A/B hook variants."
+    }
+  ],
+  "paths": {
+    "/api/flo/chat": {
+      "post": {
+        "tags": [
+          "AI Copywriter"
+        ],
+        "summary": "Send a message and stream the AI Copywriter's reply",
+        "operationId": "Copywriter_chat",
+        "description": "Stores the user message (in a new chat when conversationId is missing or unknown) and streams the reply as Server-Sent Events (text/event-stream; each event is \"data: <JSON>\\n\\n\", no event names or ids). Event order: one \"conversation\" event, then \"backend\" (and \"mock\" with FLO=mock), then \"text\" and \"activity\" events interleaved, then exactly one \"done\" or \"error\". The route allows up to 300 s (maxDuration).\n\nBackend: the Claude · plan account through the Claude Agent SDK when signed in (unless Settings › General CLAUDE_BACKEND is \"api\"), else the Anthropic Messages API with ANTHROPIC_API_KEY (unless CLAUDE_BACKEND is \"claude-code\"), else an error event. On the plan, accounts rotate before the first word only (limit, sign-in or proxy errors move to the next account); each turn counts against the plan's usage windows. On the API key every turn is a paid Anthropic call (system prompt and tools cached for 1 h, max 32000 output tokens, at most 12 model iterations; the plan path allows 14 turns). Earlier turns are replayed as text; each user turn's skill brief is re-applied and the createMode instruction is added to the last turn only.\n\nTools the model may call (no shell, files or web): read_brand_voice, scan_documents, read_document, scan_project_files (last 15 runs), save_document (inserts a documents row on this chat), generate_image and generate_video. The two generate tools spend brand credits (image: price sheet imageUsd × markup; video: a frame plus a clip of 3, 5 or 8 s, priced as a frame-and-video regeneration) and call the paid image/video vendors; the charge is refunded when the vendor call fails. Nothing can touch a run.\n\nWhen the reply finishes, it is stored as an assistant message with its activity chips and the conversation's updatedAt is bumped. Stop (POST /api/flo/chat/stop, the client dropping the request or cancelling the stream) aborts the model and its tools; a paid tool refuses to start after it. If words were already streamed they are stored as the reply with \"_(stopped)_\" appended; if none were, the user message is deleted, and so is the conversation when it was created by this request. A new message on the same conversation aborts the turn already running there.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CopywriterChatRequestDto"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The reply stream. Each event is one JSON object of CopywriterStreamEventDto. Failures after the stream started arrive as an \"error\" event with status 200.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string",
+                  "description": "Lines \"data: <CopywriterStreamEventDto JSON>\" separated by blank lines.",
+                  "example": "data: {\"type\":\"conversation\",\"id\":\"3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c\",\"title\":\"ten hooks for the sleep gummies\",\"userMessageId\":\"9a8b7c6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d\"}\n\ndata: {\"type\":\"backend\",\"backend\":\"plan\"}\n\ndata: {\"type\":\"activity\",\"label\":\"Reading Acme Wellness's brand voice…\"}\n\ndata: {\"type\":\"text\",\"delta\":\"Here are ten hooks \"}\n\ndata: {\"type\":\"done\",\"text\":\"Here are ten hooks…\",\"activity\":[{\"label\":\"Reading Acme Wellness's brand voice…\"}]}\n\n",
+                  "x-event-schema": {
+                    "$ref": "#/components/schemas/CopywriterStreamEventDto"
+                  }
+                }
+              }
+            },
+            "headers": {
+              "x-accel-buffering": {
+                "description": "Always \"no\", so proxies do not buffer the stream",
+                "schema": {
+                  "type": "string",
+                  "example": "no"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The message is empty after trimming (\"message is required\"), or no brand exists (\"No brand configured yet.\"). The body is not a stream.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "conversationId names a chat of another brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/flo/chat/stop": {
+      "post": {
+        "tags": [
+          "AI Copywriter"
+        ],
+        "summary": "Stop the running reply of a chat",
+        "operationId": "Copywriter_stopChat",
+        "description": "Aborts the turn of this conversation that runs in this server process (an in-memory map, so another process's turn is not reached). The streaming POST /api/flo/chat then keeps what was written as the reply marked \"_(stopped)_\", or removes the message when nothing was written; paid tools refuse to start after it. The conversation must exist and belong to the current brand (otherwise 404).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CopywriterStopRequestDto"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Whether a running turn was found and aborted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CopywriterStopResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "conversationId is missing or empty. Message: \"conversationId is required\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No conversation with this id in the current brand (or the id is not a UUID). Message: \"Conversation not found.\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/flo/status": {
+      "get": {
+        "tags": [
+          "AI Copywriter"
+        ],
+        "summary": "Check whether the AI Copywriter can answer and what it can read",
+        "operationId": "Copywriter_status",
+        "description": "Reports which Claude the next turn would run on (plan, api, mock or none) and counts what the active brand gives it to read: whether a brand brief is saved, how many documents, how many runs. Reads the Claude · plan sign-in status, Settings › General CLAUDE_BACKEND, the API key chain and the documents and runs tables. No model is called and nothing is written.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Backend and context",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CopywriterStatusResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/flo/conversations": {
+      "get": {
+        "tags": [
+          "AI Copywriter"
+        ],
+        "summary": "List the active brand's chats",
+        "operationId": "Copywriter_listConversations",
+        "description": "Returns up to 200 conversations of the active brand, most recently updated first, and the brand itself. The active brand is the oldest brand row whose slug is not \"e2e-harness\" (lib/db/brand.ts currentBrand). When no brand exists the list is empty and brand is null. Messages are not included.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Chats of the active brand",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CopywriterConversationListResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/flo/conversations/{id}": {
+      "get": {
+        "tags": [
+          "AI Copywriter"
+        ],
+        "summary": "Get one chat with its messages and what it made",
+        "operationId": "Copywriter_getConversation",
+        "description": "Returns the conversation, every message oldest first, and the documents, images and clips saved on it (documents whose conversationId is this chat). Only chats of the active brand are found.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Conversation id. Must belong to the active brand.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c"
+            }
+          }
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The chat",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CopywriterConversationDetailResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No chat with this id for the active brand, or no brand exists. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "AI Copywriter"
+        ],
+        "summary": "Rename a chat",
+        "operationId": "Copywriter_renameConversation",
+        "description": "Sets the title (trimmed, cut to 120 characters). updatedAt is not changed, so the chat keeps its place in the list.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Conversation id. Must belong to the active brand.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CopywriterRenameRequestDto"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Renamed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CopywriterRenameResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The title is missing or empty after trimming. Message: \"A name is needed.\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No chat with this id for the active brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "AI Copywriter"
+        ],
+        "summary": "Delete a chat",
+        "operationId": "Copywriter_deleteConversation",
+        "description": "Deletes the conversation; its messages go with it (cascade). Documents, images and clips it made stay in the library with conversationId set to null.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Conversation id. Must belong to the active brand.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c"
+            }
+          }
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No chat with this id for the active brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/flo/documents": {
+      "get": {
+        "tags": [
+          "AI Copywriter"
+        ],
+        "summary": "List the active brand's saved documents, images and clips",
+        "operationId": "Copywriter_listDocuments",
+        "description": "Returns up to 200 documents of the active brand, most recently updated first, each with a 180-character snippet instead of the body (GET /api/flo/documents/{id} gives the full text). Empty list when no brand exists.",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "description": "Only this kind. Any other value is ignored (no filter).",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "brand_brief",
+                "document",
+                "research",
+                "image",
+                "video"
+              ],
+              "example": "research"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "description": "Case-insensitive substring search in the title and the body. Trimmed; empty means no search.",
+            "schema": {
+              "type": "string",
+              "example": "magnesium"
+            }
+          }
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Documents",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CopywriterDocumentListResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/flo/documents/{id}": {
+      "get": {
+        "tags": [
+          "AI Copywriter"
+        ],
+        "summary": "Get one saved document in full",
+        "operationId": "Copywriter_getDocument",
+        "description": "Returns the whole documents row, body included. Only documents of the active brand are found.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Document id. Must belong to the active brand.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c"
+            }
+          }
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CopywriterDocumentResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No document with this id for the active brand, or no brand exists. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "AI Copywriter"
+        ],
+        "summary": "Edit a saved document",
+        "operationId": "Copywriter_updateDocument",
+        "description": "Writes the title (when a non-empty string; trimmed, cut to 200 characters) and the body (when a string, stored as sent) and always bumps updatedAt. Other fields, including kind and mediaUrl, cannot be changed. An invalid or empty JSON body only bumps updatedAt.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Document id. Must belong to the active brand.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CopywriterDocumentUpdateRequestDto"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The updated document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CopywriterDocumentResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No document with this id for the active brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "AI Copywriter"
+        ],
+        "summary": "Delete a saved document",
+        "operationId": "Copywriter_deleteDocument",
+        "description": "Deletes the documents row. A media file it pointed to is not removed from disk. Deleting the brand brief means later turns are told no brand brief is saved.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Document id. Must belong to the active brand.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c"
+            }
+          }
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No document with this id for the active brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runs": {
+      "get": {
+        "tags": [
+          "Runs"
+        ],
+        "summary": "List recent Script → Ads runs and the credit balance",
+        "operationId": "Runs_list",
+        "description": "Returns the 25 newest runs of the active brand, leaving out Social clones (voiceId \"social\", listed on the Social page), and the brand's spendable credit balance (sum of the credit ledger, holds included as negative). The active brand is the oldest brand row whose slug is not \"e2e-harness\" (lib/db/brand.ts currentBrand). When no brand exists: { runs: [], balance: 0 }.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Runs and balance",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunListResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Runs"
+        ],
+        "summary": "Create a Script → Ads run, hold its credits and queue it",
+        "operationId": "Runs_create",
+        "description": "Validates the request, recomputes the quote on the server (lib/domain/quote.ts quoteRun: predicted voiceover length, segments for the pace, priced from the current price sheet — whatever the client was shown is ignored), inserts the run with status \"awaiting_confirmation\" and the estimate, records the signed-in user as createdBy, then holds credits: estimate total + 15%, rounded to cents, written to the credit ledger as a \"hold\" (only when BILLING=on; with billing off nothing is held). When the hold fails for lack of credits the run row is deleted and 402 is returned. On success the status becomes \"queued\"; nothing is generated in the request. A separate worker claims queued runs and then spends on paid vendors (TTS voiceover, planning LLM, image and video generation).\n\nValidation, in order: script required; imageProvider/videoProvider must be known and available models (a real video model also needs a real image model); the script must contain only words to be read aloud; characterStyleId must be a known style or \"off\"; character and explainer cannot both be \"off\"; explainerOverride must be \"auto\", \"off\" or a known style; voiceId must be a catalogue voice; speed must be one of 0.9, 1.0, 1.05, 1.1, 1.15, 1.2; aspectRatio one of 9:16, 1:1, 16:9; every referenceIds entry must be a reference of this brand. Unknown mode values mean full_auto; unknown pace values mean calm.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunCreateRequestDto"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Created and queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunCreateResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed or no brand exists. Messages: \"No brand configured. Run: npm run seed\", \"script is required\", \"unknown image model \\\"<id>\\\"\", \"unknown video model \\\"<id>\\\"\", \"<model label>: <hint>\" (model not available), \"A real video model needs real starter frames: pick an image model too (the default is mock).\", \"The script contains <problems>. Everything in the script is read aloud — paste only the words the voiceover should say.\", \"unknown character style \\\"<id>\\\"\", \"character and explainer styles cannot both be off\", \"unknown explainer style \\\"<id>\\\"\", \"unknown voice \\\"<id>\\\"\", \"speed must be one of 0.9, 1, 1.05, 1.1, 1.15, 1.2\", \"unsupported aspect ratio \\\"<ratio>\\\"\", \"unknown reference image\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Billing is on and the brand's balance is below the hold. The run is deleted; nothing was generated or charged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunInsufficientCreditsResponseDto"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected failure (for example a database error while holding credits); Next.js returns its default error response."
+          }
+        }
+      }
+    },
+    "/api/runs/{id}": {
+      "get": {
+        "tags": [
+          "Runs"
+        ],
+        "summary": "Get a run with its shots, prices and costs",
+        "operationId": "Runs_get",
+        "description": "First sweeps stranded work (at most every 30 s across requests): a run left \"running\" by a dead worker past the grace period is marked failed with the message \"The worker stopped while this video was being made (closed or crashed). Press Retry to continue — what was already made is kept.\", and its spend settled; stranded jobs are marked failed. Then returns the run, its segments by index, the current price sheet, the cost so far per shot (regenerate_segment jobs and redraws; {} when it cannot be computed), and where the run belongs in the UI. Only a run of the current brand is answered; any other id is 404.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Run id",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c"
+            }
+          }
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunDetailResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No run with this id, the id is not a UUID, or the run belongs to another brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Runs"
+        ],
+        "summary": "Stop a run",
+        "operationId": "Runs_stop",
+        "description": "Does not delete anything; stops a run that is still in progress. A run waiting at the review (awaiting_frame_review or awaiting_prompt_review) has no worker, so it is closed here: shots left working go back to needs_review, the status becomes \"cancelled\" with finishedAt set, and what the vendors already billed is settled. Any other unfinished run is set to \"cancelled\" directly (conditional on it not having finished meanwhile); cancellation is cooperative — the worker notices between stages. A finished run (ready, failed or cancelled) is not touched: 409. An unknown id or a run of another brand is 404.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Run id",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c"
+            }
+          }
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Stopped",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No run with this id, the id is not a UUID, or the run belongs to another brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The run has already finished (status ready, failed or cancelled). Message: \"This run is already finished|failed|stopped — there is nothing to stop.\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runs/{id}/approve": {
+      "post": {
+        "tags": [
+          "Runs"
+        ],
+        "summary": "Approve the frame review and let the worker go on",
+        "operationId": "Runs_approve",
+        "description": "For a run in awaiting_frame_review the status becomes \"approved\": the worker resumes it and makes the clips, which is the expensive, paid part (video vendor per generated second). For a legacy awaiting_prompt_review run the status becomes \"approved_plan\": the worker draws the frames (paid image calls) and stops at the frame review again. The update is conditional on the status, so a double click cannot queue it twice.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Run id",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c"
+            }
+          }
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Approved; the worker will pick it up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No run with this id, the id is not a UUID, or the run belongs to another brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The run is not waiting for review (\"This run is <status with spaces>, not waiting for review.\"), a shot is still queued or being redrawn (\"A frame is still being redrawn. Approve once it is done.\"), or another request approved it first (\"already approved\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runs/{id}/retry": {
+      "post": {
+        "tags": [
+          "Runs"
+        ],
+        "summary": "Retry a failed or stopped video",
+        "operationId": "Runs_retry",
+        "description": "Hands a failed or cancelled run back to the worker, keeping every frame and clip already made. Shots left frame_working or video_working go back to needs_review; error and finishedAt are cleared. When every shot has a frame and the run was already past the frame review (its videos stage started or a clip exists), the status becomes \"approved\" and only the missing clips are made (paid video generation). Otherwise it becomes \"approved_plan\": only the missing frames are drawn (paid image calls) and the run stops at the frame review again. A clip whose vendor job had started when the run died is made again.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Run id",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c"
+            }
+          }
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Queued again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunRetryResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No run with this id, the id is not a UUID, or the run belongs to another brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The run is not failed or cancelled (\"It is <status with spaces> — only a failed or stopped video can be retried.\"), or it has no shots (\"This video has no shots to continue from — create it again.\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runs/{id}/exports": {
+      "get": {
+        "tags": [
+          "Runs"
+        ],
+        "summary": "List a video's exports and formats",
+        "operationId": "Runs_listExports",
+        "description": "Returns every kept export (export_versions) newest first with which one is current (projects.exportUrl), each export format (9:16, 4:5, 1:1, 16:9) with how the clips would fit it and its newest export, the latest render_export job when it is queued or running, and its error when it failed.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Run id",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c"
+            }
+          }
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exports",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunExportsResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No run with this id, the id is not a UUID, or the run belongs to another brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Runs"
+        ],
+        "summary": "Render other formats of a video",
+        "operationId": "Runs_renderExports",
+        "description": "Queues one render_export job for the worker that renders the requested formats from the same clips (local ffmpeg: crop to fill, or a blurred fill when the format is much wider). Free: no vendor is called and nothing is charged (chargedCredits 0). With own: true the video's own format is exported again first; otherwise only the other formats are rendered and the current export is left as it is. Ratios that are not export formats or equal the video's own format are dropped.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Run id",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunExportsCreateRequestDto"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Queued; the body is the export state plus the job id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunExportsQueuedResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No format left after filtering and own is not true (\"Pick at least one other format.\"), or the run has no audio master yet (\"This run has no audio master yet.\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No run with this id, the id is not a UUID, or the run belongs to another brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Runs"
+        ],
+        "summary": "Make an earlier export the current one",
+        "operationId": "Runs_restoreExport",
+        "description": "Points the project's current export (what the editor, library, download and review link show) at an earlier export in the video's own format: exportUrl, exportSpeed and exportedAt are copied from that version, so an edit made after it still shows the file as out of date. Nothing is rendered.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Run id",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunExportsRestoreRequestDto"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Restored; the body is the export state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunExportsUpdatedResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The version is another format of the video. Message: \"Only an export in the video’s own format can be made the current one.\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No run with this id in the current brand (Message: \"not found\"), or no export with this versionId for this run (Message: \"No such export.\", also for a versionId that is not a UUID).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runs/{id}/exports/{vid}": {
+      "get": {
+        "tags": [
+          "Runs"
+        ],
+        "summary": "Download one kept export",
+        "operationId": "Runs_downloadExport",
+        "description": "Streams the MP4 file of one export version, read from local storage, as an attachment named after the video and, for another format, the format: \"Name · 4x5.mp4\". Sent with cache-control: no-store.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Run id",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "required": true,
+            "description": "Export version id of this run",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "7c6b5a49-3827-4161-a5f4-e3d2c1b0a998"
+            }
+          }
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The video file",
+            "headers": {
+              "content-disposition": {
+                "description": "attachment; filename of the video",
+                "schema": {
+                  "type": "string",
+                  "example": "attachment; filename=\"Sleep gummies · 4x5.mp4\""
+                }
+              }
+            },
+            "content": {
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No run with this id in the current brand, or no export with this id (or a non-UUID id) for this run. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The row exists but the file is no longer on this computer. Message: \"The file is gone from this computer.\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runs/{id}/qc-notes": {
+      "get": {
+        "tags": [
+          "Runs"
+        ],
+        "summary": "Get what the QC checks are told about a Social run",
+        "operationId": "Runs_getQcNotes",
+        "description": "Reads the Social project of the run (social_projects.runId) and its template: the product facts kept on the clone, the template-wide notes and the per-shot notes kept on the template. These are passed to the automatic frame and clip checks. For a run of the current brand with no Social project returns { social: false }; an unknown id or a run of another brand is 404.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Run id",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c"
+            }
+          }
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "QC notes, or { social: false }",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunQcNotesResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No run with this id, the id is not a UUID, or the run belongs to another brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Runs"
+        ],
+        "summary": "Edit the QC notes of a Social run",
+        "operationId": "Runs_updateQcNotes",
+        "description": "Free; nothing is redrawn or checked again. productFacts is written on the clone (social_projects). templateNotes and shot notes are written on the template (social_templates), so every later clone of the template gets them. Fields that are not strings are ignored. The whole body is checked before anything is written, so a rejected request saves nothing. A body with none of productFacts, templateNotes or shot.notes as a string is 400 \"Nothing to change.\".",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Run id",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunQcNotesUpdateRequestDto"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "shot.index does not point at a template shot (\"no such shot\"), or nothing to save was sent (\"Nothing to change.\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The run is unknown, belongs to another brand, or has no Social project. Message: \"not a Social run\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Template or shot notes were sent for a clone not made from a template. Message: \"This run was not made from a template.\". Nothing is saved, productFacts sent in the same request included.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runs/{id}/transcript": {
+      "post": {
+        "tags": [
+          "Runs"
+        ],
+        "summary": "Transcribe the run's sound again",
+        "operationId": "Runs_transcribe",
+        "description": "Sends the run's sound (audioUrl; a video file is sent as its audio track only) to ElevenLabs Scribe speech-to-text — a paid call of a few cents on the ELEVENLABS_API_KEY, needs its speech_to_text permission — and stores the text and word timings in runs.soundTranscript. Does not change captions (runs.words).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Run id",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c"
+            }
+          }
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Transcribed and stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No run with this id, the id is not a UUID, or the run belongs to another brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The run has no sound to write down yet. Message: \"This run has no sound yet.\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The speech-to-text call failed or could not be made. Messages include \"ELEVENLABS_API_KEY is not set. Add it on the Accounts page.\", \"\\\"<url>\\\" is not a local file.\", and \"Speech-to-text failed (<status>): <detail>\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runs/{id}/variants": {
+      "get": {
+        "tags": [
+          "Runs"
+        ],
+        "summary": "Get the A/B hook test of a video",
+        "operationId": "Runs_getVariants",
+        "description": "Returns the runs of the test the run belongs to (runs sharing its variantGroup; A is the original), the current opening (first shot's on-screen text, first spoken line, first shot description), what a variant with a redrawn first shot would cost, and the most variants per request (5).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Run id",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c"
+            }
+          }
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The test",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunVariantsResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No run with this id, the id is not a UUID, or the run belongs to another brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Runs"
+        ],
+        "summary": "Suggest openings or make hook variants",
+        "operationId": "Runs_variants",
+        "description": "action \"suggest\": one structured Claude call (Claude · plan via the Agent SDK when that backend is used, else the Anthropic API — a paid call) that writes n alternative openings, each a different angle, from the product, its facts, the brief and the script. Nothing is generated or stored. In mock mode returns placeholder ideas.\n\naction \"create\": only for a Social video (voiceId \"social\") whose status is ready or awaiting_frame_review. The original becomes \"A\" of the test; each variant is a new run labelled B, C… that copies the run, its characters, segments, editor project and Social project, reusing every frame and clip (nothing paid twice). Per variant: a new overlay replaces the first shot's on-screen text; a new line is read again by the ElevenLabs voice (paid TTS for that line; the others come from the voice cache) and the run's sound is replaced; redrawFirstShot clears the first shot and sets the run to \"approved_plan\", so the worker draws that frame (paid image call) and stops at the frame review — its clip is made only after approval. A variant with no redraw made from a ready video is queued for a free local export. The creator is recorded as the signed-in user.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Run id",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunVariantsRequestDto"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "action \"suggest\": the ideas",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunVariantsSuggestResponseDto"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "action \"create\": the new runs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunVariantsCreateResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown action (\"unknown action\"), or any failure of the action, with its message: \"Run not found\", \"Hook variants are made from videos built from a reference (Video Ads).\", \"Make variants from a finished video (or one whose frames are waiting for review).\", \"Write at least one opening.\", or a Claude/voice service error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No run with this id, the id is not a UUID, or the run belongs to another brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runs/{id}/voice": {
+      "post": {
+        "tags": [
+          "Runs"
+        ],
+        "summary": "Edit a voiced clone's lines and re-read them",
+        "operationId": "Runs_updateVoice",
+        "description": "Applies the edited lines (by index into runs.voiceLines) and optionally another voice, then reads the lines with the ElevenLabs voice and places each on its reference mark as one soundtrack of the run's length. Only changed lines cost a TTS call; unchanged takes come from the voice cache (a new voice reads every line again). Writes audioUrl, voiceLines, voiceLinesVoiceId, script (the lines joined) and, when the run had captions, words. Then transcribes the new sound (ElevenLabs speech-to-text, a few cents); a transcription failure is reported in transcriptError, not as an error. The video must be exported again to carry the new sound.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Run id",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunVoiceUpdateRequestDto"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Re-read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunVoiceUpdateResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The run has no voice lines (\"This run has no voiceover lines to edit.\"), or the voice is not in the catalogue (\"unknown voice\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No run with this id, the id is not a UUID, or the run belongs to another brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The voice service failed (for example \"ElevenLabs 401: …\", \"ElevenLabs returned no audio.\") or the database write failed; the run is unchanged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "schemas": {
+    "CopywriterConversationDto": {
+      "type": "object",
+      "description": "Row of the conversations table: one AI Copywriter chat of a brand.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Conversation id",
+          "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c",
+          "format": "uuid"
+        },
+        "brandId": {
+          "type": "string",
+          "description": "Brand the chat belongs to",
+          "example": "0b6f3c1d-2a4e-4f5b-8c7d-9e0f1a2b3c4d",
+          "format": "uuid"
+        },
+        "title": {
+          "type": "string",
+          "description": "Name shown in the rail. Set from the first line of the first message (slash command removed, cut to 60 characters with \"…\"), \"New chat\" when empty; renamed with PATCH.",
+          "example": "Hooks for the magnesium launch"
+        },
+        "model": {
+          "type": "string",
+          "description": "Claude model the chat last ran on. Written on every turn from the request (normalised). Older rows can hold a legacy id such as \"claude-opus-5\", which is mapped to today's equivalent when used.",
+          "example": "claude-sonnet-5-5"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "When the chat was created",
+          "example": "2026-10-26T09:30:00.000Z",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Bumped when a reply finishes. The list is sorted on it.",
+          "example": "2026-10-26T09:30:00.000Z",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "brandId",
+        "title",
+        "model",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CopywriterBrandRefDto": {
+      "type": "object",
+      "description": "The active brand, by id and name.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Brand id",
+          "example": "0b6f3c1d-2a4e-4f5b-8c7d-9e0f1a2b3c4d",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "description": "Brand name",
+          "example": "Acme Wellness"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ]
+    },
+    "CopywriterConversationListResponseDto": {
+      "type": "object",
+      "properties": {
+        "conversations": {
+          "type": "array",
+          "description": "Up to 200 chats of the active brand, most recently updated first. Empty when no brand exists.",
+          "items": {
+            "$ref": "#/components/schemas/CopywriterConversationDto"
+          }
+        },
+        "brand": {
+          "$ref": "#/components/schemas/CopywriterBrandRefDto",
+          "nullable": true,
+          "description": "The active brand; null when no brand is configured."
+        }
+      },
+      "required": [
+        "conversations",
+        "brand"
+      ]
+    },
+    "CopywriterActivityDto": {
+      "type": "object",
+      "description": "One tool-activity chip shown above a reply.",
+      "properties": {
+        "label": {
+          "type": "string",
+          "description": "Chip text, written by the tool that ran (for example \"Reading Acme Wellness's brand voice…\", \"Scanning documents…\", \"Scanning Project files…\", \"Reading a document…\", \"Saving \\\"…\\\"…\", \"Generating an image…\", \"Generating a video take…\"). A mock turn adds \"MOCK — no model was called\".",
+          "example": "Scanning Project files…"
+        },
+        "detail": {
+          "type": "string",
+          "description": "Optional extra detail. Declared in the column type; not written by the current code.",
+          "example": "from /hooks"
+        }
+      },
+      "required": [
+        "label"
+      ]
+    },
+    "CopywriterMessageDto": {
+      "type": "object",
+      "description": "Row of the chat_messages table.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Message id",
+          "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c",
+          "format": "uuid"
+        },
+        "conversationId": {
+          "type": "string",
+          "description": "Conversation the message belongs to",
+          "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c",
+          "format": "uuid"
+        },
+        "role": {
+          "type": "string",
+          "description": "Who wrote it",
+          "example": "assistant",
+          "enum": [
+            "user",
+            "assistant"
+          ]
+        },
+        "content": {
+          "type": "array",
+          "description": "Anthropic-style content blocks. The current code writes a single text block: for a user turn the raw text as typed (slash command included; the skill brief and create-mode instruction are added only on the way to the model), for a reply the full text the user saw, narration between tool calls included. A reply that was stopped mid-way ends with \"\\n\\n_(stopped)_\".",
+          "items": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "type": {
+                "type": "string",
+                "description": "Block type",
+                "example": "text"
+              },
+              "text": {
+                "type": "string",
+                "description": "Block text",
+                "example": "/hooks write ten hooks for the sleep gummies"
+              }
+            }
+          },
+          "example": [
+            {
+              "type": "text",
+              "text": "/hooks write ten hooks for the sleep gummies"
+            }
+          ]
+        },
+        "activity": {
+          "type": "array",
+          "description": "The tool chips of a reply, in the order they ran. Empty for user turns.",
+          "items": {
+            "$ref": "#/components/schemas/CopywriterActivityDto"
+          }
+        },
+        "skill": {
+          "type": "string",
+          "description": "Skill id the user turn ran with (from a leading slash command, else the request's skill field). Null on replies and on plain turns.",
+          "example": "hooks",
+          "nullable": true,
+          "enum": [
+            "brand",
+            "research",
+            "teardown",
+            "angles",
+            "bigidea",
+            "hooks",
+            "headlines",
+            "loops",
+            "script",
+            "ugc",
+            "advertorial",
+            "native",
+            "fromref",
+            "doctor",
+            "captions",
+            "visual-direction",
+            "format-script",
+            "email"
+          ]
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "When the message was stored",
+          "example": "2026-10-26T09:30:00.000Z",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "conversationId",
+        "role",
+        "content",
+        "activity",
+        "skill",
+        "createdAt"
+      ]
+    },
+    "CopywriterArtifactDto": {
+      "type": "object",
+      "description": "A document, image or clip made in this chat (documents row, trimmed).",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Document id",
+          "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c",
+          "format": "uuid"
+        },
+        "kind": {
+          "type": "string",
+          "description": "What it is",
+          "example": "document",
+          "enum": [
+            "brand_brief",
+            "document",
+            "research",
+            "image",
+            "video"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "description": "Title",
+          "example": "10 hooks — sleep gummies"
+        },
+        "mediaUrl": {
+          "type": "string",
+          "description": "File URL for image and video artifacts; null for text kinds.",
+          "example": "/generated/k3j9x0c2v8b7n6m5l4k3j2h1.png",
+          "nullable": true
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "When it was saved",
+          "example": "2026-10-26T09:30:00.000Z",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "title",
+        "mediaUrl",
+        "createdAt"
+      ]
+    },
+    "CopywriterConversationDetailResponseDto": {
+      "type": "object",
+      "properties": {
+        "conversation": {
+          "$ref": "#/components/schemas/CopywriterConversationDto"
+        },
+        "messages": {
+          "type": "array",
+          "description": "Every message, oldest first.",
+          "items": {
+            "$ref": "#/components/schemas/CopywriterMessageDto"
+          }
+        },
+        "artifacts": {
+          "type": "array",
+          "description": "Documents whose conversationId is this chat, oldest first.",
+          "items": {
+            "$ref": "#/components/schemas/CopywriterArtifactDto"
+          }
+        }
+      },
+      "required": [
+        "conversation",
+        "messages",
+        "artifacts"
+      ]
+    },
+    "CopywriterRenameRequestDto": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "New name. Trimmed and cut to 120 characters; must not be empty.",
+          "example": "Launch hooks v2",
+          "maxLength": 120
+        }
+      },
+      "required": [
+        "title"
+      ]
+    },
+    "CopywriterRenameResponseDto": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "description": "Always true",
+          "example": true,
+          "enum": [
+            true
+          ]
+        },
+        "title": {
+          "type": "string",
+          "description": "The name as stored (trimmed, at most 120 characters)",
+          "example": "Launch hooks v2"
+        }
+      },
+      "required": [
+        "ok",
+        "title"
+      ]
+    },
+    "CopywriterChatRequestDto": {
+      "type": "object",
+      "properties": {
+        "message": {
+          "type": "string",
+          "description": "What the user typed. Trimmed; must not be empty. A leading slash command (for example \"/hooks\") selects a skill; this raw text is what gets stored and shown.",
+          "example": "/hooks ten hooks for the sleep gummies, aimed at new mothers"
+        },
+        "conversationId": {
+          "type": "string",
+          "description": "Chat to continue. Omit to start a new chat (named from the first line of the message). An id that does not exist also starts a new chat.",
+          "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c",
+          "format": "uuid"
+        },
+        "skill": {
+          "type": "string",
+          "description": "Skill to run by id or slash (\"hooks\" or \"/hooks\"), used when the message has no slash command of its own. An unknown value is ignored.",
+          "example": "hooks",
+          "enum": [
+            "brand",
+            "research",
+            "teardown",
+            "angles",
+            "bigidea",
+            "hooks",
+            "headlines",
+            "loops",
+            "script",
+            "ugc",
+            "advertorial",
+            "native",
+            "fromref",
+            "doctor",
+            "captions",
+            "visual-direction",
+            "format-script",
+            "email",
+            "/brand",
+            "/research",
+            "/teardown",
+            "/angles",
+            "/bigidea",
+            "/hooks",
+            "/headlines",
+            "/loops",
+            "/script",
+            "/ugc",
+            "/advertorial",
+            "/native",
+            "/fromref",
+            "/doctor",
+            "/captions",
+            "/visual-direction",
+            "/format-script",
+            "/email"
+          ]
+        },
+        "createMode": {
+          "type": "string",
+          "description": "What this turn should leave behind (the Create menu). Adds an instruction to the LAST user turn only: image → end with generate_image; video → end with generate_video; document → save_document kind \"document\"; research → save_document kind \"research\". Any other value adds nothing.",
+          "example": "document",
+          "enum": [
+            "image",
+            "video",
+            "document",
+            "research"
+          ]
+        },
+        "model": {
+          "type": "string",
+          "description": "Claude model. Unknown values fall back to the default (claude-sonnet-5-5); legacy ids claude-opus-5, claude-sonnet-5 and claude-haiku-4-5 map to claude-opus-5-5, claude-sonnet-5-5 and claude-haiku-5-5. Written onto the conversation. Haiku runs without adaptive thinking.",
+          "example": "claude-sonnet-5-5",
+          "enum": [
+            "claude-sonnet-5-5",
+            "claude-opus-5-5",
+            "claude-haiku-5-5"
+          ]
+        },
+        "retry": {
+          "type": "boolean",
+          "description": "Answer the last message again after a failed reply. When true and the chat's last stored message is a user turn, that turn is reused instead of storing the message a second time.",
+          "example": false
+        }
+      },
+      "required": [
+        "message"
+      ]
+    },
+    "CopywriterStopRequestDto": {
+      "type": "object",
+      "properties": {
+        "conversationId": {
+          "type": "string",
+          "description": "Conversation whose running turn should stop",
+          "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "conversationId"
+      ]
+    },
+    "CopywriterStopResponseDto": {
+      "type": "object",
+      "properties": {
+        "stopped": {
+          "type": "boolean",
+          "description": "True when a turn of this conversation was running in this server process and was aborted; false when none was running here.",
+          "example": true
+        }
+      },
+      "required": [
+        "stopped"
+      ]
+    },
+    "CopywriterStatusResponseDto": {
+      "type": "object",
+      "properties": {
+        "backend": {
+          "type": "string",
+          "description": "Which Claude the next turn runs on. \"plan\": a Claude · plan account is signed in (unless Settings › General CLAUDE_BACKEND is \"api\"). \"api\": an ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN) is set and CLAUDE_BACKEND is not \"claude-code\". \"mock\": the server runs with FLO=mock. Null when none is available.",
+          "example": "plan",
+          "nullable": true,
+          "enum": [
+            "plan",
+            "api",
+            "mock"
+          ]
+        },
+        "ready": {
+          "type": "boolean",
+          "description": "True when backend is not null",
+          "example": true
+        },
+        "message": {
+          "type": "string",
+          "description": "Null when ready. Otherwise the fixed text: \"The AI Copywriter has no Claude access yet. The owner can fix it on the Account page: sign in Claude · plan (Plans tab), or add a Claude API key (API keys tab).\"",
+          "example": null,
+          "nullable": true
+        },
+        "context": {
+          "type": "object",
+          "description": "What the AI Copywriter will be able to read for the active brand. All zero/false when no brand exists.",
+          "properties": {
+            "brief": {
+              "type": "boolean",
+              "description": "True when at least one document of kind brand_brief is saved",
+              "example": true
+            },
+            "documents": {
+              "type": "integer",
+              "description": "Number of saved documents of every kind",
+              "example": 12
+            },
+            "projects": {
+              "type": "integer",
+              "description": "Number of runs of the brand (every run, Social clones included)",
+              "example": 7
+            }
+          },
+          "required": [
+            "brief",
+            "documents",
+            "projects"
+          ]
+        }
+      },
+      "required": [
+        "backend",
+        "ready",
+        "message",
+        "context"
+      ]
+    },
+    "CopywriterDocumentListItemDto": {
+      "type": "object",
+      "description": "A saved document in the library list (documents row without its body).",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Document id",
+          "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c",
+          "format": "uuid"
+        },
+        "kind": {
+          "type": "string",
+          "description": "What it is",
+          "example": "research",
+          "enum": [
+            "brand_brief",
+            "document",
+            "research",
+            "image",
+            "video"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "description": "Title",
+          "example": "Competitor teardown — Calmly"
+        },
+        "skill": {
+          "type": "string",
+          "description": "Skill of the turn that saved it; null when saved without a skill or not by the agent.",
+          "example": "teardown",
+          "nullable": true
+        },
+        "mediaUrl": {
+          "type": "string",
+          "description": "File URL for image/video; null for text kinds.",
+          "example": null,
+          "nullable": true
+        },
+        "conversationId": {
+          "type": "string",
+          "description": "Chat that made it; null when that chat was deleted or it was not made in a chat.",
+          "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c",
+          "format": "uuid",
+          "nullable": true
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Created",
+          "example": "2026-10-26T09:30:00.000Z",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last edited. The list is sorted on it.",
+          "example": "2026-10-26T09:30:00.000Z",
+          "format": "date-time"
+        },
+        "snippet": {
+          "type": "string",
+          "description": "First 180 characters of the body with whitespace collapsed. For image/video this is the prompt text.",
+          "example": "# Competitor teardown Calmly leads with a sleep-score claim…"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "title",
+        "skill",
+        "mediaUrl",
+        "conversationId",
+        "createdAt",
+        "updatedAt",
+        "snippet"
+      ]
+    },
+    "CopywriterDocumentListResponseDto": {
+      "type": "object",
+      "properties": {
+        "documents": {
+          "type": "array",
+          "description": "Up to 200 documents, most recently updated first. Empty when no brand exists.",
+          "items": {
+            "$ref": "#/components/schemas/CopywriterDocumentListItemDto"
+          }
+        }
+      },
+      "required": [
+        "documents"
+      ]
+    },
+    "CopywriterDocumentDto": {
+      "type": "object",
+      "description": "Row of the documents table: everything the AI Copywriter produces and reads.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Document id",
+          "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c",
+          "format": "uuid"
+        },
+        "brandId": {
+          "type": "string",
+          "description": "Brand it belongs to",
+          "example": "0b6f3c1d-2a4e-4f5b-8c7d-9e0f1a2b3c4d",
+          "format": "uuid"
+        },
+        "conversationId": {
+          "type": "string",
+          "description": "Chat that made it; set to null when that chat is deleted.",
+          "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c",
+          "format": "uuid",
+          "nullable": true
+        },
+        "kind": {
+          "type": "string",
+          "description": "brand_brief is the canonical brand document every skill reads first; document and research are markdown; image and video are generated media.",
+          "example": "document",
+          "enum": [
+            "brand_brief",
+            "document",
+            "research",
+            "image",
+            "video"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "description": "Title (at most 200 characters)",
+          "example": "10 hooks — sleep gummies"
+        },
+        "body": {
+          "type": "string",
+          "description": "Markdown for text kinds. For image: the prompt. For video: the prompt plus \"Motion: …\".",
+          "example": "# 10 hooks\n\n1. You are not a bad sleeper…"
+        },
+        "mediaUrl": {
+          "type": "string",
+          "description": "File URL for image/video; null for text kinds.",
+          "example": null,
+          "nullable": true
+        },
+        "skill": {
+          "type": "string",
+          "description": "Skill of the turn that saved it",
+          "example": "hooks",
+          "nullable": true
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Created",
+          "example": "2026-10-26T09:30:00.000Z",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last edited",
+          "example": "2026-10-26T09:30:00.000Z",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "brandId",
+        "conversationId",
+        "kind",
+        "title",
+        "body",
+        "mediaUrl",
+        "skill",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CopywriterDocumentResponseDto": {
+      "type": "object",
+      "properties": {
+        "document": {
+          "$ref": "#/components/schemas/CopywriterDocumentDto"
+        }
+      },
+      "required": [
+        "document"
+      ]
+    },
+    "CopywriterDocumentUpdateRequestDto": {
+      "type": "object",
+      "description": "Every field is optional; an empty body only bumps updatedAt.",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "New title. Trimmed and cut to 200 characters. Ignored when empty or not a string.",
+          "example": "10 hooks — sleep gummies (edited)",
+          "maxLength": 200
+        },
+        "body": {
+          "type": "string",
+          "description": "New markdown body, stored as sent (an empty string clears it). Ignored when not a string.",
+          "example": "# 10 hooks\n\n1. Rewritten by the copywriter…"
+        }
+      }
+    },
+    "CopywriterStreamEventDto": {
+      "description": "One Server-Sent Event of POST /api/flo/chat. Each event is one line \"data: <JSON>\" followed by a blank line; there are no \"event:\" or \"id:\" fields. Discriminated on \"type\".",
+      "oneOf": [
+        {
+          "type": "object",
+          "title": "conversation",
+          "description": "Always first. The chat this turn belongs to (a new one when no conversationId was sent) and the stored user message.",
+          "properties": {
+            "type": {
+              "type": "string",
+              "description": "Event type",
+              "example": "conversation",
+              "enum": [
+                "conversation"
+              ]
+            },
+            "id": {
+              "type": "string",
+              "description": "Conversation id",
+              "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c",
+              "format": "uuid"
+            },
+            "title": {
+              "type": "string",
+              "description": "Conversation title",
+              "example": "ten hooks for the sleep gummies, aimed at new mothers"
+            },
+            "userMessageId": {
+              "type": "string",
+              "description": "Id of the stored user message (the reused one on retry)",
+              "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "title",
+            "userMessageId"
+          ]
+        },
+        {
+          "type": "object",
+          "title": "backend",
+          "description": "Which Claude answers this turn. Sent once, before any text, when a backend is available.",
+          "properties": {
+            "type": {
+              "type": "string",
+              "description": "Event type",
+              "example": "backend",
+              "enum": [
+                "backend"
+              ]
+            },
+            "backend": {
+              "type": "string",
+              "description": "plan = Claude Agent SDK on the signed-in Claude · plan account; api = Anthropic Messages API with the API key; mock = FLO=mock harness",
+              "example": "plan",
+              "enum": [
+                "plan",
+                "api",
+                "mock"
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "backend"
+          ]
+        },
+        {
+          "type": "object",
+          "title": "mock",
+          "description": "Only with FLO=mock: the turn did not come from a model. The tools still ran for real.",
+          "properties": {
+            "type": {
+              "type": "string",
+              "description": "Event type",
+              "example": "mock",
+              "enum": [
+                "mock"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "description": "Fixed explanation",
+              "example": "FLO=mock — the tools below ran for real, the reply did not come from a model."
+            }
+          },
+          "required": [
+            "type",
+            "reason"
+          ]
+        },
+        {
+          "type": "object",
+          "title": "activity",
+          "description": "A tool call is about to run (a chip). Emitted before the tool runs, interleaved with the text.",
+          "properties": {
+            "type": {
+              "type": "string",
+              "description": "Event type",
+              "example": "activity",
+              "enum": [
+                "activity"
+              ]
+            },
+            "label": {
+              "type": "string",
+              "description": "Chip text",
+              "example": "Reading Acme Wellness's brand voice…"
+            }
+          },
+          "required": [
+            "type",
+            "label"
+          ]
+        },
+        {
+          "type": "object",
+          "title": "text",
+          "description": "A piece of the reply. Concatenate every delta in order. \"\\n\\n\" deltas are inserted between text blocks around tool calls; when the step limit is hit a final delta \"\\n\\n_Stopped after the step limit. Say \\\"continue\\\" to pick up where it left off._\" is sent.",
+          "properties": {
+            "type": {
+              "type": "string",
+              "description": "Event type",
+              "example": "text",
+              "enum": [
+                "text"
+              ]
+            },
+            "delta": {
+              "type": "string",
+              "description": "Text to append",
+              "example": "Here are ten hooks "
+            }
+          },
+          "required": [
+            "type",
+            "delta"
+          ]
+        },
+        {
+          "type": "object",
+          "title": "done",
+          "description": "The reply finished. By the time it is sent the reply is stored as an assistant message and the conversation's updatedAt is bumped. The stream then closes.",
+          "properties": {
+            "type": {
+              "type": "string",
+              "description": "Event type",
+              "example": "done",
+              "enum": [
+                "done"
+              ]
+            },
+            "text": {
+              "type": "string",
+              "description": "The complete reply text (what was stored)",
+              "example": "Here are ten hooks…\n\nSaved as a document."
+            },
+            "activity": {
+              "type": "array",
+              "description": "Every chip of the turn, in order",
+              "items": {
+                "$ref": "#/components/schemas/CopywriterActivityDto"
+              }
+            }
+          },
+          "required": [
+            "type",
+            "text",
+            "activity"
+          ]
+        },
+        {
+          "type": "object",
+          "title": "error",
+          "description": "The turn failed; nothing more follows and the stream closes. No assistant message is stored (retry with retry: true). Fixed messages include: the no-credentials text (see GET /api/flo/status), \"Anthropic rejected the Claude API key. The owner can check it on Account › API keys.\", \"Rate limited by the API — try again in a moment.\", \"The AI Copywriter declined that request. Rephrase it or ask for something else.\", \"No Claude · plan account could take the turn.\", and \"Claude · plan (<subtype>): <errors>\". Other messages are the underlying error text.",
+          "properties": {
+            "type": {
+              "type": "string",
+              "description": "Event type",
+              "example": "error",
+              "enum": [
+                "error"
+              ]
+            },
+            "message": {
+              "type": "string",
+              "description": "What went wrong",
+              "example": "Rate limited by the API — try again in a moment."
+            }
+          },
+          "required": [
+            "type",
+            "message"
+          ]
+        }
+      ]
+    },
+    "RunEstimateLineDto": {
+      "type": "object",
+      "description": "One line of a cost estimate (lib/domain/pricing.ts CreditLine). Hook-variant runs store { label, usd } lines instead.",
+      "additionalProperties": true,
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "Line key (voiceover, planning, frames, videos…)",
+          "example": "voiceover"
+        },
+        "label": {
+          "type": "string",
+          "description": "Label shown in the confirmation dialog",
+          "example": "Voiceover"
+        },
+        "detail": {
+          "type": "string",
+          "description": "How it was counted",
+          "example": "812 chars · 54.3s master"
+        },
+        "credits": {
+          "type": "number",
+          "description": "Amount for this line. Credits with billing on (1 credit = 1 USD of vendor cost at markup 1), else the estimated vendor USD.",
+          "example": 0.244
+        }
+      }
+    },
+    "RunEstimateDto": {
+      "type": "object",
+      "description": "A cost estimate: the lines and their total (rounded to 3 decimals).",
+      "properties": {
+        "lines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/RunEstimateLineDto"
+          },
+          "description": "Cost lines"
+        },
+        "total": {
+          "type": "number",
+          "description": "Sum of the lines",
+          "example": 6.418
+        }
+      },
+      "required": [
+        "lines",
+        "total"
+      ]
+    },
+    "RunStageProgressDto": {
+      "type": "object",
+      "description": "Progress of one stage (lib/domain/types.ts StageProgress). Fan-out stages (images, videos) also report counters.",
+      "properties": {
+        "state": {
+          "type": "string",
+          "description": "Stage state",
+          "example": "working",
+          "enum": [
+            "waiting",
+            "working",
+            "ready",
+            "failed",
+            "skipped"
+          ]
+        },
+        "submitted": {
+          "type": "integer",
+          "description": "Items sent to the vendor",
+          "example": 12
+        },
+        "ready": {
+          "type": "integer",
+          "description": "Items finished",
+          "example": 9
+        },
+        "failed": {
+          "type": "integer",
+          "description": "Items that failed",
+          "example": 0
+        }
+      },
+      "required": [
+        "state"
+      ]
+    },
+    "RunDto": {
+      "type": "object",
+      "description": "Row of the runs table: one video generation run (Script → Ads ad, or a Social clone marked voiceId \"social\").",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Run id",
+          "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c",
+          "format": "uuid"
+        },
+        "brandId": {
+          "type": "string",
+          "description": "Brand",
+          "example": "0b6f3c1d-2a4e-4f5b-8c7d-9e0f1a2b3c4d",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "description": "Run name (at most 120 characters). Hook variants are named \"<name> · Hook B\".",
+          "example": "Sleep gummies — 60s VSL"
+        },
+        "script": {
+          "type": "string",
+          "description": "The voiceover script, read aloud as is",
+          "example": "You are not a bad sleeper. Your body is missing one mineral…"
+        },
+        "characterStyleId": {
+          "type": "string",
+          "description": "Character style id, or \"off\" for an all-explainer ad",
+          "example": "ugc-handheld"
+        },
+        "explainerOverride": {
+          "type": "string",
+          "description": "\"auto\" (pick per shot), \"off\", or an explainer style id",
+          "example": "auto"
+        },
+        "voiceId": {
+          "type": "string",
+          "description": "Catalogue voice id; \"social\" marks a Social clone",
+          "example": "house-f1"
+        },
+        "speed": {
+          "type": "number",
+          "description": "Voice speed",
+          "example": 1.1,
+          "enum": [
+            0.9,
+            1,
+            1.05,
+            1.1,
+            1.15,
+            1.2
+          ]
+        },
+        "brief": {
+          "type": "string",
+          "description": "Optional creative brief",
+          "example": "Mothers of newborns, tired, sceptical of melatonin.",
+          "nullable": true
+        },
+        "aspectRatio": {
+          "type": "string",
+          "description": "Format of the video",
+          "example": "9:16",
+          "enum": [
+            "9:16",
+            "1:1",
+            "16:9"
+          ]
+        },
+        "referenceIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "description": "Reference images (references table) used by the run",
+          "example": [
+            "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c"
+          ]
+        },
+        "imageProvider": {
+          "type": "string",
+          "description": "Image model picked for the run: \"vendor\" or \"vendor:model\"; null = environment default (IMAGE_PROVIDER)",
+          "example": "flow:Nano Banana Pro",
+          "nullable": true
+        },
+        "imageModel": {
+          "type": "string",
+          "description": "Image model that actually drew the frames, as the provider names itself; written when the images stage starts",
+          "example": "openai:gpt-image-2",
+          "nullable": true
+        },
+        "videoProvider": {
+          "type": "string",
+          "description": "Video model picked for the run; null = environment default (VIDEO_PROVIDER)",
+          "example": "flow:Veo 3.1 - Fast",
+          "nullable": true
+        },
+        "videoModel": {
+          "type": "string",
+          "description": "Video model that actually made the clips",
+          "example": "flow:Veo 3.1 - Fast",
+          "nullable": true
+        },
+        "mode": {
+          "type": "string",
+          "description": "full_auto runs every stage to the editor; review_prompts stops after the images stage for the frame review",
+          "example": "review_prompts",
+          "enum": [
+            "full_auto",
+            "review_prompts"
+          ]
+        },
+        "pace": {
+          "type": "string",
+          "description": "How fast the ad cuts: calm ~4–5s shots, normal ~3–4s, fast ~2–3s",
+          "example": "calm",
+          "enum": [
+            "calm",
+            "normal",
+            "fast"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "description": "Run status (lib/domain/types.ts RunStatus). draft → awaiting_confirmation → queued (worker claims) → running → awaiting_frame_review (review_prompts) → approved (worker makes the clips) → ready. approved_plan: queued to draw missing frames then stop at the review again. awaiting_prompt_review is legacy (stopped after planning). failed and cancelled can be retried.",
+          "example": "awaiting_frame_review",
+          "enum": [
+            "draft",
+            "awaiting_confirmation",
+            "queued",
+            "running",
+            "awaiting_prompt_review",
+            "awaiting_frame_review",
+            "approved",
+            "approved_plan",
+            "ready",
+            "failed",
+            "cancelled"
+          ]
+        },
+        "estimate": {
+          "$ref": "#/components/schemas/RunEstimateDto",
+          "nullable": true,
+          "description": "The estimate the user confirmed (kept for disputes)"
+        },
+        "plannerUsd": {
+          "type": "number",
+          "description": "Measured USD cost of the planning LLM call",
+          "example": 0.042,
+          "nullable": true
+        },
+        "actualUsd": {
+          "type": "number",
+          "description": "What the vendors actually billed, in the estimate's units, written when the run settles",
+          "example": 5.91,
+          "nullable": true
+        },
+        "stages": {
+          "type": "object",
+          "description": "Per-stage progress keyed by stage: voiceover, planning, images, videos, building_editor, opening_editor.",
+          "additionalProperties": {
+            "$ref": "#/components/schemas/RunStageProgressDto"
+          },
+          "example": {
+            "voiceover": {
+              "state": "ready"
+            },
+            "planning": {
+              "state": "ready"
+            },
+            "images": {
+              "state": "ready",
+              "submitted": 14,
+              "ready": 14,
+              "failed": 0
+            },
+            "videos": {
+              "state": "waiting"
+            }
+          }
+        },
+        "audioUrl": {
+          "type": "string",
+          "description": "Voiceover master (source of truth for timing)",
+          "example": "/generated/a8s7d6f5g4h3j2k1l0z9x8c7.mp3",
+          "nullable": true
+        },
+        "audioSeconds": {
+          "type": "number",
+          "description": "Length of the audio master in seconds",
+          "example": 54.3,
+          "nullable": true
+        },
+        "words": {
+          "type": "array",
+          "nullable": true,
+          "description": "Word timings of the voiceover, used for captions",
+          "items": {
+            "type": "object",
+            "properties": {
+              "word": {
+                "type": "string",
+                "description": "Word",
+                "example": "sleeper"
+              },
+              "start": {
+                "type": "number",
+                "description": "Start (s)",
+                "example": 1.2
+              },
+              "end": {
+                "type": "number",
+                "description": "End (s)",
+                "example": 1.6
+              }
+            }
+          }
+        },
+        "voiceLines": {
+          "type": "array",
+          "nullable": true,
+          "description": "A voiced clone's lines as read and placed (lib/voice/speak.ts)",
+          "items": {
+            "type": "object",
+            "properties": {
+              "start": {
+                "type": "number",
+                "description": "Reference mark start (s)",
+                "example": 0
+              },
+              "end": {
+                "type": "number",
+                "description": "Reference mark end (s)",
+                "example": 2.4
+              },
+              "ref": {
+                "type": "string",
+                "description": "The reference's own words for this line",
+                "example": "This changed my mornings"
+              },
+              "text": {
+                "type": "string",
+                "description": "Our line",
+                "example": "This fixed my nights"
+              },
+              "at": {
+                "type": "number",
+                "description": "Where it was placed (s)",
+                "example": 0.05
+              },
+              "seconds": {
+                "type": "number",
+                "description": "Length as read (s)",
+                "example": 2.1
+              },
+              "tempo": {
+                "type": "number",
+                "description": "Speed-up applied (at most 1.15)",
+                "example": 1
+              }
+            }
+          }
+        },
+        "voiceLinesVoiceId": {
+          "type": "string",
+          "description": "Catalogue voice that read voiceLines",
+          "example": "ugc-brielle",
+          "nullable": true
+        },
+        "soundTranscript": {
+          "type": "object",
+          "nullable": true,
+          "description": "Speech-to-text of the run's sound (ElevenLabs Scribe)",
+          "properties": {
+            "text": {
+              "type": "string",
+              "description": "What is said",
+              "example": "This fixed my nights…"
+            },
+            "words": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "word": {
+                    "type": "string",
+                    "description": "Word",
+                    "example": "fixed"
+                  },
+                  "start": {
+                    "type": "number",
+                    "description": "Start (s)",
+                    "example": 0.3
+                  },
+                  "end": {
+                    "type": "number",
+                    "description": "End (s)",
+                    "example": 0.6
+                  }
+                }
+              }
+            },
+            "at": {
+              "type": "string",
+              "description": "When it was transcribed",
+              "example": "2026-10-26T09:30:00.000Z",
+              "format": "date-time"
+            }
+          }
+        },
+        "error": {
+          "type": "string",
+          "description": "Why it failed; null otherwise",
+          "example": "The worker stopped while this video was being made (closed or crashed). Press Retry to continue — what was already made is kept.",
+          "nullable": true
+        },
+        "startedAt": {
+          "type": "string",
+          "description": "Worker start",
+          "example": "2026-10-26T09:30:00.000Z",
+          "format": "date-time",
+          "nullable": true
+        },
+        "finishedAt": {
+          "type": "string",
+          "description": "When it ended (ready, failed, cancelled)",
+          "example": null,
+          "format": "date-time",
+          "nullable": true
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "app_users.id of the creator; null before this was recorded",
+          "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c",
+          "format": "uuid",
+          "nullable": true
+        },
+        "shareToken": {
+          "type": "string",
+          "description": "Token of its review link (/share/video/<token>); null = not shared",
+          "example": null,
+          "nullable": true
+        },
+        "review": {
+          "type": "object",
+          "nullable": true,
+          "description": "Last answer on the review link",
+          "properties": {
+            "status": {
+              "type": "string",
+              "description": "Verdict",
+              "example": "changes",
+              "enum": [
+                "approved",
+                "changes"
+              ]
+            },
+            "comment": {
+              "type": "string",
+              "description": "Comment",
+              "example": "Shot 3 shows the old label."
+            },
+            "by": {
+              "type": "string",
+              "description": "Reviewer name",
+              "example": "Jane"
+            },
+            "at": {
+              "type": "string",
+              "description": "When",
+              "example": "2026-10-26T09:30:00.000Z",
+              "format": "date-time"
+            }
+          }
+        },
+        "variantGroup": {
+          "type": "string",
+          "description": "A/B hook test group (the original's run id)",
+          "example": null,
+          "format": "uuid",
+          "nullable": true
+        },
+        "variantLabel": {
+          "type": "string",
+          "description": "Letter in the test: A = original, then B, C…",
+          "example": null,
+          "nullable": true
+        },
+        "variantHook": {
+          "type": "string",
+          "description": "The opening the variant tests",
+          "example": null,
+          "nullable": true
+        },
+        "batchId": {
+          "type": "string",
+          "description": "video_batches.id when made in a batch",
+          "example": null,
+          "format": "uuid",
+          "nullable": true
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Created",
+          "example": "2026-10-26T09:30:00.000Z",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last change (the stranded-run sweep compares it)",
+          "example": "2026-10-26T09:30:00.000Z",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "brandId",
+        "name",
+        "script",
+        "characterStyleId",
+        "explainerOverride",
+        "voiceId",
+        "speed",
+        "aspectRatio",
+        "referenceIds",
+        "mode",
+        "pace",
+        "status",
+        "stages",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RunSegmentDto": {
+      "type": "object",
+      "description": "Row of the segments table: one shot of a run. Only the main fields are listed; the row carries every column of segments (lib/db/schema.ts), including Social-only fields (sceneUrl, sceneEndUrl, overlayStyle, post, frameQc, qc, frameHistory, videoHistory, rawVideoUrl…).",
+      "additionalProperties": true,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Segment id",
+          "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c",
+          "format": "uuid"
+        },
+        "runId": {
+          "type": "string",
+          "description": "Run",
+          "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c",
+          "format": "uuid"
+        },
+        "index": {
+          "type": "integer",
+          "description": "Position in the video, from 0",
+          "example": 0
+        },
+        "key": {
+          "type": "string",
+          "description": "Segment key",
+          "example": "hook-0"
+        },
+        "role": {
+          "type": "string",
+          "description": "Role in the ad",
+          "example": "hook",
+          "enum": [
+            "hook",
+            "body",
+            "cta"
+          ]
+        },
+        "shotType": {
+          "type": "string",
+          "description": "Character (a person) or explainer (mechanism/diagram)",
+          "example": "character",
+          "enum": [
+            "character",
+            "explainer"
+          ]
+        },
+        "startS": {
+          "type": "number",
+          "description": "Start in the audio master (s)",
+          "example": 0
+        },
+        "endS": {
+          "type": "number",
+          "description": "End in the audio master (s)",
+          "example": 3.4
+        },
+        "text": {
+          "type": "string",
+          "description": "Voiceover line this shot covers",
+          "example": "You are not a bad sleeper."
+        },
+        "styleId": {
+          "type": "string",
+          "description": "Style",
+          "example": "ugc-handheld"
+        },
+        "genLength": {
+          "type": "integer",
+          "description": "Clip length asked of the vendor (s)",
+          "example": 5,
+          "enum": [
+            3,
+            4,
+            5,
+            8
+          ]
+        },
+        "generatedSeconds": {
+          "type": "number",
+          "description": "Seconds the vendor actually produced (billed)",
+          "example": 5,
+          "nullable": true
+        },
+        "frameSubject": {
+          "type": "string",
+          "description": "Creative half of the frame prompt (what a human edits)",
+          "example": "A tired mother on the edge of a bed at 3am"
+        },
+        "animationSubject": {
+          "type": "string",
+          "description": "Creative half of the animation prompt",
+          "example": "She rubs her eyes; slow push-in"
+        },
+        "framePrompt": {
+          "type": "string",
+          "description": "Composed frame prompt sent to the vendor",
+          "example": "A tired mother… (style fragment)"
+        },
+        "animationPrompt": {
+          "type": "string",
+          "description": "Composed animation prompt sent to the vendor",
+          "example": "She rubs her eyes… (style fragment)"
+        },
+        "overlayText": {
+          "type": "string",
+          "description": "On-screen text (Social)",
+          "example": null,
+          "nullable": true
+        },
+        "mediaSource": {
+          "type": "string",
+          "description": "generated (vendor, billed) or reference (built from an uploaded photo, free)",
+          "example": "generated",
+          "enum": [
+            "generated",
+            "reference"
+          ]
+        },
+        "state": {
+          "type": "string",
+          "description": "Shot state",
+          "example": "frame_ready",
+          "enum": [
+            "planned",
+            "queued",
+            "frame_working",
+            "frame_ready",
+            "video_working",
+            "video_ready",
+            "needs_review",
+            "failed"
+          ]
+        },
+        "frameUrl": {
+          "type": "string",
+          "description": "Starter frame",
+          "example": "/generated/q1w2e3r4t5y6u7i8o9p0a1s2.png",
+          "nullable": true
+        },
+        "endFrameUrl": {
+          "type": "string",
+          "description": "End frame",
+          "example": null,
+          "nullable": true
+        },
+        "videoUrl": {
+          "type": "string",
+          "description": "Clip",
+          "example": null,
+          "nullable": true
+        },
+        "errorCode": {
+          "type": "string",
+          "description": "Kind of the last failure (quota, rate_limited, content_policy…)",
+          "example": null,
+          "nullable": true
+        },
+        "qualityFlags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Quality warnings",
+          "example": []
+        },
+        "attempts": {
+          "type": "integer",
+          "description": "Re-rolls of this shot",
+          "example": 0
+        },
+        "error": {
+          "type": "string",
+          "description": "Last error",
+          "example": null,
+          "nullable": true
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last change",
+          "example": "2026-10-26T09:30:00.000Z",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "runId",
+        "index",
+        "key",
+        "role",
+        "shotType",
+        "startS",
+        "endS",
+        "text",
+        "state"
+      ]
+    },
+    "RunPriceSheetDto": {
+      "type": "object",
+      "description": "The unit prices the server charges from (lib/domain/pricing.ts PriceSheet), so the review can quote a redraw and the videos with the same figures.",
+      "properties": {
+        "billing": {
+          "type": "boolean",
+          "description": "True when figures are charged as credits (BILLING=on); false = shown as an estimate of the vendor bill in USD",
+          "example": false
+        },
+        "markup": {
+          "type": "number",
+          "description": "Multiplier over vendor cost",
+          "example": 1
+        },
+        "ttsUsdPer1kChars": {
+          "type": "number",
+          "description": "Text-to-speech, USD per 1,000 characters",
+          "example": 0.3
+        },
+        "imageUsd": {
+          "type": "number",
+          "description": "One generated still",
+          "example": 0.039
+        },
+        "replicaImageUsd": {
+          "type": "number",
+          "description": "One frame of a Social copied shot; absent = imageUsd",
+          "example": 0.06
+        },
+        "videoUsdPerSec": {
+          "type": "number",
+          "description": "One second of generated video",
+          "example": 0.1
+        },
+        "llm": {
+          "type": "object",
+          "description": "LLM rates, USD per 1M tokens",
+          "properties": {
+            "inputPerM": {
+              "type": "number",
+              "description": "Input",
+              "example": 3
+            },
+            "outputPerM": {
+              "type": "number",
+              "description": "Output",
+              "example": 15
+            },
+            "cacheWritePerM": {
+              "type": "number",
+              "description": "Cache write",
+              "example": 3.75
+            },
+            "cacheReadPerM": {
+              "type": "number",
+              "description": "Cache read",
+              "example": 0.3
+            }
+          }
+        },
+        "plannerEstimateUsd": {
+          "type": "number",
+          "description": "Quote-time guess for the planning call",
+          "example": 0.05
+        },
+        "promptWriteEstimateUsd": {
+          "type": "number",
+          "description": "Quote-time guess for a prompt rewrite",
+          "example": 0.01
+        },
+        "basis": {
+          "type": "object",
+          "description": "What the sheet was built from",
+          "properties": {
+            "tts": {
+              "type": "string",
+              "description": "TTS model",
+              "example": "eleven_multilingual_v2"
+            },
+            "image": {
+              "type": "string",
+              "description": "Image model",
+              "example": "gpt-image-2"
+            },
+            "video": {
+              "type": "string",
+              "description": "Video model",
+              "example": "Veo 3.1 - Fast"
+            },
+            "llm": {
+              "type": "string",
+              "description": "LLM",
+              "example": "claude-sonnet-5-5"
+            }
+          }
+        }
+      },
+      "required": [
+        "billing",
+        "markup",
+        "ttsUsdPer1kChars",
+        "imageUsd",
+        "videoUsdPerSec",
+        "llm",
+        "plannerEstimateUsd",
+        "promptWriteEstimateUsd",
+        "basis"
+      ]
+    },
+    "RunShotCostDto": {
+      "type": "object",
+      "description": "What one shot has cost so far (lib/queue/shotCosts.ts ShotCost).",
+      "properties": {
+        "clips": {
+          "type": "integer",
+          "description": "Clips made, failed ones included",
+          "example": 3
+        },
+        "frames": {
+          "type": "integer",
+          "description": "Frames redrawn on their own after the first",
+          "example": 1
+        },
+        "failed": {
+          "type": "integer",
+          "description": "Of those, failed or refused by the vendor",
+          "example": 1
+        },
+        "credits": {
+          "type": "number",
+          "description": "Credits charged: regenerations as charged, the first generation estimated",
+          "example": 2.14
+        },
+        "repeated": {
+          "type": "object",
+          "nullable": true,
+          "description": "Set when the same problem came back three times or more",
+          "properties": {
+            "signal": {
+              "type": "string",
+              "description": "Problem kind",
+              "example": "spin"
+            },
+            "count": {
+              "type": "integer",
+              "description": "Times seen",
+              "example": 3
+            },
+            "label": {
+              "type": "string",
+              "description": "What it is",
+              "example": "The product over-rotates (spins, goes edge-on)"
+            },
+            "advice": {
+              "type": "string",
+              "description": "What to do instead of regenerating",
+              "example": "Restage it…"
+            }
+          }
+        }
+      },
+      "required": [
+        "clips",
+        "frames",
+        "failed",
+        "credits",
+        "repeated"
+      ]
+    },
+    "RunListResponseDto": {
+      "type": "object",
+      "properties": {
+        "runs": {
+          "type": "array",
+          "description": "Up to 25 Script → Ads runs of the active brand, newest first. Social clones (voiceId \"social\") are left out.",
+          "items": {
+            "$ref": "#/components/schemas/RunDto"
+          }
+        },
+        "balance": {
+          "type": "number",
+          "description": "Spendable credit balance of the brand: sum of the credit ledger (holds are negative), rounded to 2 decimals. 0 when no brand exists.",
+          "example": 42.5
+        }
+      },
+      "required": [
+        "runs",
+        "balance"
+      ]
+    },
+    "RunCreateRequestDto": {
+      "type": "object",
+      "properties": {
+        "script": {
+          "type": "string",
+          "description": "Voiceover script, read aloud as is. Trimmed; required. Refused when it contains things that would be read aloud wrongly (scriptCheck: stage directions, markup…).",
+          "example": "You are not a bad sleeper. Your body is missing one mineral…"
+        },
+        "name": {
+          "type": "string",
+          "description": "Run name; cut to 120 characters. Default \"Untitled run\".",
+          "example": "Sleep gummies — 60s VSL"
+        },
+        "characterStyleId": {
+          "type": "string",
+          "description": "Character style id (lib/domain/styles.ts), or \"off\" for an all-explainer ad",
+          "example": "ugc-handheld"
+        },
+        "explainerOverride": {
+          "type": "string",
+          "description": "\"auto\" (default), \"off\", or an explainer style id. Cannot be \"off\" when characterStyleId is \"off\".",
+          "example": "auto"
+        },
+        "voiceId": {
+          "type": "string",
+          "description": "Catalogue voice id (lib/domain/voices.ts)",
+          "example": "house-f1"
+        },
+        "speed": {
+          "type": "number",
+          "description": "Voice speed; must be one of the offered options",
+          "example": 1.1,
+          "enum": [
+            0.9,
+            1,
+            1.05,
+            1.1,
+            1.15,
+            1.2
+          ]
+        },
+        "aspectRatio": {
+          "type": "string",
+          "description": "Format. Default 9:16.",
+          "example": "9:16",
+          "enum": [
+            "9:16",
+            "1:1",
+            "16:9"
+          ]
+        },
+        "mode": {
+          "type": "string",
+          "description": "review_prompts stops at the frame review before the clips are made; any other value means full_auto.",
+          "example": "review_prompts",
+          "enum": [
+            "full_auto",
+            "review_prompts"
+          ]
+        },
+        "pace": {
+          "type": "string",
+          "description": "How fast it cuts; unknown values mean calm.",
+          "example": "calm",
+          "enum": [
+            "calm",
+            "normal",
+            "fast"
+          ]
+        },
+        "brief": {
+          "type": "string",
+          "description": "Optional creative brief",
+          "example": "Mothers of newborns, tired, sceptical of melatonin."
+        },
+        "referenceIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "description": "Reference images of this brand (references table). Every id must belong to the brand.",
+          "example": [
+            "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c"
+          ]
+        },
+        "imageProvider": {
+          "type": "string",
+          "description": "Image model, \"vendor\" or \"vendor:model\" (lib/providers/catalog.ts); omit for the environment default",
+          "example": "flow:Nano Banana Pro"
+        },
+        "videoProvider": {
+          "type": "string",
+          "description": "Video model, \"vendor\" or \"vendor:model\"; omit for the environment default",
+          "example": "flow:Veo 3.1 - Fast"
+        }
+      },
+      "required": [
+        "script",
+        "characterStyleId",
+        "voiceId",
+        "speed"
+      ]
+    },
+    "RunCreateResponseDto": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "New run id (status \"queued\")",
+          "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c",
+          "format": "uuid"
+        },
+        "estimate": {
+          "$ref": "#/components/schemas/RunEstimateDto"
+        }
+      },
+      "required": [
+        "id",
+        "estimate"
+      ]
+    },
+    "RunInsufficientCreditsResponseDto": {
+      "type": "object",
+      "properties": {
+        "error": {
+          "type": "string",
+          "description": "Fixed format \"Insufficient credits: need <required>, have <available>\"",
+          "example": "Insufficient credits: need 7.38, have 4.10"
+        },
+        "available": {
+          "type": "number",
+          "description": "Spendable balance",
+          "example": 4.1
+        },
+        "required": {
+          "type": "number",
+          "description": "Credits the run would hold (estimate total + 15%, rounded to cents)",
+          "example": 7.38
+        }
+      },
+      "required": [
+        "error",
+        "available",
+        "required"
+      ]
+    },
+    "RunDetailResponseDto": {
+      "type": "object",
+      "properties": {
+        "run": {
+          "$ref": "#/components/schemas/RunDto"
+        },
+        "segments": {
+          "type": "array",
+          "description": "Every shot, by index",
+          "items": {
+            "$ref": "#/components/schemas/RunSegmentDto"
+          }
+        },
+        "prices": {
+          "$ref": "#/components/schemas/RunPriceSheetDto"
+        },
+        "costs": {
+          "type": "object",
+          "description": "Cost so far per shot, keyed by segment id. {} when it cannot be computed.",
+          "additionalProperties": {
+            "$ref": "#/components/schemas/RunShotCostDto"
+          }
+        },
+        "home": {
+          "type": "object",
+          "description": "Where the run belongs in the UI",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "description": "social for a Social clone, vsl for a script ad",
+              "example": "vsl",
+              "enum": [
+                "social",
+                "vsl"
+              ]
+            },
+            "href": {
+              "type": "string",
+              "description": "Page to go back to: /social/<projectId>, /videos?kind=social, or /videos?kind=vsl",
+              "example": "/videos?kind=vsl"
+            }
+          },
+          "required": [
+            "kind",
+            "href"
+          ]
+        }
+      },
+      "required": [
+        "run",
+        "segments",
+        "prices",
+        "costs",
+        "home"
+      ]
+    },
+    "RunRetryResponseDto": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "description": "Always true",
+          "example": true,
+          "enum": [
+            true
+          ]
+        },
+        "status": {
+          "type": "string",
+          "description": "New run status",
+          "example": "approved_plan",
+          "enum": [
+            "approved",
+            "approved_plan"
+          ]
+        },
+        "note": {
+          "type": "string",
+          "description": "Fixed text: \"The missing clips will be made; nothing else is redone.\" (approved) or \"The missing frames will be drawn, then it stops for your review again.\" (approved_plan)",
+          "example": "The missing frames will be drawn, then it stops for your review again."
+        }
+      },
+      "required": [
+        "ok",
+        "status",
+        "note"
+      ]
+    },
+    "RunExportVersionDto": {
+      "type": "object",
+      "description": "Row of export_versions, plus whether it is the current export.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Export version id",
+          "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c",
+          "format": "uuid"
+        },
+        "runId": {
+          "type": "string",
+          "description": "Run",
+          "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c",
+          "format": "uuid"
+        },
+        "url": {
+          "type": "string",
+          "description": "File URL of the MP4",
+          "example": "/generated/z9x8c7v6b5n4m3l2k1j0h9g8.mp4"
+        },
+        "aspectRatio": {
+          "type": "string",
+          "description": "Format of this file",
+          "example": "4:5",
+          "enum": [
+            "9:16",
+            "4:5",
+            "1:1",
+            "16:9"
+          ]
+        },
+        "native": {
+          "type": "boolean",
+          "description": "True for the video's own format",
+          "example": false
+        },
+        "fit": {
+          "type": "string",
+          "description": "How the picture was fitted: native, crop (cover) or blur (blurred fill)",
+          "example": "crop",
+          "enum": [
+            "native",
+            "crop",
+            "blur"
+          ]
+        },
+        "durationS": {
+          "type": "number",
+          "description": "Length (s)",
+          "example": 54.3,
+          "nullable": true
+        },
+        "speed": {
+          "type": "number",
+          "description": "Playback speed it was exported at",
+          "example": 1,
+          "nullable": true
+        },
+        "placeholders": {
+          "type": "integer",
+          "description": "Shots still missing (rendered as placeholders)",
+          "example": 0
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Rendered",
+          "example": "2026-10-26T09:30:00.000Z",
+          "format": "date-time"
+        },
+        "current": {
+          "type": "boolean",
+          "description": "True when its url is the project's current exportUrl",
+          "example": false
+        }
+      },
+      "required": [
+        "id",
+        "runId",
+        "url",
+        "aspectRatio",
+        "native",
+        "fit",
+        "placeholders",
+        "createdAt",
+        "current"
+      ]
+    },
+    "RunExportsResponseDto": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Run name",
+          "example": "Sleep gummies — 60s VSL"
+        },
+        "aspectRatio": {
+          "type": "string",
+          "description": "The video's own format",
+          "example": "9:16",
+          "enum": [
+            "9:16",
+            "1:1",
+            "16:9"
+          ]
+        },
+        "current": {
+          "type": "string",
+          "description": "Current export URL (projects.exportUrl); null when never exported",
+          "example": "/generated/z9x8c7v6b5n4m3l2k1j0h9g8.mp4",
+          "nullable": true
+        },
+        "versions": {
+          "type": "array",
+          "description": "Every kept export, newest first",
+          "items": {
+            "$ref": "#/components/schemas/RunExportVersionDto"
+          }
+        },
+        "ratios": {
+          "type": "array",
+          "description": "One entry per export format (9:16, 4:5, 1:1, 16:9)",
+          "items": {
+            "type": "object",
+            "properties": {
+              "ratio": {
+                "type": "string",
+                "description": "Format",
+                "example": "4:5",
+                "enum": [
+                  "9:16",
+                  "4:5",
+                  "1:1",
+                  "16:9"
+                ]
+              },
+              "own": {
+                "type": "boolean",
+                "description": "True for the video's own format",
+                "example": false
+              },
+              "fit": {
+                "type": "string",
+                "description": "How clips would fill it",
+                "example": "crop",
+                "enum": [
+                  "native",
+                  "crop",
+                  "blur"
+                ]
+              },
+              "latest": {
+                "type": "string",
+                "description": "Newest export version id in this format; null when none",
+                "example": null,
+                "format": "uuid",
+                "nullable": true
+              }
+            },
+            "required": [
+              "ratio",
+              "own",
+              "fit",
+              "latest"
+            ]
+          }
+        },
+        "rendering": {
+          "type": "object",
+          "nullable": true,
+          "description": "The latest render_export job when it is queued or running; null otherwise",
+          "properties": {
+            "status": {
+              "type": "string",
+              "description": "Job status",
+              "example": "running",
+              "enum": [
+                "queued",
+                "running"
+              ]
+            },
+            "ratios": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Other formats it renders",
+              "example": [
+                "4:5",
+                "1:1"
+              ]
+            }
+          }
+        },
+        "lastError": {
+          "type": "string",
+          "description": "Error of the latest render_export job when it failed; null otherwise",
+          "example": null,
+          "nullable": true
+        }
+      },
+      "required": [
+        "name",
+        "aspectRatio",
+        "current",
+        "versions",
+        "ratios",
+        "rendering",
+        "lastError"
+      ]
+    },
+    "RunExportsQueuedResponseDto": {
+      "allOf": [
+        {
+          "$ref": "#/components/schemas/RunExportsResponseDto"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "ok": {
+              "type": "boolean",
+              "description": "Always true",
+              "example": true,
+              "enum": [
+                true
+              ]
+            },
+            "jobId": {
+              "type": "string",
+              "description": "The queued render_export job",
+              "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "ok",
+            "jobId"
+          ]
+        }
+      ]
+    },
+    "RunExportsUpdatedResponseDto": {
+      "allOf": [
+        {
+          "$ref": "#/components/schemas/RunExportsResponseDto"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "ok": {
+              "type": "boolean",
+              "description": "Always true",
+              "example": true,
+              "enum": [
+                true
+              ]
+            }
+          },
+          "required": [
+            "ok"
+          ]
+        }
+      ]
+    },
+    "RunExportsCreateRequestDto": {
+      "type": "object",
+      "properties": {
+        "ratios": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "9:16",
+              "4:5",
+              "1:1",
+              "16:9"
+            ]
+          },
+          "description": "Other formats to render. Values that are not export formats, or equal to the video's own format, are dropped.",
+          "example": [
+            "4:5",
+            "1:1"
+          ]
+        },
+        "own": {
+          "type": "boolean",
+          "description": "true: re-export the video's own format first, then the ratios",
+          "example": false
+        }
+      }
+    },
+    "RunExportsRestoreRequestDto": {
+      "type": "object",
+      "properties": {
+        "versionId": {
+          "type": "string",
+          "description": "Export version of this run, in its own format, to make current",
+          "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "versionId"
+      ]
+    },
+    "RunQcNotesResponseDto": {
+      "type": "object",
+      "description": "What the frame and clip checks are told about a Social run. For a run that is not a Social clone only { social: false } is returned.",
+      "properties": {
+        "social": {
+          "type": "boolean",
+          "description": "False when the run has no Social project (then no other field is present)",
+          "example": true
+        },
+        "projectId": {
+          "type": "string",
+          "description": "Social project id",
+          "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c",
+          "format": "uuid"
+        },
+        "productFacts": {
+          "type": "string",
+          "description": "Product facts confirmed by the user, kept on the clone (\"\" when none)",
+          "example": "Sold in 60-count bottles. Lemon flavour."
+        },
+        "templateId": {
+          "type": "string",
+          "description": "Template the clone was made from; null when none",
+          "example": null,
+          "format": "uuid",
+          "nullable": true
+        },
+        "templateName": {
+          "type": "string",
+          "description": "Template name; null when none",
+          "example": null,
+          "nullable": true
+        },
+        "templateNotes": {
+          "type": "string",
+          "description": "Notes for the whole template, shared by every clone of it (\"\" when none)",
+          "example": "The bottle must stay upright."
+        },
+        "shotNotes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Notes per template shot, by shot index (\"\" when none). Empty when there is no template.",
+          "example": [
+            "",
+            "Hand must not cover the label"
+          ]
+        }
+      },
+      "required": [
+        "social"
+      ]
+    },
+    "RunQcNotesUpdateRequestDto": {
+      "type": "object",
+      "description": "Send any of the three. Each applies only when its value is a string; nothing is redrawn.",
+      "properties": {
+        "productFacts": {
+          "type": "string",
+          "description": "Product facts for this clone. Trimmed, cut to 4000 characters; empty clears it.",
+          "example": "Sold in 60-count bottles. Lemon flavour.",
+          "maxLength": 4000
+        },
+        "templateNotes": {
+          "type": "string",
+          "description": "Notes for the whole template. Trimmed, cut to 4000 characters; empty clears it.",
+          "example": "The bottle must stay upright.",
+          "maxLength": 4000
+        },
+        "shot": {
+          "type": "object",
+          "description": "Notes for one template shot",
+          "properties": {
+            "index": {
+              "type": "integer",
+              "description": "Position of the shot in the template, sorted by shot index (0-based)",
+              "example": 1
+            },
+            "notes": {
+              "type": "string",
+              "description": "Notes; trimmed, cut to 2000 characters; empty clears it",
+              "example": "Hand must not cover the label",
+              "maxLength": 2000
+            }
+          },
+          "required": [
+            "index",
+            "notes"
+          ]
+        }
+      }
+    },
+    "RunVariantDto": {
+      "type": "object",
+      "description": "One run of an A/B hook test.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Run id",
+          "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "description": "Run name",
+          "example": "Sleep gummies clone · Hook B"
+        },
+        "status": {
+          "type": "string",
+          "description": "Run status",
+          "example": "ready",
+          "enum": [
+            "draft",
+            "awaiting_confirmation",
+            "queued",
+            "running",
+            "awaiting_prompt_review",
+            "awaiting_frame_review",
+            "approved",
+            "approved_plan",
+            "ready",
+            "failed",
+            "cancelled"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "description": "Letter: A = the original, then B, C…",
+          "example": "B",
+          "nullable": true
+        },
+        "hook": {
+          "type": "string",
+          "description": "The opening it tests",
+          "example": "Three nights. That is all it took.",
+          "nullable": true
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Created",
+          "example": "2026-10-26T09:30:00.000Z",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "status",
+        "label",
+        "hook",
+        "createdAt"
+      ]
+    },
+    "RunHookIdeaDto": {
+      "type": "object",
+      "properties": {
+        "overlay": {
+          "type": "string",
+          "description": "First shot on-screen text (\"\" when the video has none)",
+          "example": "Three nights. That is all it took."
+        },
+        "line": {
+          "type": "string",
+          "description": "First spoken line (\"\" when the video has no voice)",
+          "example": "I slept through the night for the first time in a year."
+        },
+        "firstShot": {
+          "type": "string",
+          "description": "A different first picture, described (used only when redrawing the first shot)",
+          "example": "Close-up of an alarm clock showing 7:02, sunlight on the pillow"
+        },
+        "angle": {
+          "type": "string",
+          "description": "The angle it tries",
+          "example": "before/after"
+        }
+      },
+      "required": [
+        "overlay",
+        "line",
+        "firstShot",
+        "angle"
+      ]
+    },
+    "RunVariantsResponseDto": {
+      "type": "object",
+      "properties": {
+        "variants": {
+          "type": "array",
+          "description": "Runs of the test, ordered by label. Empty when the run is not in a test yet.",
+          "items": {
+            "$ref": "#/components/schemas/RunVariantDto"
+          }
+        },
+        "hook": {
+          "type": "object",
+          "description": "The opening as it stands",
+          "properties": {
+            "overlay": {
+              "type": "string",
+              "description": "First shot on-screen text",
+              "example": "This fixed my nights"
+            },
+            "line": {
+              "type": "string",
+              "description": "First spoken line (first non-empty voice line)",
+              "example": "I tried everything before this."
+            },
+            "firstShot": {
+              "type": "string",
+              "description": "First shot frame subject (or frame prompt)",
+              "example": "A woman holding the bottle in bed"
+            },
+            "segmentId": {
+              "type": "string",
+              "description": "First segment id; null when the run has no shots",
+              "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c",
+              "format": "uuid",
+              "nullable": true
+            },
+            "voiced": {
+              "type": "boolean",
+              "description": "True when the run has voice lines",
+              "example": true
+            }
+          },
+          "required": [
+            "overlay",
+            "line",
+            "firstShot",
+            "segmentId",
+            "voiced"
+          ]
+        },
+        "redrawCost": {
+          "type": "number",
+          "description": "Cost of a variant that redraws the first shot: (frames × image price + clip length × video price per second) × markup; 0 when the run has no shots. Reused openings cost 0.",
+          "example": 0.86
+        },
+        "max": {
+          "type": "integer",
+          "description": "Most variants per request (and most hook ideas)",
+          "example": 5
+        }
+      },
+      "required": [
+        "variants",
+        "hook",
+        "redrawCost",
+        "max"
+      ]
+    },
+    "RunVariantsRequestDto": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "description": "suggest = opening ideas only; create = make the variant runs",
+          "example": "create",
+          "enum": [
+            "suggest",
+            "create"
+          ]
+        },
+        "n": {
+          "type": "integer",
+          "description": "suggest: how many ideas, clamped to 1–5; default 3 (also when 0 or not a number)",
+          "example": 3,
+          "minimum": 1,
+          "maximum": 5
+        },
+        "variants": {
+          "type": "array",
+          "description": "create: the openings. Entries with all three fields empty are dropped; at most 5 are made (and labels stop at J).",
+          "items": {
+            "type": "object",
+            "properties": {
+              "overlay": {
+                "type": "string",
+                "description": "New first-shot on-screen text; cut to 200 characters",
+                "example": "Three nights. That is all it took.",
+                "maxLength": 200
+              },
+              "line": {
+                "type": "string",
+                "description": "New first spoken line; cut to 400 characters. Read again by the voice service when the run has voice lines.",
+                "example": "I slept through the night for the first time in a year.",
+                "maxLength": 400
+              },
+              "redrawFirstShot": {
+                "type": "string",
+                "description": "Redraw the first shot from this description; cut to 600 characters. The variant then stops at the frame review.",
+                "example": "Close-up of an alarm clock showing 7:02",
+                "maxLength": 600
+              }
+            }
+          }
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    "RunVariantsSuggestResponseDto": {
+      "type": "object",
+      "properties": {
+        "hooks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/RunHookIdeaDto"
+          },
+          "description": "Ideas, each a different angle"
+        }
+      },
+      "required": [
+        "hooks"
+      ]
+    },
+    "RunVariantsCreateResponseDto": {
+      "type": "object",
+      "properties": {
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "description": "New run ids",
+          "example": [
+            "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c"
+          ]
+        },
+        "variants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/RunVariantDto"
+          },
+          "description": "Every run of the test after the change"
+        }
+      },
+      "required": [
+        "ids",
+        "variants"
+      ]
+    },
+    "RunVoiceUpdateRequestDto": {
+      "type": "object",
+      "properties": {
+        "lines": {
+          "type": "array",
+          "description": "Edited lines by index into the run's voiceLines. Unlisted lines keep their text. Text is cut to 400 characters.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "index": {
+                "type": "integer",
+                "description": "Line index (0-based)",
+                "example": 0
+              },
+              "text": {
+                "type": "string",
+                "description": "New text",
+                "example": "This fixed my nights."
+              }
+            },
+            "required": [
+              "index",
+              "text"
+            ]
+          }
+        },
+        "voiceId": {
+          "type": "string",
+          "description": "Another catalogue voice; default the voice that read the lines (voiceLinesVoiceId)",
+          "example": "ugc-brielle"
+        }
+      }
+    },
+    "RunVoiceUpdateResponseDto": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "description": "Always true",
+          "example": true,
+          "enum": [
+            true
+          ]
+        },
+        "audioUrl": {
+          "type": "string",
+          "description": "The new soundtrack",
+          "example": "/generated/m1n2b3v4c5x6z7l8k9j0h1g2.mp3"
+        },
+        "transcriptError": {
+          "type": "string",
+          "description": "Why the new sound could not be transcribed; null when it was",
+          "example": null,
+          "nullable": true
+        }
+      },
+      "required": [
+        "ok",
+        "audioUrl",
+        "transcriptError"
+      ]
+    }
+  }
+}

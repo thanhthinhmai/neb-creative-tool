@@ -1,0 +1,713 @@
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import Anthropic from '@anthropic-ai/sdk';
+import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
+import { z } from 'zod';
+import { localPath, readAsDataUri } from '../storage';
+import { run as ffmpeg } from '../render/ffmpeg';
+import {
+  ClonePlanModel,
+  ReferenceAnalysis,
+  type ClonePlan,
+  type SocialPhoto,
+} from './schema';
+import type { DetectedShot } from './video';
+import { claudeCodeStructured, viaClaudeCode } from '../claudeCode/structured';
+import { anthropicClient } from '../anthropic';
+
+/**
+ * The two Claude calls behind Social.
+ *
+ *   analyzeReference  first and last frames of each reference shot -> what each
+ *                     shot is, what moves in it, which parts of the product it
+ *                     shows, where its text sits.
+ *   planClone         that analysis + OUR product photos -> the same video for
+ *                     our product: per shot, what in the frame becomes what of
+ *                     ours and which of our photos the image model gets; and the
+ *                     checklist of photos still missing.
+ *
+ * Both see images, so both run on the full model with adaptive thinking, and
+ * both are streamed (finalMessage) for the same timeout reason as the planner.
+ */
+
+const MODEL = 'claude-opus-5';
+
+function client(): Anthropic {
+  return anthropicClient();
+}
+
+export const isMock = () => (process.env.PLANNER ?? '') === 'mock';
+
+export async function imageBlock(url: string): Promise<Anthropic.ImageBlockParam> {
+  // ChatGPT-direct frames are ~3.5 MB PNGs: eight of them broke the 32 MB
+  // request limit (saving a template). Claude sees at most ~1568 px anyway.
+  const file = localPath(url);
+  if (file && ((await stat(file).catch(() => null))?.size ?? 0) > 1_500_000) {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'img-block-'));
+    try {
+      const to = path.join(dir, 'i.jpg');
+      await ffmpeg(['-i', file, '-vf', "scale='min(1568,iw)':-2:flags=lanczos", '-frames:v', '1', '-q:v', '2', to]);
+      return { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: (await readFile(to)).toString('base64') } };
+    } finally {
+      await rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+  const uri = await readAsDataUri(url);
+  if (!uri) throw new Error(`cannot read image ${url}`);
+  const [, mime, data] = /^data:([^;]+);base64,([\s\S]*)$/.exec(uri)!;
+  return {
+    type: 'image',
+    source: { type: 'base64', media_type: mime as 'image/jpeg' | 'image/png' | 'image/webp', data },
+  };
+}
+
+/**
+ * A product photo cut into four overlapping zoomed quarters, so the frame
+ * check can read lettering a catalogue shot shows at a hundred pixels.
+ */
+export async function photoQuarters(url: string): Promise<Anthropic.ImageBlockParam[]> {
+  const file = localPath(url);
+  if (!file) return [];
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'qc-quarters-'));
+  try {
+    const out: Anthropic.ImageBlockParam[] = [];
+    for (const [x, y] of [[0, 0], [0.45, 0], [0, 0.45], [0.45, 0.45]]) {
+      const to = path.join(dir, `q${x}${y}.jpg`);
+      await ffmpeg(['-i', file, '-vf', `crop=iw*0.55:ih*0.55:iw*${x}:ih*${y},scale=1024:-2:flags=lanczos`, '-frames:v', '1', '-q:v', '3', to]);
+      out.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: (await readFile(to)).toString('base64') } });
+    }
+    return out;
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/** A shot's first and last frames; the middle still on projects analysed before both were kept. */
+async function shotFrames(s: DetectedShot): Promise<Anthropic.Beta.BetaContentBlockParam[]> {
+  if (s.firstFrameUrl && s.lastFrameUrl) {
+    return [
+      { type: 'text', text: 'First frame:' },
+      await imageBlock(s.firstFrameUrl),
+      { type: 'text', text: 'Last frame:' },
+      await imageBlock(s.lastFrameUrl),
+    ];
+  }
+  return [await imageBlock(s.keyframeUrl)];
+}
+
+/**
+ * The nearest allowed value for one the model invented: the same words in
+ * another spelling ("Product-Detail"), else the option sharing the most words
+ * with it ("product_closeup" → product_detail), else the first option.
+ */
+function nearestOption(value: unknown, options: readonly string[]): string {
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+  const v = norm(String(value ?? ''));
+  const exact = options.find((o) => norm(o) === v);
+  if (exact) return exact;
+  const words = new Set(v.split('_').filter(Boolean));
+  let best = options[0];
+  let score = 0;
+  for (const o of options) {
+    const s = norm(o)
+      .split('_')
+      .filter((w) => words.has(w) || [...words].some((x) => x.startsWith(w) || w.startsWith(x))).length;
+    if (s > score) [best, score] = [o, s];
+  }
+  return best;
+}
+
+/**
+ * zodOutputFormat, but a value outside an enum is moved to the nearest
+ * allowed one instead of failing the whole analysis.
+ *
+ * Structured output keeps the primary model to the schema; a server-side
+ * fallback model may not — one answered a shot "kind" outside the five
+ * allowed, and minutes of analysis were thrown away over one word. Anything
+ * else that does not fit (a missing field, a wrong type) still fails.
+ */
+function lenientFormat(schema: Parameters<typeof zodOutputFormat>[0]) {
+  const strict = zodOutputFormat(schema);
+  return {
+    ...strict,
+    parse: (content: string) => {
+      let data: unknown;
+      try {
+        data = JSON.parse(content);
+      } catch {
+        return strict.parse(content); // its own message for broken JSON
+      }
+      for (let pass = 0; pass < 50; pass++) {
+        const result = schema.safeParse(data);
+        if (result.success) return result.data;
+        const fixable = result.error.issues.filter(
+          (i): i is typeof i & { values: unknown[] } => i.code === 'invalid_value' && Array.isArray((i as { values?: unknown }).values),
+        );
+        if (!fixable.length || fixable.length < result.error.issues.length) break;
+        for (const issue of fixable) {
+          const parent = issue.path.slice(0, -1).reduce<unknown>((o, k) => (o as Record<PropertyKey, unknown>)?.[k as PropertyKey], data);
+          const key = issue.path[issue.path.length - 1] as PropertyKey;
+          if (!parent || typeof parent !== 'object') continue;
+          const was = (parent as Record<PropertyKey, unknown>)[key];
+          const now = nearestOption(was, issue.values.map(String));
+          console.warn(`[social] ${issue.path.join('.')}: "${String(was)}" is not an option; using "${now}"`);
+          (parent as Record<PropertyKey, unknown>)[key] = now;
+        }
+      }
+      return strict.parse(content); // the strict parser's message for what is left
+    },
+  };
+}
+
+/**
+ * One structured call. Server-side fallbacks are on: if the primary model
+ * declines (a safety classifier false positive on a fashion photo, say), the
+ * API retries on a fallback model inside the same request instead of the whole
+ * analysis coming back empty.
+ */
+export async function structured<T>(args: {
+  system: string;
+  content: Anthropic.Beta.BetaContentBlockParam[];
+  format: Parameters<typeof zodOutputFormat>[0];
+}): Promise<T> {
+  if (await viaClaudeCode()) {
+    const { parsed } = await claudeCodeStructured<T>({
+      model: MODEL,
+      system: args.system,
+      content: args.content,
+      format: lenientFormat(args.format) as { schema: Record<string, unknown>; parse: (c: string) => T },
+    });
+    return parsed;
+  }
+  const response = await client()
+    .beta.messages.stream({
+      model: MODEL,
+      max_tokens: 32000,
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: 'default',
+      thinking: { type: 'adaptive' },
+      output_config: { effort: 'high', format: lenientFormat(args.format) },
+      system: args.system,
+      messages: [{ role: 'user', content: args.content }],
+    })
+    .finalMessage();
+  if (response.stop_reason === 'refusal') {
+    throw new Error('The model declined to analyse this content.');
+  }
+  const parsed = (response as unknown as { parsed_output?: T }).parsed_output;
+  if (!parsed) throw new Error('The analysis came back without a parseable result.');
+  return parsed;
+}
+
+// ── 1. The reference video ───────────────────────────────────────────────────
+
+const ANALYZE_SYSTEM = `
+You break short-form social video ads down shot by shot, so that each shot can
+be reproduced exactly with a different product. You receive the first and last
+frame of every shot, with its timing.
+
+For each shot describe what is actually in the frames — framing, subject, set,
+hands, props — and what changes between the first and the last frame (the
+product turning, a hand moving in, the camera drifting). Judge the AMOUNT of
+motion soberly: compare the two frames; when they are nearly the same, the shot
+is still or subtle, and its action says so. A camera is still unless it
+clearly pans, pushes, tilts or follows. List every part of the product the shot
+shows (front, back lettering, a sleeve patch close-up, cuff trim, collar...).
+Copy any overlaid on-screen text verbatim, emoji and accents included, and
+measure it: where the line's centre sits and how tall a capital letter is, as
+fractions of the frame height. Return exactly one entry per shot, using the
+indexes given.
+`.trim();
+
+export async function analyzeReference(shots: DetectedShot[]): Promise<ReferenceAnalysis> {
+  if (isMock()) return mockAnalysis(shots);
+  const content: Anthropic.Beta.BetaContentBlockParam[] = [];
+  for (const s of shots) {
+    content.push({
+      type: 'text',
+      text: `Shot ${s.index}: ${s.startS.toFixed(2)}s–${s.endS.toFixed(2)}s (${(s.endS - s.startS).toFixed(2)}s)`,
+    });
+    content.push(...(await shotFrames(s)));
+  }
+  content.push({ type: 'text', text: 'Analyse the video shot by shot.' });
+  const result = await structured<ReferenceAnalysis>({ system: ANALYZE_SYSTEM, content, format: ReferenceAnalysis });
+  return { ...result, shots: shots.map((s) => result.shots.find((r) => r.index === s.index) ?? mockShot(s.index)) };
+}
+
+// ── 2. The same video, for our product ───────────────────────────────────────
+
+const PLAN_SYSTEM = `
+You turn a reference social video ad into the SAME video for a different
+product: identical shots, framing, set, hands, props, lighting, motion and
+timing, with only the product changed.
+
+FABRIC AND CUT are the product's, never the reference's. Describe our
+product's fabric as its photos show it (smooth matte polyester, a sheen,
+mesh with visible holes, piqué…) and its cut (body length against width, how
+long the sleeves are and where they end, collar, placket, hem shape). Do not
+write "mesh", "perforated" or a texture you see on the reference product: a
+smooth white jersey was drawn as perforated mesh in every shot because the plan
+said "white mesh". A jersey's proportions follow its photo — a long slim body
+was drawn short and boxy when the words did not say it. You see the reference shots (first and
+last frame) with their analysis, and OUR product photos, numbered from 0.
+
+How each shot is made: an image model draws the shot's first frame from
+your framePrompt, with the two of our photos you pick for the shot
+(photoIndex, then detailPhotoIndex) attached as references for the product.
+It never sees the reference video, so the scene — camera, set, light, hands —
+must be entirely in the words; the photos carry the product's exact look. A
+video model then animates that frame from your motionPrompt, for about the
+shot's own length. (A second route redraws the reference frame itself with
+our photos, following swap; write swap too.)
+
+1. photos: say which view each of our photos is and describe its distinctive
+   details precisely (colours, lettering, numbers, patches, trims, logos).
+2. product: one paragraph describing our product precisely — every prompt uses it.
+3. checklist: one entry per part of the product the reference shows (front,
+   back lettering, each patch, cuff trim, collar, tags...). Say which shots
+   show it and which of our photos covers it. When none does, say how to shoot
+   it: angle, distance, light, plain background, sharp focus. When our product
+   has no such part (no sleeve patch, say), name what stands in for it.
+4. shots, one per reference shot, in order:
+   - method "replicate" for every shot that shows the product; "text" only for
+     a frame that is mostly words with no product. Do not use "photo" or "ai".
+   - photoIndex: our photo that best shows what the shot shows — the image
+     model copies the product from it, so pick the view the shot shows.
+     detailPhotoIndex: a second photo for a detail the shot shows close (a
+     patch, the back lettering); null if none.
+   - swap: precisely what in the reference frame becomes what of ours ("the
+     cream Dodgers jersey becomes our jersey: ...; the sugar-skull sleeve patch
+     becomes our ... patch"). Only what changes — everything else is kept
+     automatically. You may name the reference brand as the thing to replace;
+     nothing of it may remain.
+   - framePrompt: the picture prompt for the shot's FIRST frame, complete on its
+     own, 90-160 words: the shot type and lens feel, the camera angle and how
+     the product is framed and cropped (where it sits in the frame, how much
+     of it shows), the set and background, the light and colour, the props,
+     and the hands (whose, where, doing what) exactly as in the reference's
+     first frame — then OUR product in that place: say it is the product in
+     the reference photos, and still name its key details (colours, every
+     lettering and number spelled out in quotes, patches, trims, logos and
+     where each sits) so the right side and parts show. Photorealistic, in
+     the FORMAT given (vertical 9:16 unless stated). End with: no on-screen text, captions or watermarks.
+     Never mention the reference brand, its team, names or numbers.
+   - useEndFrame: true when the last frame differs from the first (the product
+     turns, a hand enters, the framing changes); false when it barely moves.
+   - motionPrompt: for the video model, which starts from that first frame and
+     already sees it: describe ONLY what moves, in order and in time across
+     the shot ("over the first second… then…"), exactly as in the reference
+     and NO MORE: match its motionAmount — for a still or subtle shot, say
+     that almost nothing moves and name the one small movement. Say where the
+     movement ends (e.g. the jersey settles showing its back: cream 'ALTUVE'
+     over '27'), so a view the first frame does not show is drawn right.
+     Never add a camera move the reference does not have; when its camera is
+     still, say "static camera". Two to four sentences. Nobody talks.
+   - sameSetAs: when this shot is filmed in the same place as an EARLIER shot
+     (same background, surface, props and light — closer or from another
+     angle counts), that shot's refIndex; null when it is the first shot in
+     its place. Each frame is drawn separately, so without this two shots on
+     one table come back on two different tables. Write the set the same way
+     in both framePrompts.
+   - hasPerson: true only when a face is visible.
+   - overlayText: the reference's on-screen text rewritten for our product with
+     the same structure and length ("Dodgers Día de los Muertos Jersey" ->
+     "<our team> Día de los Muertos Jersey"), keeping every accent and the
+     spelling of words carried over; empty when the shot has none. No emoji
+     (they cannot be rendered). overlayPosition and overlaySize as in the
+     reference.
+   - advice: empty, unless the shot cannot be copied as it is with our photos
+     or product; then say what to do about it (which photo to take, or what
+     stands in for a part our product does not have).
+`.trim();
+
+export async function planClone(args: {
+  analysis: ReferenceAnalysis;
+  shots: DetectedShot[];
+  photos: SocialPhoto[];
+  productName: string;
+  brief?: string | null;
+  /** Our video's format: the frames are drawn in it (a 1:1 or 16:9 clone told "vertical" got conflicting framing). */
+  aspectRatio?: string;
+}): Promise<ClonePlan> {
+  if (isMock()) return mockPlan(args);
+  const format = args.aspectRatio === '1:1' ? 'square 1:1' : args.aspectRatio === '16:9' ? 'horizontal 16:9' : 'vertical 9:16';
+  const content: Anthropic.Beta.BetaContentBlockParam[] = [
+    {
+      type: 'text',
+      text: `PRODUCT: ${args.productName}\n${args.brief ? `BRIEF: ${args.brief}\n` : ''}FORMAT: ${format} — every framePrompt describes a ${format} frame.\n`,
+    },
+    { type: 'text', text: 'OUR PRODUCT PHOTOS:' },
+  ];
+  for (const [i, p] of args.photos.entries()) {
+    content.push({ type: 'text', text: `Photo ${i}` });
+    content.push(await imageBlock(p.url));
+  }
+  content.push({
+    type: 'text',
+    text: `REFERENCE VIDEO ANALYSIS:\n${JSON.stringify({ ...args.analysis, shots: undefined })}\n\nREFERENCE SHOTS:`,
+  });
+  for (const s of args.shots) {
+    const a = args.analysis.shots.find((x) => x.index === s.index);
+    content.push({
+      type: 'text',
+      text: `Shot ${s.index} (${(s.endS - s.startS).toFixed(2)}s): ${JSON.stringify(a ?? {})}`,
+    });
+    content.push(...(await shotFrames(s)));
+  }
+  content.push({ type: 'text', text: 'Plan the same video for our product: one entry per reference shot, in order.' });
+  const plan = await structured<ClonePlanModel>({ system: PLAN_SYSTEM, content, format: ClonePlanModel });
+  return normalisePlan(plan, args.shots, args.photos.length);
+}
+
+/** Structured output guarantees shape, not sense: fix what the pipeline relies on. */
+export function normalisePlan(
+  plan: Omit<ClonePlanModel, 'shots'> & { shots: (Omit<ClonePlanModel['shots'][number], 'sameSetAs'> & { sameSetAs?: number | null })[] },
+  shots: DetectedShot[],
+  photoCount: number,
+): ClonePlan {
+  const validPhoto = (i: number | null) => (i !== null && i >= 0 && i < photoCount ? i : null);
+  const byRef = new Map(plan.shots.map((s) => [s.refIndex, s]));
+  return {
+    ...plan,
+    extraScenes: [],
+    checklist: plan.checklist.map((c) => ({ ...c, photoIndex: validPhoto(c.photoIndex) })),
+    shots: shots.map((ref) => {
+      const s = byRef.get(ref.index) ?? {
+        ...mockSpec(ref.index, photoCount),
+        refIndex: ref.index,
+        note: 'Not planned by the model; defaulted.',
+        advice: '',
+      };
+      const photoIndex = validPhoto(s.photoIndex);
+      const detailPhotoIndex = validPhoto(s.detailPhotoIndex);
+      // A photo shot with no usable photo cannot be built; nor can a copy with
+      // no photo of our product to put in it.
+      const method =
+        (s.method === 'photo' || s.method === 'replicate') && photoIndex === null ? 'ai' : s.method;
+      return {
+        ...s,
+        suggestions: [],
+        refIndex: ref.index,
+        method,
+        photoIndex,
+        detailPhotoIndex: detailPhotoIndex === photoIndex ? null : detailPhotoIndex,
+        // Only an earlier shot can lend its set: its frame must exist first.
+        sameSetAs: s.sameSetAs != null && s.sameSetAs < ref.index && shots.some((x) => x.index === s.sameSetAs) ? s.sameSetAs : null,
+      };
+    }),
+  };
+}
+
+// ── Mocks (PLANNER=mock) ─────────────────────────────────────────────────────
+
+function mockShot(index: number): ReferenceAnalysis['shots'][number] {
+  const kinds = ['product_detail', 'worn', 'product_full', 'text_card'] as const;
+  const kind = kinds[index % kinds.length];
+  return {
+    index,
+    kind,
+    subject: `mock subject for shot ${index}`,
+    framing: kind === 'product_detail' ? 'close-up' : 'medium',
+    cameraMove: 'push-in',
+    action: 'A hand smooths the fabric.',
+    motionAmount: index === 2 ? 'moderate' : 'subtle',
+    cameraStill: index !== 2,
+    productDetails: kind === 'text_card' ? [] : ['front, full garment'],
+    // Shot 0 carries a small caption near the top, as social reels do; the text
+    // card a large one in the middle.
+    onScreenText: kind === 'text_card' ? 'MOCK TEXT' : index === 0 ? 'Mock hook' : '',
+    textPosition: kind === 'text_card' ? 'middle' : index === 0 ? 'top' : null,
+    textSize: kind === 'text_card' ? 'large' : index === 0 ? 'small' : null,
+    textY: kind === 'text_card' ? 0.5 : index === 0 ? 0.115 : null,
+    textHeight: kind === 'text_card' ? 0.06 : index === 0 ? 0.021 : null,
+    purpose: index === 0 ? 'hook' : 'detail',
+    viewNeeded: kind === 'worn' ? 'worn' : kind === 'text_card' ? null : index % 2 ? 'back' : 'front',
+  };
+}
+
+function mockAnalysis(shots: DetectedShot[]): ReferenceAnalysis {
+  return {
+    summary: 'Mock analysis of a product reel.',
+    pacing: 'fast cuts',
+    look: 'bright studio',
+    musicMood: 'upbeat',
+    shots: shots.map((s) => mockShot(s.index)),
+  };
+}
+
+/** Shots 0 and 2 copy the reference, 1 is a photo move, 3 a text card — every path once. */
+function mockSpec(i: number, photoCount: number) {
+  const kind = i % 4;
+  const method = (kind === 3 ? 'text' : kind === 1 ? 'photo' : 'replicate') as 'replicate' | 'photo' | 'ai' | 'text';
+  return {
+    method: photoCount || method === 'text' ? method : ('ai' as const),
+    photoIndex: kind === 3 || !photoCount ? null : i % photoCount,
+    detailPhotoIndex: kind === 0 && photoCount > 1 ? 1 : null,
+    swap: kind === 0 || kind === 2 ? 'The reference garment becomes our garment.' : '',
+    useEndFrame: kind === 2,
+    photoMove: (['push-in', 'pan-left', 'pull-out'] as const)[i % 3],
+    framePrompt: kind === 0 || kind === 2 ? 'Close-up photo of our mock jersey on a wooden table, hands at the right, warm light. No on-screen text.' : '',
+    motionPrompt: kind === 0 || kind === 2 ? 'A hand smooths the fabric.' : '',
+    hasPerson: false,
+    overlayText: kind === 3 ? 'NEW DROP' : kind === 0 ? 'Our Jersey' : '',
+    overlayPosition: (kind === 0 ? 'top' : 'middle') as 'top' | 'middle' | 'bottom',
+    overlaySize: (kind === 0 ? 'small' : 'large') as 'small' | 'medium' | 'large',
+  };
+}
+
+function mockPlan(args: { shots: DetectedShot[]; photos: SocialPhoto[] }): ClonePlan {
+  const n = args.photos.length;
+  const plan = normalisePlan(
+    {
+      photos: args.photos.map((_, index) => ({ index, view: index === 0 ? 'front' : 'detail', description: `mock photo ${index}` })),
+      product: 'A mock jersey.',
+      checklist: [
+        { need: 'Front, full garment', forShots: [0], photoIndex: n > 0 ? 0 : null, tip: '' },
+        { need: 'Back, name and number', forShots: [1], photoIndex: null, tip: 'Hang it, shoot the back straight on.' },
+      ],
+      character: null,
+      shots: args.shots.map((s) => ({
+        ...mockSpec(s.index, n),
+        refIndex: s.index,
+        note: 'mock mapping',
+        advice: s.index === 1 ? 'mock: no back photo' : '',
+      })),
+    },
+    args.shots,
+    n,
+  );
+  // Claude no longer writes these; plans made before still carry them, so the
+  // page and the run builder still handle them, and the mock exercises both.
+  return {
+    ...plan,
+    shots: plan.shots.map((s) =>
+      s.refIndex === 1
+        ? { ...s, suggestions: [{ ...mockSpec(0, n), label: 'Copy the reference instead', reason: 'mock: no back photo' }] }
+        : s,
+    ),
+    extraScenes: [{ ...mockSpec(2, n), label: 'Flat lay', reason: 'mock extra', afterRefIndex: 0 }],
+  };
+}
+
+// ── 4. Templates: views out of a finished run, and adapted to a new product ──
+
+const ViewsModel = z.object({
+  shots: z.array(z.object({ index: z.number().int(), view: z.string(), endView: z.string().nullable() })),
+});
+
+const VIEWS_SYSTEM = `
+Each shot of a finished video has the instruction an image model was given to
+draw its frame, and the frame it drew. Write, for each shot, a SHORT
+description (one or two sentences, at most ~60 words) of what of the product
+that frame shows and must show: which side faces the camera (front / back /
+a sleeve close-up / a detail), the graphics, numbers, names, patches visible in
+it and on which side of the image they sit, and how the lettering is made
+(stitched twill or heat-pressed) when the instruction says. Nothing about
+camera, framing, set, lighting or hands — that comes from the reference frame.
+Do the same for the end frame when a shot has one (endView), else null.
+`.trim();
+
+export async function viewsFromRun(shots: { index: number; instruction: string; endInstruction: string | null; frameUrl: string | null; endFrameUrl: string | null }[]): Promise<{ index: number; view: string; endView: string | null }[]> {
+  if (isMock()) return shots.map((s) => ({ index: s.index, view: s.instruction.slice(0, 300), endView: s.endInstruction ? s.endInstruction.slice(0, 300) : null }));
+  const content: Anthropic.Beta.BetaContentBlockParam[] = [];
+  for (const s of shots) {
+    content.push({ type: 'text', text: `Shot ${s.index}\nInstruction: ${s.instruction}${s.endInstruction ? `\nEnd-frame instruction: ${s.endInstruction}` : ''}` });
+    if (s.frameUrl) content.push({ type: 'text', text: 'Frame drawn:' }, await imageBlock(s.frameUrl));
+    if (s.endFrameUrl) content.push({ type: 'text', text: 'End frame drawn:' }, await imageBlock(s.endFrameUrl));
+  }
+  const out = await structured<z.infer<typeof ViewsModel>>({ system: VIEWS_SYSTEM, content, format: ViewsModel });
+  return shots.map((s) => {
+    const v = out.shots.find((x) => x.index === s.index);
+    return { index: s.index, view: v?.view ?? s.instruction, endView: s.endInstruction ? (v?.endView ?? s.endInstruction) : null };
+  });
+}
+
+export const AdaptedTemplate = z.object({
+  product: z.string().describe('Our product as seen in the photos, in detail: type, colours, fabric, every graphic and where it sits, how lettering is made, trims, what it does NOT have.'),
+  shots: z.array(
+    z.object({
+      index: z.number().int(),
+      view: z.string(),
+      endView: z.string().nullable(),
+      motion: z.string(),
+      overlayText: z.string().nullable(),
+      photos: z.array(z.number().int()).describe('Indexes of the 1–2 NEW PRODUCT PHOTOS that show this shot\'s view (and endView) best, best first.'),
+      framing: z.string().nullable().describe('The framing rewritten for where the new product has this part, or null to keep the recipe framing.'),
+      endFraming: z.string().nullable().describe('The same for the end frame, or null.'),
+    }),
+  ),
+});
+export type AdaptedTemplateT = z.infer<typeof AdaptedTemplate>;
+
+const ADAPT_SYSTEM = `
+You adapt a proven video recipe to a new product. The recipe was made and
+approved for an EXAMPLE product. Each shot has:
+  view     a short description of what of the product its frame shows
+  endView  the same for its end frame, or null
+  motion   how the video model animates it
+  overlayText  its on-screen text, or null
+
+Rewrite ONLY what describes the product: name, team or brand, colours, fabric,
+numbers, names, lettering and how it is made (stitched twill vs heat-pressed),
+patches and on which side or part they sit, trims, buttons or none, collar,
+logos. Describe the NEW product exactly as its photos show it, and remove any
+detail of the example product the new one does not have. Stated attributes and
+the brief win over what you would guess from the photos.
+
+Names and numbers: say each one's font as the zoomed photos show it — plain
+block, script, or an ornate special-edition font (decorative cut lines, inner
+shading) — and its outline, for the front and the back separately (they can
+differ). "34 outlined in red" let the image model draw a plain number where
+the jersey's is ornate. Say "no outline" when there is none.
+
+view / endView: keep them as short as they are (at most ~60 words), the same
+side of the product (front / back / sleeve / detail) and the same convention
+for sides ("at the LEFT side of the image"), re-derived from the new photos. A
+close-up of a part the new product has elsewhere (a sleeve patch that is a
+chest patch on the new product) describes that part where the new product has
+it. Nothing about camera, framing, set or hands.
+
+motion: keep EVERYTHING word for word — camera moves and amounts, timing,
+speed, what the hands do and where, what must not happen — swapping only
+product words.
+Never write a person's name in motion — not the player's name on a jersey
+("VALENZUELA"), not a team legend: the video model refuses prompts that name
+prominent people. Say "the name and number on the back" instead.
+
+overlayText: keep its wording, structure, language and emoji, swapping only
+product, team or brand names. Null stays null.
+
+framing / endFraming: the recipe's description of the reference frame's
+composition, which the image model must keep. Return null (keep it) unless
+the view you wrote moves to another part of the product than the framing
+names — the recipe close-up of a sleeve patch, when the new product has its
+patch on the chest. Then rewrite the framing for that part: the same camera
+distance, angle, sizes and positions in percent, the same hands and
+background, only the part of the product named and what lies around it
+(chest instead of sleeve, collar instead of cuff band). Never leave the
+example product's part in it: a framing that says "sleeve" with a view that
+says "chest" made the image model draw the patch on the sleeve. The motion
+must then touch the same part.
+
+photos: the image model redraws each frame with the design copied from at
+most two of the new product photos, and copies best from a photo of the same
+side. Pick the 1–2 photos (indexes) that show most clearly what this shot's
+view shows — the back photo for a back view, a close-up of the patch for a
+patch close-up, the whole front for a whole-front shot (framing tells how much
+of the product is in frame). A shot with an endView of another side gets one
+photo of each side, the start side first. Best first; leave out photos of
+other sides.
+
+Return one entry per recipe shot, same indexes, same order.
+`.trim();
+
+export async function adaptTemplate(args: {
+  exampleProduct: string;
+  /** framing: the recipe's composition; rewritten only when the view moves to another part (null = keep). */
+  shots: { index: number; view: string; endView: string | null; motion: string; overlayText: string | null; framing?: string | null; endFraming?: string | null }[];
+  productName: string;
+  brief?: string | null;
+  attributes?: string | null;
+  photos: string[];
+}): Promise<AdaptedTemplateT> {
+  // Without a usable answer, the first two photos, as before photos were picked per shot.
+  const firstTwo = args.photos.slice(0, 2).map((_, i) => i);
+  const unchanged = (s: (typeof args.shots)[number]) => ({
+    index: s.index,
+    view: s.view,
+    endView: s.endView,
+    motion: s.motion,
+    overlayText: s.overlayText,
+    photos: firstTwo,
+    framing: null,
+    endFraming: null,
+  });
+  if (isMock()) {
+    return { product: `${args.productName}${args.brief ? ` — ${args.brief}` : ''}`, shots: args.shots.map(unchanged) };
+  }
+  const content: Anthropic.Beta.BetaContentBlockParam[] = [
+    {
+      type: 'text',
+      text:
+        `NEW PRODUCT: ${args.productName}\n` +
+        (args.attributes ? `STATED ATTRIBUTES: ${args.attributes}\n` : '') +
+        (args.brief ? `BRIEF: ${args.brief}\n` : '') +
+        'NEW PRODUCT PHOTOS:',
+    },
+  ];
+  for (const [i, url] of args.photos.entries()) {
+    content.push({ type: 'text', text: `Photo ${i}` });
+    content.push(await imageBlock(url));
+  }
+  for (const [i, url] of args.photos.slice(0, 2).entries()) {
+    const quarters = await photoQuarters(url).catch(() => []);
+    if (quarters.length) content.push({ type: 'text', text: `Photo ${i} zoomed (quarters, for small lettering):` }, ...quarters);
+  }
+  content.push({ type: 'text', text: `EXAMPLE PRODUCT the recipe was written for:\n${args.exampleProduct}\n\nRECIPE:\n${JSON.stringify(args.shots, null, 1)}` });
+  const out = await structured<AdaptedTemplateT>({ system: ADAPT_SYSTEM, content, format: AdaptedTemplate });
+  return {
+    product: out.product,
+    shots: args.shots.map((s) => {
+      const a = out.shots.find((x) => x.index === s.index);
+      if (!a) return unchanged(s);
+      const picked = [...new Set(a.photos ?? [])].filter((i) => i >= 0 && i < args.photos.length).slice(0, 2);
+      return {
+        ...a,
+        index: s.index,
+        endView: s.endView ? a.endView ?? s.endView : null,
+        photos: picked.length ? picked : firstTwo,
+        framing: s.framing ? a.framing?.trim() || null : null,
+        endFraming: s.endFraming ? a.endFraming?.trim() || null : null,
+      };
+    }),
+  };
+}
+
+const FramingModel = z.object({ shots: z.array(z.object({ index: z.number().int(), framing: z.string(), endFraming: z.string().nullable() })) });
+
+const FRAMING_SYSTEM = `
+For each reference frame, describe its composition in one or two plain
+sentences an image model can follow to frame a new photo identically: how much
+of the product is in frame and where it starts and ends (e.g. "the whole jersey
+from the hanger hook just below the rail at the top to its curved hem near the
+bottom edge, about 80% of the frame width"), where the hands and arms are, and
+the camera angle. Use fractions or percentages of the frame. Nothing about the
+product's design, colours or text. Same for an end frame when given, else null.
+`.trim();
+
+/** The composition of each template shot's reference frame (and end frame), in words. */
+export async function framingOfFrames(shots: { index: number; frameUrl: string; endFrameUrl: string | null }[]): Promise<{ index: number; framing: string; endFraming: string | null }[]> {
+  if (isMock()) return shots.map((s) => ({ index: s.index, framing: '', endFraming: s.endFrameUrl ? '' : null }));
+  const content: Anthropic.Beta.BetaContentBlockParam[] = [];
+  for (const s of shots) {
+    content.push({ type: 'text', text: `Shot ${s.index} frame:` }, await imageBlock(s.frameUrl));
+    if (s.endFrameUrl) content.push({ type: 'text', text: `Shot ${s.index} end frame:` }, await imageBlock(s.endFrameUrl));
+  }
+  const out = await structured<z.infer<typeof FramingModel>>({ system: FRAMING_SYSTEM, content, format: FramingModel });
+  return shots.map((s) => {
+    const f = out.shots.find((x) => x.index === s.index);
+    return { index: s.index, framing: f?.framing ?? '', endFraming: s.endFrameUrl ? (f?.endFraming ?? null) : null };
+  });
+}
+
+const FramingCheck = z.object({
+  sameFraming: z.boolean().describe('true when the product in the candidate has about the same size, position and crop as in the reference (within ~10% of the frame).'),
+  note: z.string().describe('What differs, in a few words ("candidate is zoomed in: the hem and hanger are cut off").'),
+});
+
+/**
+ * Is a drawn frame framed like the reference frame it copies? The image model
+ * often zooms onto the product when asked to keep the framing; this is the
+ * check that catches it (lib/social/replica.ts reframes and asks again).
+ */
+export async function framingMatches(referenceUrl: string, candidateUrl: string): Promise<{ ok: boolean; note: string }> {
+  if (isMock()) return { ok: true, note: '' };
+  const out = await structured<z.infer<typeof FramingCheck>>({
+    system:
+      'Compare the composition of two photos of a product. Ignore the product\'s design, colours and text: judge only framing — how large the product is in the frame, where it sits, and which parts of it are visible (e.g. whether the whole garment down to its hem and its hanger are visible).',
+    content: [{ type: 'text', text: 'Reference:' }, await imageBlock(referenceUrl), { type: 'text', text: 'Candidate:' }, await imageBlock(candidateUrl)],
+    format: FramingCheck,
+  });
+  return { ok: out.sameFraming, note: out.note };
+}

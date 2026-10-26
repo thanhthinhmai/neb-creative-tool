@@ -1,0 +1,414 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import type { ImageProvider } from '../providers';
+import { run as ffmpeg, probeDuration } from '../render/ffmpeg';
+import { removeLetterbox } from '../render/letterbox';
+import { localPath, persistRemote, save } from '../storage';
+import { composeAnimationPrompt } from '../domain/compose';
+import { throwIfCancelled } from '../providers/cancel';
+import type { ClipPost } from './templateTypes';
+import type { Box } from './clipQcTypes';
+
+/**
+ * A copied shot: the reference shot, redrawn with OUR product in it.
+ *
+ * The image model gets the reference frame FIRST — the earlier references
+ * dominate, and here the composition is the thing that must not move — then
+ * our photos. The prompt says what each image is for, and what to change; the
+ * rest of the frame is kept by instruction rather than described, because a
+ * description of a set is always looser than the set.
+ *
+ * The last frame is redrawn the same way, from the reference's last frame and
+ * the same photos — NOT with the new first frame as a reference: handed that,
+ * the model copied its view, and a jersey that turns to show its back ended
+ * on its front again. The same photos are what keep it the same jersey. The
+ * video model then moves from one frame to the other. Its clip (4s at the least) is then retimed to the shot's
+ * exact length: trimming it would cut the motion off half way, before the
+ * garment had turned.
+ */
+
+export interface ReplicaShot {
+  framePrompt: string;
+  sceneUrl: string;
+  sceneEndUrl: string | null;
+  /** Our photos for this shot, best first. */
+  refUrls: string[] | null;
+  needsEndFrame: boolean;
+  /** The end frame's own instruction (a template's "its back faces the camera"); null = framePrompt. */
+  endFramePrompt?: string | null;
+  /**
+   * The portrait of the person who stands in for the reference's (the run's
+   * "talent" character, lib/queue/identity.ts). Without it a copied frame kept
+   * the reference creator's own face, hair and tattoos — a real person in our
+   * ad. Null for shots with nobody in them.
+   */
+  talentUrl?: string | null;
+}
+
+/**
+ * A copied shot squeezed more than 6× (an 8s Veo clip into a 0.7–1.3s shot)
+ * blurs its action into a jump. Its action is asked for in the first seconds
+ * of the clip and only that stretch is kept — about 3× instead of 6–11×. Set
+ * by hand on the first clones that needed it; now on every such shot.
+ */
+export function actionWindow(clipSeconds: number, shotSeconds: number, hasPerson = false): ClipPost | null {
+  if (!(shotSeconds > 0)) return null;
+  // A person's gestures, smile and steps read as fast-forward above ~1.3×: a
+  // try-on clone squeezed 2–3× looked jerky shot after shot. Their action is
+  // asked for in real time (the shot's length × 1.2) and only that is kept.
+  // Product-only shots keep the squeeze, which gives the reference's strong
+  // camera moves, unless it would pass 6×.
+  if (hasPerson) {
+    const window = Math.min(clipSeconds, Math.max(1.5, shotSeconds * REAL_TIME));
+    return window < clipSeconds - 0.05 ? { fromS: 0, toS: +window.toFixed(1), actionInWindow: true } : null;
+  }
+  if (clipSeconds / shotSeconds <= 6) return null;
+  return { fromS: 0, toS: +Math.min(clipSeconds, Math.max(2, shotSeconds * 3)).toFixed(1), actionInWindow: true };
+}
+
+/** How much faster than real time a shot with a person is played (its window ÷ its length). */
+export const REAL_TIME = 1.2;
+
+/** What the talent's portrait is for, said after the frame's own instruction. */
+export function talentInstruction(imageNumber: number): string {
+  return (
+    `The person in image 1 is replaced by the woman in image ${imageNumber}: her face, hairstyle and hair colour, ` +
+    `skin tone and build are hers, with no tattoos unless she has them — nothing of the face, hair or tattoos of the ` +
+    `person in image 1 remains. She takes exactly the pose, gesture, expression, gaze and hand positions of the ` +
+    `person in image 1, in the same place in the frame, and wears our product. Image ${imageNumber} only shows who she is; ` +
+    `ignore its background, clothes and framing.`
+  );
+}
+
+/**
+ * caption: the reference's on-screen text, verbatim, when the shot has one.
+ * It is burned into the reference frame, and "remove any overlaid caption"
+ * alone left it there — named, it goes. Our own text is added at render.
+ */
+export function composeReplicaPrompt(args: { swap: string; product: string; caption?: string | null }): string {
+  const caption = args.caption?.trim();
+  return [
+    `Change only the product: ${args.swap.trim()}`,
+    `Our product, exactly: ${args.product.trim()}`,
+    caption
+      ? `Image 1 has the caption "${caption}" overlaid on the video. Remove it completely and fill in what is behind it; ` +
+        'add no other caption or overlay text.'
+      : 'Add no caption or overlay text.',
+    'Keep everything else in image 1 exactly as it is: the same framing and crop — the product fills exactly the same ' +
+      'area of the frame, no zoom in or out — camera angle, lighting and colour, background and set, props, hands and ' +
+      'their pose and position, depth of field and grain. Add nothing that is not in image 1: no extra hands, people ' +
+      'or objects. Text printed on the product itself is part of the product. No trace of the original product, its ' +
+      'team names, numbers, brand marks or logos may remain. Photorealistic, the same photograph.',
+  ].join('\n');
+}
+
+/**
+ * The motion prompt of a copied shot. The vendor's clip is played back in the
+ * shot's own length (fitClipToShot squeezes the whole clip in), so every
+ * movement the model makes is sped up; it is told a factor, to move slower and
+ * smaller — the 1.87s sewing shot that barely moves in the reference came out
+ * as fabric dragged out of frame.
+ *
+ * The factor is the requested length over the shot (genSeconds, 4s), not the
+ * clip a model really makes (Veo: always 8s, so the real speed-up is about
+ * twice the one stated). Kept on purpose: measured against the reference
+ * TikTok, this pairing gives its camera grammar — pushes of 20–50%, diagonal
+ * slides, ~18° rolls, ending tight — on still products (the Dodgers clone).
+ * Planning on the real 8s and cutting instead of squeezing (tried once) made
+ * the detail shots creep 3–10% and look lifeless. Sped-up hands or people are
+ * the risk of this pairing; say in the subject that the hands keep hold.
+ *
+ * No style fragment: the reference frame is the look. A still camera is said
+ * here and also sent as camera_fixed.
+ */
+export function composeReplicaMotion(args: {
+  subject: string;
+  genSeconds: number;
+  shotSeconds: number;
+  cameraFixed: boolean;
+  hasPerson?: boolean;
+  /**
+   * The stretch of the clip the edit keeps (post.fromS / post.toS): a very
+   * short shot that uses only the start of the clip, so it is not squeezed
+   * 14× (a 0.57s shot from an 8s clip). The action must happen inside it.
+   */
+  used?: { fromS?: number; toS?: number } | null;
+}): string {
+  const from = args.used?.fromS ?? 0;
+  const to = args.used?.toS ?? null;
+  const usedSeconds = to != null && to > from ? Math.min(to, args.genSeconds) - from : args.genSeconds;
+  const partial = usedSeconds < args.genSeconds - 0.05;
+  const speedup = args.shotSeconds > 0 ? usedSeconds / args.shotSeconds : 1;
+  return composeAnimationPrompt({
+    subject: [
+      args.subject.trim(),
+      args.cameraFixed ? 'The camera does not move: no pan, push, zoom or drift.' : '',
+      partial
+        ? `Only seconds ${from.toFixed(1)}–${(from + usedSeconds).toFixed(1)} of this clip are used: the whole action starts at once and is finished inside that stretch, at a natural real-time pace, and then everything simply holds still until the clip ends.`
+        : '',
+      speedup > 1.15
+        ? `That stretch is played ${speedup.toFixed(1)}× faster in the edit, so every movement in it must be ` +
+          `${speedup.toFixed(1)}× slower and smaller than it should finally look, spread evenly over ${partial ? 'that stretch' : 'the whole clip'}.`
+        : '',
+    ]
+      .filter(Boolean)
+      .join(' '),
+    hasPerson: args.hasPerson ? true : undefined,
+  });
+}
+
+function guide(products: number): string {
+  const lines = ['Image 1: the shot to reproduce — keep its composition, camera, set, lighting, hands and props exactly.'];
+  if (products) {
+    const ids = Array.from({ length: products }, (_, i) => `image ${2 + i}`).join(' and ');
+    lines.push(
+      `${ids[0].toUpperCase()}${ids.slice(1)}: photos of OUR product — reproduce its colours, lettering, numbers, patches, trims and logos exactly.`,
+    );
+  }
+  return lines.join('\n');
+}
+
+/**
+ * The fix for a frame drawn too close, run when the user asks for it (the
+ * frame check's "Zoom out"): the drawn picture alone, told to step back.
+ * Handed the reference as well ("image 2 shows the framing"), the model
+ * redrew the same close-up.
+ */
+export async function zoomOutFrame(args: {
+  url: string;
+  /** The framing to reach, in words (from the template's frame instruction). */
+  framing?: string | null;
+  /** Where the product sits in the reference frame (from the frame check): the size to reach. */
+  target?: Box | null;
+  /** Where the product sits in this frame now (from the frame check). */
+  box?: Box | null;
+  /** The product photos: whatever comes into view (sleeves, hem) must match them, not be invented. */
+  photos?: string[];
+  /** The reference frame this one copies: the set (candles, flowers, banners) to continue into the border. */
+  scene?: string | null;
+  image: ImageProvider;
+  aspectRatio: '9:16' | '1:1' | '16:9';
+}): Promise<string> {
+  const photos = (args.photos ?? []).slice(0, 2);
+  const sceneNo = 2 + photos.length;
+  const refs = (first: string) => [first, ...photos, ...(args.scene ? [args.scene] : [])];
+  const design = photos.length
+    ? `${photos.length === 1 ? 'Image 2 shows' : 'Images 2 and 3 show'} our product's design only (ignore their framing and background): every part of the product you draw must match it exactly — no patch, logo or graphic that it does not have there. `
+    : '';
+  // The set comes from the reference frame. Told only "add no props", the model
+  // stripped the candles, flowers and banners the reference has; told nothing,
+  // it invented rugs and cabinets.
+  const set = args.scene
+    ? `Image ${sceneNo} is the scene being copied — use it only for its set: continue the background with the same wall, rail and set dressing (candles, flowers, banners) as image ${sceneNo} has them around its product; ignore its product. Nothing that image ${sceneNo} does not have: no furniture, rugs or extra props. `
+    : 'Continue the background as more of the same wall and backdrop already in image 1: no furniture, rugs or extra props. ';
+  const close = 'Real photograph. No on-screen text, captions or watermarks.';
+
+  // Guided: shrink the picture ourselves to the reference's size, on a gray
+  // canvas, and ask only for the border to be filled. Asked to "zoom out" on
+  // its own, the model stepped back by a different amount each time — once
+  // not at all, once too far.
+  const file = localPath(args.url);
+  if (file && args.target && args.box) {
+    const t = args.target;
+    const b = args.box;
+    const k = Math.min((t.x1 - t.x0) / (b.x1 - b.x0), (t.y1 - t.y0) / (b.y1 - b.y0));
+    if (k < 0.97) {
+      const scale = Math.max(0.45, k);
+      const clamp = (v: number) => Math.min(1 - scale, Math.max(0, v));
+      const ox = clamp((t.x0 + t.x1) / 2 - scale * ((b.x0 + b.x1) / 2));
+      const oy = clamp((t.y0 + t.y1) / 2 - scale * ((b.y0 + b.y1) / 2));
+      const dir = await mkdtemp(path.join(os.tmpdir(), 'zoom-out-'));
+      try {
+        const canvas = path.join(dir, 'canvas.png');
+        await ffmpeg([
+          '-i', file,
+          '-vf', `scale=iw*${scale.toFixed(4)}:ih*${scale.toFixed(4)},pad=iw/${scale.toFixed(4)}:ih/${scale.toFixed(4)}:ow*${ox.toFixed(4)}:oh*${oy.toFixed(4)}:color=0x808080`,
+          '-frames:v', '1', canvas,
+        ]);
+        const saved = await save({ data: await readFile(canvas), ext: 'png', key: `zoom-canvas|${args.url}|${scale.toFixed(3)}|${ox.toFixed(3)}|${oy.toFixed(3)}` });
+        const out = await args.image.generate({
+          prompt:
+            'Image 1 is a photo inside a flat gray border: the border is the part of the scene not drawn yet. Fill the gray border so image 1 becomes one seamless photo. ' +
+            'Keep everything already in the photo exactly where it is and at exactly its size — do not zoom, crop, move or redraw it. ' +
+            'Where the product is cut off at the edge of the photo (its hem, sleeves, hanger), complete it in the border. ' +
+            design +
+            set +
+            close,
+          aspectRatio: args.aspectRatio,
+          referenceUrls: refs(saved.url),
+        });
+        throwIfCancelled();
+        return removeLetterbox(await persistRemote(out.imageUrl, 'jpg'));
+      } finally {
+        await rm(dir, { recursive: true, force: true }).catch(() => {});
+      }
+    }
+  }
+
+  // Without the numbers: the plain request.
+  const out = await args.image.generate({
+    prompt:
+      'Image 1 is a photo. Zoom out image 1: the camera steps back so the same scene is seen wider. Keep the product, hanger, hands, set, props and lighting exactly as they are — ' +
+      'same design, same details, same lettering — just smaller in the frame. ' +
+      `${args.framing ? `The new framing: ${args.framing} ` : ''}` +
+      design +
+      set +
+      close,
+    aspectRatio: args.aspectRatio,
+    referenceUrls: refs(args.url),
+  });
+  throwIfCancelled();
+  return removeLetterbox(await persistRemote(out.imageUrl, 'jpg'));
+}
+
+/**
+ * The fix for a frame drawn too far: crop in on our own pixels so the product
+ * takes the size and place it has in the reference. Local and exact — nothing
+ * is redrawn, so nothing drifts (each AI zoom redrew the whole picture and
+ * invented what came into view). `box` and `referenceBox` are the product's
+ * box in our frame and in the reference, as fractions (from the frame check).
+ */
+export async function cropFrameToReference(url: string, box: Box, referenceBox: Box): Promise<string> {
+  const file = localPath(url);
+  if (!file) throw new Error('The frame is not a local file.');
+  // The smaller of the two ratios: the whole product stays in frame. A product
+  // drawn shorter or boxier than the reference's cannot be cropped into its
+  // shape — that part is a redraw.
+  const scale = Math.min((referenceBox.x1 - referenceBox.x0) / (box.x1 - box.x0), (referenceBox.y1 - referenceBox.y0) / (box.y1 - box.y0));
+  if (!(scale > 1.03)) throw new Error('The product is not smaller than in the reference: nothing to crop in. Redraw the frame instead.');
+  if (scale > 1.8) throw new Error(`The product would need ${scale.toFixed(1)}× enlarging — too much for a crop to stay sharp. Redraw the frame instead.`);
+  const w = 1 / scale;
+  const clamp = (v: number) => Math.min(1 - w, Math.max(0, v));
+  // The product's centre lands where the reference's is.
+  const x = clamp((box.x0 + box.x1) / 2 - ((referenceBox.x0 + referenceBox.x1) / 2) * w);
+  const y = clamp((box.y0 + box.y1) / 2 - ((referenceBox.y0 + referenceBox.y1) / 2) * w);
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'frame-crop-'));
+  try {
+    const out = path.join(dir, 'crop.png');
+    // Cropped by the same factor both ways (the aspect stays), then scaled back to the full size.
+    await ffmpeg([
+      '-i', file,
+      '-vf', `crop=iw*${w.toFixed(4)}:ih*${w.toFixed(4)}:iw*${x.toFixed(4)}:ih*${y.toFixed(4)},scale=iw/${w.toFixed(4)}:ih/${w.toFixed(4)}:flags=lanczos`,
+      '-frames:v', '1', out,
+    ]);
+    return (await save({ data: await readFile(out), ext: 'png', key: `crop-in|${url}|${scale.toFixed(3)}|${x.toFixed(3)}|${y.toFixed(3)}` })).url;
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/** The framing a template frame instruction asks for, if it states one. */
+export function framingOf(instruction: string | null | undefined): string | null {
+  return instruction?.match(/Framing to keep exactly as in image 1: ([\s\S]*?) Image 2 only/)?.[1] ?? null;
+}
+
+export async function drawReplicaFrames(args: {
+  shot: ReplicaShot;
+  image: ImageProvider;
+  aspectRatio: '9:16' | '1:1' | '16:9';
+  /** Called before each vendor call (the editor counts them on its job). */
+  beforeCall?: () => Promise<void>;
+}): Promise<{ frameUrl: string; endFrameUrl: string | null }> {
+  const { shot, image, aspectRatio } = args;
+  const photos = (shot.refUrls ?? []).filter(Boolean).slice(0, 2);
+  // Last, so the instruction's "image 2 is our product" still holds.
+  const talent = shot.talentUrl ? [shot.talentUrl] : [];
+
+  const draw = async (scene: string, instruction: string) => {
+    await args.beforeCall?.();
+    const template = instruction.startsWith('Image 1 is a real photograph.');
+    const own = template ? instruction : `${guide(photos.length)}\n\n${instruction}`;
+    const out = await image.generate({
+      // A template's instruction says what each image is itself; the guide's
+      // "reproduce its lettering and numbers exactly" in front of it made the
+      // model zoom onto the jersey to show them.
+      prompt: talent.length ? `${own}\n\n${talentInstruction(photos.length + 2)}` : own,
+      aspectRatio,
+      referenceUrls: [scene, ...photos, ...talent],
+    });
+    // A result that arrives after a stop is dropped, not saved.
+    throwIfCancelled();
+    // Template shots drift into close-ups about half the time. Not fixed here:
+    // the frame check reports it and the user chooses Zoom out (zoomOutFrame)
+    // or Redraw — every new image is their call.
+    return removeLetterbox(await persistRemote(out.imageUrl, 'jpg'));
+  };
+  // Independent of each other, so drawn side by side.
+  const [frameUrl, endFrameUrl] = await Promise.all([
+    draw(shot.sceneUrl, shot.framePrompt),
+    shot.needsEndFrame && shot.sceneEndUrl ? draw(shot.sceneEndUrl, shot.endFramePrompt || shot.framePrompt) : Promise.resolve(null),
+  ]);
+  return { frameUrl, endFrameUrl };
+}
+
+/**
+ * The vendor's clip, played back in exactly `seconds`: sped up (or slowed) as
+ * a whole, so it starts on the first frame and lands on the last. Squeezing,
+ * not cutting, is what gives copied detail shots the reference's strong camera
+ * moves (see composeReplicaMotion).
+ */
+const FIT_VERSION = 'v5'; // v3: post recipes, longer end hold
+
+/** The ffmpeg filter chain for a fitted clip: the post's stretch, played in `seconds`, with its push and fade. */
+export function fitFilter(length: number, seconds: number, post?: ClipPost | null): string {
+  const from = Math.max(0, Math.min(length, post?.fromS ?? 0));
+  const to = Math.max(from + 0.1, Math.min(length, post?.toS ?? length));
+  const span = to - from;
+  const f = [`trim=${from.toFixed(3)}:${to.toFixed(3)}`, `setpts=(PTS-STARTPTS)*${(seconds / span).toFixed(6)}`];
+  // Slowed down (the stretch is shorter than the shot): new frames are made
+  // between the vendor's, or a slow glide plays as a stutter.
+  if (post?.interpolate && span < seconds * 0.95) {
+    f.push('minterpolate=fps=30:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1');
+  } else {
+    f.push('fps=30');
+  }
+  if (post?.pushIn && post.pushIn > 0) {
+    // Easing in: slow at first, as a dolly starts. Drawn at 1.8× and scaled
+    // back so the zoom does not step from pixel to pixel.
+    const frames = Math.max(1, Math.round(seconds * 30) - 1);
+    f.push(
+      'scale=iw*1.8:ih*1.8:flags=lanczos',
+      `zoompan=z='1+${post.pushIn.toFixed(4)}*pow(min(on/${frames}\,1)\,1.35)':d=1:fps=30:s=\${W}x\${H}:x='iw/2-(iw/zoom/2)':y='ih*0.45-(ih/zoom*0.45)'`,
+    );
+  }
+  // The last frame held a moment: fps rounding can drop it, and a clip one frame short is a black frame at the cut.
+  f.push('tpad=stop_mode=clone:stop_duration=0.5');
+  if (post?.fadeOutS && post.fadeOutS > 0) {
+    f.push(`fade=t=out:st=${Math.max(0, seconds - post.fadeOutS).toFixed(3)}:d=${post.fadeOutS.toFixed(3)}`);
+  }
+  // Interpolation can start the stream a frame late; -t then cuts the end short.
+  f.push('setpts=PTS-STARTPTS');
+  return f.join(',');
+}
+
+export async function fitClipToShot(videoUrl: string, seconds: number, post?: ClipPost | null): Promise<string> {
+  const file = localPath(videoUrl);
+  if (!file || !(seconds > 0)) return videoUrl;
+  const length = await probeDuration(file);
+  const hasPost = Boolean(post && (post.fromS || post.toS || post.pushIn || post.fadeOutS));
+  if (!(length > 0) || (!hasPost && Math.abs(length - seconds) < 0.05)) return videoUrl;
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'social-fit-'));
+  try {
+    const out = path.join(dir, 'fit.mp4');
+    let vf = fitFilter(length, seconds, post);
+    if (vf.includes('${W}')) {
+      const [w, h] = await videoSize(file);
+      vf = vf.replace('${W}', String(w)).replace('${H}', String(h));
+    }
+    // By frame count, not -t: interpolated frames are not on an exact 1/30s grid, and -t came out two frames short.
+    await ffmpeg(['-i', file, '-an', '-vf', vf, '-frames:v', String(Math.round(seconds * 30)), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '17', '-preset', 'veryfast', out]);
+    // Versioned: storage reuses any file whose key matches, so a fix to how the
+    // clip is fitted would otherwise keep serving the old one.
+    const key = `social-fit:${FIT_VERSION}|${videoUrl}|${seconds.toFixed(3)}${hasPost ? `|${JSON.stringify(post)}` : ''}`;
+    return (await save({ data: await readFile(out), ext: 'mp4', key })).url;
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+async function videoSize(file: string): Promise<[number, number]> {
+  const info = await ffmpeg(['-i', file, '-f', 'null', '-t', '0.01', '-']).catch((e: { stderr?: string }) => e.stderr ?? '');
+  const m = String(info).match(/, (\d{2,5})x(\d{2,5})[, ]/);
+  return m ? [Number(m[1]), Number(m[2])] : [720, 1280];
+}

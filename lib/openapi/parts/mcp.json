@@ -1,0 +1,248 @@
+{
+  "tags": [
+    {
+      "name": "MCP",
+      "description": "Creative-tool as an MCP server (Model Context Protocol) for AI agents — Claude Code, Claude Desktop and any MCP client — signed in with an API token.\n\n**Connect (Claude Code):**\n\n`claude mcp add --transport http creative-tool <origin>/api/mcp --header \"Authorization: Bearer ct_…\"`\n\n**Connect (JSON `mcpServers` config, e.g. `.mcp.json`):**\n\n```json\n{ \"mcpServers\": { \"creative-tool\": { \"type\": \"http\", \"url\": \"<origin>/api/mcp\", \"headers\": { \"Authorization\": \"Bearer ct_…\" } } } }\n```\n\nThe tools call this API over HTTP as the token's user, so everything on this page applies to them unchanged: owner-only routes, the active brand, what the token may spend and its paid calls a day, rate limits, logging and Idempotency-Key. Tools marked PAID spend money or plan credits; the agent is told to ask the user first."
+    }
+  ],
+  "paths": {
+    "/api/mcp": {
+      "post": {
+        "tags": [
+          "MCP"
+        ],
+        "summary": "Send an MCP JSON-RPC message (Streamable HTTP, stateless)",
+        "operationId": "Mcp_post",
+        "description": "The MCP endpoint (Streamable HTTP transport, protocol of @modelcontextprotocol/sdk 1.32). Stateless: every POST builds a fresh server, no `Mcp-Session-Id` is issued or needed, and answers are plain JSON (`enableJsonResponse`), never an SSE stream. A body may be one JSON-RPC message or a batch. A request (`initialize`, `tools/list`, `tools/call`, `resources/list`, `resources/read`, `ping` …) gets its JSON-RPC response with 200; a body of only notifications (`notifications/initialized`) gets 202 with no body. Clients must send `Accept: application/json, text/event-stream` and `Content-Type: application/json`; after `initialize` they send `mcp-protocol-version`. Only POST is served: with no sessions there is no server stream to open, so GET and DELETE answer 405 (clients treat that as \"no standalone stream\").\n\nTools (each calls the API routes on this page from the server itself, on loopback, forwarding the caller's `Authorization` header or session cookie, `X-Forwarded-For` and `Idempotency-Key`; nothing reads the database directly):\n- Generic: `list_operations` (method, path, summary, tag, [PAID]; filter by tag / search words / paid only), `describe_operation` (one operation with parameters, request body and responses, $refs resolved 2 levels), `api_request` (any method on a path under /api/ — /api/mcp itself, other hosts, dot segments and encoded slashes are refused — with query, JSON body or multipart form; answers `{ status, body }`, JSON cut at 40 000 characters by default, SSE read to the end and summarised, binary files given as their URL).\n- Video: `list_videos` (GET /api/runs and/or GET /api/social), `get_run`, `approve_frame_review` (PAID), `retry_run` (PAID).\n- Video Ads: `list_video_ads_projects`, `get_video_ads_project`, `list_video_ads_templates`, `make_video_from_template` (PAID; photo URLs).\n- Static Ads: `list_static_ads`, `get_static_ad`, `clone_static_ad` (PAID; reference image / Meta Ad Library link, product page or photo URLs).\n- AI Copywriter: `list_copywriter_conversations`, `get_copywriter_conversation`, `list_copywriter_documents`, `get_copywriter_document`, `copywriter_send_message` (PAID; reads the POST /api/flo/chat stream to the end and returns the reply, the steps, the chat id and what the turn saved).\n\nResource: `creative-tool://openapi`, this reference as JSON. File fields of every tool and of api_request forms take http(s) URLs, downloaded by the app (public addresses only, the same limits as an upload). Paid tools carry `PAID — spends money/credits` in their description and `readOnlyHint: false`; read tools carry `readOnlyHint: true`. A tool call that ends in a 4xx/5xx from the API returns `isError: true` with the API's status and body. Allows up to 300 s per request (a Copywriter reply).",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "mcp-protocol-version",
+            "in": "header",
+            "required": false,
+            "description": "The protocol version agreed at initialize; sent by MCP clients on every later request. An unsupported version answers 400.",
+            "schema": {
+              "type": "string",
+              "example": "2025-06-18"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpJsonRpcRequestDto"
+              },
+              "examples": {
+                "initialize": {
+                  "summary": "Start (any client does this first)",
+                  "value": {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {
+                      "protocolVersion": "2025-06-18",
+                      "capabilities": {},
+                      "clientInfo": {
+                        "name": "my-agent",
+                        "version": "1.0.0"
+                      }
+                    }
+                  }
+                },
+                "toolsList": {
+                  "summary": "List the tools",
+                  "value": {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/list"
+                  }
+                },
+                "toolsCall": {
+                  "summary": "Call a tool",
+                  "value": {
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "tools/call",
+                    "params": {
+                      "name": "list_operations",
+                      "arguments": {
+                        "tag": "Static Ads"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The JSON-RPC response (or an array of them for a batch). A failed tool call is still 200: its result has `isError: true`. An unknown tool or bad arguments come back as a JSON-RPC error or an isError result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpJsonRpcResponseDto"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The body held only notifications or responses (e.g. notifications/initialized). No body."
+          },
+          "400": {
+            "description": "Not JSON (\"Parse error: Invalid JSON\", code -32700), not a JSON-RPC message (\"Parse error: Invalid JSON-RPC message\"), more than one initialize in a batch, or an unsupported mcp-protocol-version (\"Bad Request: Unsupported protocol version: …\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpJsonRpcResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid API token or session. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The Accept header does not list both application/json and text/event-stream (\"Not Acceptable: Client must accept both application/json and text/event-stream\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpJsonRpcResponseDto"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is over 4 MiB.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpJsonRpcResponseDto"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Content-Type is not application/json (\"Unsupported Media Type: Content-Type must be application/json\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpJsonRpcResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "schemas": {
+    "McpJsonRpcRequestDto": {
+      "type": "object",
+      "description": "One JSON-RPC 2.0 message of the Model Context Protocol (or send an array of them). Methods served: initialize, ping, tools/list, tools/call, resources/list, resources/templates/list, resources/read, and the notifications/initialized notification.",
+      "required": [
+        "jsonrpc",
+        "method"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "type": "string",
+          "enum": [
+            "2.0"
+          ],
+          "description": "Always \"2.0\".",
+          "example": "2.0"
+        },
+        "id": {
+          "type": "integer",
+          "description": "Request id (a string works too); omitted for a notification.",
+          "example": 3
+        },
+        "method": {
+          "type": "string",
+          "description": "MCP method.",
+          "example": "tools/call"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Method parameters. tools/call: { name, arguments }. resources/read: { uri: \"creative-tool://openapi\" }.",
+          "example": {
+            "name": "get_run",
+            "arguments": {
+              "runId": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c"
+            }
+          }
+        }
+      }
+    },
+    "McpJsonRpcResponseDto": {
+      "type": "object",
+      "description": "A JSON-RPC 2.0 response: result on success, error otherwise. A tools/call result is { content: [{ type: \"text\", text: \"<JSON of { status, body } or the tool's own answer>\" }], isError? }.",
+      "required": [
+        "jsonrpc"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "type": "string",
+          "enum": [
+            "2.0"
+          ],
+          "description": "Always \"2.0\".",
+          "example": "2.0"
+        },
+        "id": {
+          "type": "integer",
+          "nullable": true,
+          "description": "The id of the request answered; null for transport errors.",
+          "example": 3
+        },
+        "result": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "The method's result (initialize: serverInfo creative-tool, capabilities, instructions; tools/list: tools with inputSchema and annotations; tools/call: content and isError).",
+          "example": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{ \"status\": 200, \"body\": { \"runs\": [], \"balance\": 0 } }"
+              }
+            ]
+          }
+        },
+        "error": {
+          "type": "object",
+          "description": "JSON-RPC error.",
+          "properties": {
+            "code": {
+              "type": "integer",
+              "description": "JSON-RPC error code.",
+              "example": -32700
+            },
+            "message": {
+              "type": "string",
+              "description": "What went wrong.",
+              "example": "Parse error"
+            }
+          }
+        }
+      }
+    }
+  }
+}

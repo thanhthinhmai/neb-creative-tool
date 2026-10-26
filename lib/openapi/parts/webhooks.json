@@ -1,0 +1,1343 @@
+{
+  "tags": [
+    {
+      "name": "Webhooks",
+      "description": "Signed HTTP callbacks when work finishes, so an agent or a system is told instead of polling (Settings › Webhooks).\n\n**Events.** `run.frames_ready` — a video run stopped at its frame review (approve with POST /api/runs/{id}/approve). `run.clips_ready` — its clips are made and the editor is open. `run.ready` — the video was exported (links.file is the MP4). `run.failed` — a run stopped with an error (data.error); a cancelled run sends nothing. `static.ready` / `static.failed` — a static ad clone (POST /api/static/clone or /api/static/batch) finished or failed. `batch.done` — a video batch (POST /api/social/batches) has made a run for every product; each run then waits at its own frame review and sends its own run.* events. `ping` — sent by \"Send test\" (POST /api/settings/webhooks/{id}/test).\n\n**Delivery.** `POST <endpoint url>` with `Content-Type: application/json`, body = WebhookEventDto. Headers: `X-CT-Event` (the type), `X-CT-Delivery` (the event id — the same on every retry: use it to skip duplicates), `X-CT-Attempt` (1–4), `X-CT-Signature: t=<unix seconds>,v1=<hex>`. Answer any 2xx within 10 s. A timeout, a network error, a redirect or any other status is tried again after 10 s, 60 s and 5 min (4 tries at most; pings are not retried). Retries do not wait in order: process events idempotently by id. Run events come from the worker, static and batch events from the app. The last 50 tries per endpoint are kept (GET /api/settings/webhooks). Links are absolute, built on the Public URL (PATCH /api/settings/webhooks; default APP_URL or http://localhost:3000).\n\n**Verify the signature.** v1 = hex(HMAC-SHA256(secret, `\"<t>.<raw request body>\"`)). Compare it in constant time with the v1 in the header, over the raw bytes (before parsing the JSON), and refuse a t more than 5 minutes old. Node: `crypto.createHmac(\"sha256\", secret).update(`${t}.${rawBody}`).digest(\"hex\")`. The secret (`whsec_…`) is shown once when the endpoint is made or its secret is rotated.\n\nOpenAPI 3.0 has no top-level `webhooks`: the request sent to the receiver is described as the `event` callback of POST /api/settings/webhooks and by the schemas WebhookEventDto and Webhook*EventDataDto."
+    }
+  ],
+  "paths": {
+    "/api/settings/webhooks": {
+      "get": {
+        "tags": [
+          "Webhooks"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List webhooks",
+        "operationId": "Webhooks_list",
+        "description": "Reads every webhook endpoint (webhook_endpoints) with its last 50 delivery tries (webhook_deliveries, newest first), the event types it can subscribe to, and the Public URL links are built on. The signing secret is never returned. Owner only, and only from a signed-in browser: an API token gets 403.",
+        "responses": {
+          "200": {
+            "description": "The endpoints, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookListResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session cookie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member, or the request used an API token. Members get \"Only the owner can do this.\"; a token gets \"Not with an API token: sign in to the app for this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Webhooks"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Add a webhook",
+        "operationId": "Webhooks_create",
+        "description": "Adds an endpoint and makes its signing secret \"whsec_\" + 32 random bytes (base64url), stored sealed by the vault (AES-256-GCM). The answer carries the secret; it is shown this once (POST /api/settings/webhooks/{id}/rotate makes a new one). At most 20 endpoints. Any http(s) address is allowed, LAN ones too. See the Webhooks tag for the events, the delivery and the signature; the request sent to the endpoint is the `event` callback below. Owner only, and only from a signed-in browser: an API token gets 403.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookCreateRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Added. `secret` is shown only in this answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookCreateResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not an http(s) URL (\"The URL must start with http:// or https://.\"), a user name/password in it, or an unknown event type.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session cookie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member, or the request used an API token. Members get \"Only the owner can do this.\"; a token gets \"Not with an API token: sign in to the app for this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Already 20 endpoints: \"At most 20 webhooks — delete one you no longer use.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "callbacks": {
+          "event": {
+            "{$request.body#/url}": {
+              "post": {
+                "summary": "An event sent to the endpoint",
+                "description": "What the receiver gets for each subscribed event (and ping). Verify X-CT-Signature before trusting the body; answer 2xx within 10 s.",
+                "parameters": [
+                  {
+                    "name": "X-CT-Event",
+                    "in": "header",
+                    "required": true,
+                    "description": "The event type.",
+                    "schema": {
+                      "type": "string",
+                      "example": "run.ready"
+                    }
+                  },
+                  {
+                    "name": "X-CT-Delivery",
+                    "in": "header",
+                    "required": true,
+                    "description": "The event id (= body id), the same on every retry.",
+                    "schema": {
+                      "type": "string",
+                      "example": "5f0c2d1e-8a7b-4c3d-9e2f-1a0b9c8d7e6f"
+                    }
+                  },
+                  {
+                    "name": "X-CT-Attempt",
+                    "in": "header",
+                    "required": true,
+                    "description": "1 for the first try, up to 4.",
+                    "schema": {
+                      "type": "string",
+                      "example": "1"
+                    }
+                  },
+                  {
+                    "name": "X-CT-Signature",
+                    "in": "header",
+                    "required": true,
+                    "description": "t=<unix seconds>,v1=<hex HMAC-SHA256 of \"<t>.<raw body>\" with the endpoint secret>.",
+                    "schema": {
+                      "type": "string",
+                      "example": "t=1761471000,v1=5d41402abc4b2a76b9719d911017c592…"
+                    }
+                  }
+                ],
+                "requestBody": {
+                  "required": true,
+                  "content": {
+                    "application/json": {
+                      "schema": {
+                        "$ref": "#/components/schemas/WebhookEventDto"
+                      }
+                    }
+                  }
+                },
+                "responses": {
+                  "2XX": {
+                    "description": "Received. Anything else, a redirect or no answer in 10 s is retried after 10 s, 60 s and 5 min."
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Webhooks"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Set the Public URL",
+        "operationId": "Webhooks_setPublicUrl",
+        "description": "Sets the address every link in the events starts with (data.links.app / api / file). The worker sends run events and never sees a request, so it cannot know the app's address itself. Default: APP_URL from the environment, else http://localhost:3000. Use an address the receivers can reach. Kept in webhook-settings.json next to the other stores; read by the app and the worker on each event. Owner only, and only from a signed-in browser: an API token gets 403.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookPublicUrlRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved; the list with the new publicUrl.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookListResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not an http(s) URL: \"The public URL must start with http:// or https://.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session cookie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member, or the request used an API token. Members get \"Only the owner can do this.\"; a token gets \"Not with an API token: sign in to the app for this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/webhooks/{id}": {
+      "patch": {
+        "tags": [
+          "Webhooks"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Change a webhook",
+        "operationId": "Webhooks_update",
+        "description": "Changes the URL, description, subscribed events or on/off of one endpoint; only the fields given. Turned off, it gets no events and its waiting retries stop. The secret is not changed (use rotate). Owner only, and only from a signed-in browser: an API token gets 403.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id of the webhook endpoint (from the list).",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookUpdateRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved; the list.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookListResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not an http(s) URL, an unknown event type, or enabled not a boolean (\"enabled must be true or false.\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session cookie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member, or the request used an API token. Members get \"Only the owner can do this.\"; a token gets \"Not with an API token: sign in to the app for this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a UUID or no such webhook: \"No such webhook.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Webhooks"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Delete a webhook",
+        "operationId": "Webhooks_delete",
+        "description": "Deletes the endpoint and its delivery log; retries waiting for it are dropped. Owner only, and only from a signed-in browser: an API token gets 403.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id of the webhook endpoint (from the list).",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted; the remaining endpoints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookDeleteResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session cookie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member, or the request used an API token. Members get \"Only the owner can do this.\"; a token gets \"Not with an API token: sign in to the app for this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a UUID or no such webhook: \"No such webhook.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/webhooks/{id}/test": {
+      "post": {
+        "tags": [
+          "Webhooks"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Send a test ping",
+        "operationId": "Webhooks_test",
+        "description": "Sends a signed `ping` event (WebhookEventDto with WebhookPingEventDataDto) to this endpoint now — even when it is turned off — waits for it (10 s at most) and answers how it went. Not retried; logged with the deliveries. Owner only, and only from a signed-in browser: an API token gets 403.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id of the webhook endpoint (from the list).",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sent: `result.ok` says whether the receiver answered 2xx.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookTestResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session cookie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member, or the request used an API token. Members get \"Only the owner can do this.\"; a token gets \"Not with an API token: sign in to the app for this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a UUID or no such webhook: \"No such webhook.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/webhooks/{id}/rotate": {
+      "post": {
+        "tags": [
+          "Webhooks"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Make a new signing secret",
+        "operationId": "Webhooks_rotateSecret",
+        "description": "Replaces the endpoint's signing secret and returns the new one, this once. The old secret stops signing at once — retries still waiting are signed with the new one. Owner only, and only from a signed-in browser: an API token gets 403.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Id of the webhook endpoint (from the list).",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The new secret, shown only in this answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookRotateResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session cookie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member, or the request used an API token. Members get \"Only the owner can do this.\"; a token gets \"Not with an API token: sign in to the app for this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a UUID or no such webhook: \"No such webhook.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "schemas": {
+    "WebhookDeliveryDto": {
+      "type": "object",
+      "required": [
+        "id",
+        "eventId",
+        "eventType",
+        "attempt",
+        "ok",
+        "statusCode",
+        "ms",
+        "error",
+        "at"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "Id of this try.",
+          "example": "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a"
+        },
+        "eventId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The event id (payload id, X-CT-Delivery); the same on every retry.",
+          "example": "5f0c2d1e-8a7b-4c3d-9e2f-1a0b9c8d7e6f"
+        },
+        "eventType": {
+          "type": "string",
+          "enum": [
+            "run.frames_ready",
+            "run.clips_ready",
+            "run.ready",
+            "run.failed",
+            "static.ready",
+            "static.failed",
+            "batch.done",
+            "ping"
+          ],
+          "example": "run.ready"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4,
+          "description": "1 = first try; 2–4 = retries after 10 s, 60 s, 5 min.",
+          "example": 1
+        },
+        "ok": {
+          "type": "boolean",
+          "description": "The receiver answered 2xx.",
+          "example": true
+        },
+        "statusCode": {
+          "type": "integer",
+          "nullable": true,
+          "description": "HTTP status the receiver answered; null when it could not be reached or timed out.",
+          "example": 200
+        },
+        "ms": {
+          "type": "integer",
+          "description": "How long the try took.",
+          "example": 84
+        },
+        "error": {
+          "type": "string",
+          "nullable": true,
+          "description": "Why it failed (\"HTTP 500\", \"No answer in 10 s\", \"ECONNREFUSED\"); null when ok.",
+          "example": null
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "example": "2026-10-26T09:30:00.000Z"
+        }
+      }
+    },
+    "WebhookEndpointDto": {
+      "type": "object",
+      "required": [
+        "id",
+        "url",
+        "description",
+        "events",
+        "enabled",
+        "createdAt",
+        "updatedAt",
+        "lastDelivery",
+        "deliveries"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "example": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+        },
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "description": "Where events are POSTed (http or https; LAN addresses allowed).",
+          "example": "https://agent.example.com/ct-webhook"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 200,
+          "example": "Claude agent"
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "run.frames_ready",
+              "run.clips_ready",
+              "run.ready",
+              "run.failed",
+              "static.ready",
+              "static.failed",
+              "batch.done"
+            ]
+          },
+          "description": "Event types it receives. ping always reaches it from Send test.",
+          "example": [
+            "run.frames_ready",
+            "run.ready",
+            "run.failed"
+          ]
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "false: no events are sent to it (Send test still is); waiting retries stop.",
+          "example": true
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "example": "2026-10-26T09:00:00.000Z"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "example": "2026-10-26T09:00:00.000Z"
+        },
+        "lastDelivery": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/WebhookDeliveryDto"
+            }
+          ],
+          "nullable": true,
+          "description": "The newest try; null = nothing sent yet."
+        },
+        "deliveries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/WebhookDeliveryDto"
+          },
+          "description": "The last 50 tries, newest first."
+        }
+      }
+    },
+    "WebhookEventTypeDto": {
+      "type": "object",
+      "required": [
+        "type",
+        "label"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "run.frames_ready",
+            "run.clips_ready",
+            "run.ready",
+            "run.failed",
+            "static.ready",
+            "static.failed",
+            "batch.done"
+          ],
+          "example": "run.ready"
+        },
+        "label": {
+          "type": "string",
+          "example": "A video is exported (with its file)"
+        }
+      }
+    },
+    "WebhookListResponseDto": {
+      "type": "object",
+      "required": [
+        "endpoints",
+        "events",
+        "publicUrl"
+      ],
+      "properties": {
+        "endpoints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/WebhookEndpointDto"
+          },
+          "description": "Newest first. The secret is never returned here."
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/WebhookEventTypeDto"
+          },
+          "description": "The event types an endpoint can subscribe to."
+        },
+        "publicUrl": {
+          "type": "string",
+          "description": "The base of every link in the events.",
+          "example": "http://localhost:3000"
+        }
+      }
+    },
+    "WebhookCreateRequestDto": {
+      "type": "object",
+      "required": [
+        "url"
+      ],
+      "properties": {
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "description": "http(s) URL without a user name or password.",
+          "example": "https://agent.example.com/ct-webhook"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Trimmed, cut to 200 characters.",
+          "example": "Claude agent"
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "run.frames_ready",
+              "run.clips_ready",
+              "run.ready",
+              "run.failed",
+              "static.ready",
+              "static.failed",
+              "batch.done"
+            ]
+          },
+          "description": "Event types to receive. Unknown types are refused (400). Left out on create = all of them.",
+          "example": [
+            "run.frames_ready",
+            "run.ready",
+            "run.failed"
+          ]
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Default true.",
+          "example": true
+        }
+      }
+    },
+    "WebhookCreateResponseDto": {
+      "type": "object",
+      "required": [
+        "id",
+        "secret",
+        "endpoints",
+        "events",
+        "publicUrl"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "example": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+        },
+        "secret": {
+          "type": "string",
+          "description": "The signing secret. Shown only here — store it in the receiver now.",
+          "example": "whsec_FAKEexampleSECRETdoNotUse000000000000000000"
+        },
+        "endpoints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/WebhookEndpointDto"
+          },
+          "description": "Newest first. The secret is never returned here."
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/WebhookEventTypeDto"
+          },
+          "description": "The event types an endpoint can subscribe to."
+        },
+        "publicUrl": {
+          "type": "string",
+          "description": "The base of every link in the events.",
+          "example": "http://localhost:3000"
+        }
+      }
+    },
+    "WebhookUpdateRequestDto": {
+      "type": "object",
+      "description": "Only the fields given are changed.",
+      "properties": {
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "description": "http(s) URL without a user name or password.",
+          "example": "https://agent.example.com/ct-webhook"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Trimmed, cut to 200 characters.",
+          "example": "Claude agent"
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "run.frames_ready",
+              "run.clips_ready",
+              "run.ready",
+              "run.failed",
+              "static.ready",
+              "static.failed",
+              "batch.done"
+            ]
+          },
+          "description": "Replaces the subscribed event types. An empty list = only Send test reaches it.",
+          "example": [
+            "run.frames_ready",
+            "run.ready",
+            "run.failed"
+          ]
+        },
+        "enabled": {
+          "type": "boolean",
+          "example": false
+        }
+      }
+    },
+    "WebhookPublicUrlRequestDto": {
+      "type": "object",
+      "required": [
+        "publicUrl"
+      ],
+      "properties": {
+        "publicUrl": {
+          "type": "string",
+          "format": "uri",
+          "description": "http(s) base URL; a trailing slash, query and hash are dropped.",
+          "example": "http://192.168.1.20:3000"
+        }
+      }
+    },
+    "WebhookTestResponseDto": {
+      "type": "object",
+      "required": [
+        "result",
+        "endpoints",
+        "events",
+        "publicUrl"
+      ],
+      "properties": {
+        "result": {
+          "type": "object",
+          "required": [
+            "ok",
+            "statusCode",
+            "ms",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "type": "boolean",
+              "example": true
+            },
+            "statusCode": {
+              "type": "integer",
+              "nullable": true,
+              "example": 200
+            },
+            "ms": {
+              "type": "integer",
+              "example": 42
+            },
+            "error": {
+              "type": "string",
+              "nullable": true,
+              "example": null
+            }
+          }
+        },
+        "endpoints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/WebhookEndpointDto"
+          },
+          "description": "Newest first. The secret is never returned here."
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/WebhookEventTypeDto"
+          },
+          "description": "The event types an endpoint can subscribe to."
+        },
+        "publicUrl": {
+          "type": "string",
+          "description": "The base of every link in the events.",
+          "example": "http://localhost:3000"
+        }
+      }
+    },
+    "WebhookRotateResponseDto": {
+      "type": "object",
+      "required": [
+        "id",
+        "secret"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "example": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+        },
+        "secret": {
+          "type": "string",
+          "description": "The new signing secret, shown only here.",
+          "example": "whsec_FAKEexampleSECRETdoNotUse000000000000000000"
+        }
+      }
+    },
+    "WebhookDeleteResponseDto": {
+      "type": "object",
+      "required": [
+        "ok",
+        "endpoints",
+        "events",
+        "publicUrl"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "enum": [
+            true
+          ],
+          "example": true
+        },
+        "endpoints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/WebhookEndpointDto"
+          },
+          "description": "Newest first. The secret is never returned here."
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/WebhookEventTypeDto"
+          },
+          "description": "The event types an endpoint can subscribe to."
+        },
+        "publicUrl": {
+          "type": "string",
+          "description": "The base of every link in the events.",
+          "example": "http://localhost:3000"
+        }
+      }
+    },
+    "WebhookEventDto": {
+      "type": "object",
+      "description": "The JSON body POSTed to a webhook endpoint. data depends on type: run.* → WebhookRunEventDataDto, static.* → WebhookStaticEventDataDto, batch.done → WebhookBatchEventDataDto, ping → WebhookPingEventDataDto. New fields may be added; ignore ones you do not know.",
+      "required": [
+        "id",
+        "type",
+        "createdAt",
+        "data"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The event id; equals X-CT-Delivery and stays the same on every retry.",
+          "example": "5f0c2d1e-8a7b-4c3d-9e2f-1a0b9c8d7e6f"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "run.frames_ready",
+            "run.clips_ready",
+            "run.ready",
+            "run.failed",
+            "static.ready",
+            "static.failed",
+            "batch.done",
+            "ping"
+          ],
+          "example": "run.ready"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "example": "2026-10-26T09:30:00.000Z"
+        },
+        "data": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/WebhookRunEventDataDto"
+            },
+            {
+              "$ref": "#/components/schemas/WebhookStaticEventDataDto"
+            },
+            {
+              "$ref": "#/components/schemas/WebhookBatchEventDataDto"
+            },
+            {
+              "$ref": "#/components/schemas/WebhookPingEventDataDto"
+            }
+          ]
+        }
+      },
+      "example": {
+        "id": "5f0c2d1e-8a7b-4c3d-9e2f-1a0b9c8d7e6f",
+        "type": "run.ready",
+        "createdAt": "2026-10-26T09:30:00.000Z",
+        "data": {
+          "runId": "2b6f0e1d-3c4a-4b5d-8e6f-7a8b9c0d1e2f",
+          "brandId": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+          "name": "Texas mug · launch",
+          "status": "ready",
+          "detail": null,
+          "exportVersionId": "6e5d4c3b-2a19-4807-b6c5-d4e3f2a1b0c9",
+          "aspectRatio": "9:16",
+          "placeholders": 0,
+          "links": {
+            "app": "http://localhost:3000/editor/2b6f0e1d-3c4a-4b5d-8e6f-7a8b9c0d1e2f",
+            "api": "http://localhost:3000/api/runs/2b6f0e1d-3c4a-4b5d-8e6f-7a8b9c0d1e2f",
+            "file": "http://localhost:3000/generated/ab12cd.mp4"
+          }
+        }
+      }
+    },
+    "WebhookEventLinksDto": {
+      "type": "object",
+      "description": "Absolute links, built on the Public URL.",
+      "properties": {
+        "app": {
+          "type": "string",
+          "format": "uri",
+          "description": "The page in the app (/runs/{id} for frame review and failures, /editor/{id} for clips and exports, /static/{id}, /create/batch/{id}).",
+          "example": "http://localhost:3000/editor/2b6f…"
+        },
+        "api": {
+          "type": "string",
+          "format": "uri",
+          "description": "The matching GET (/api/runs/{id}, /api/static/{id}, /api/social/batches/{id}); call it with your API token for the full state.",
+          "example": "http://localhost:3000/api/runs/2b6f…"
+        },
+        "file": {
+          "type": "string",
+          "format": "uri",
+          "description": "The file made: run.ready = the exported MP4; static.ready = its first size (all sizes in data.files). Absent otherwise.",
+          "example": "http://localhost:3000/generated/ab12cd.mp4"
+        }
+      }
+    },
+    "WebhookRunEventDataDto": {
+      "type": "object",
+      "description": "data of run.frames_ready, run.clips_ready, run.ready, run.failed.",
+      "required": [
+        "runId",
+        "name",
+        "status",
+        "links"
+      ],
+      "properties": {
+        "runId": {
+          "type": "string",
+          "format": "uuid",
+          "example": "2b6f0e1d-3c4a-4b5d-8e6f-7a8b9c0d1e2f"
+        },
+        "brandId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The brand (workspace) the run belongs to.",
+          "example": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+        },
+        "name": {
+          "type": "string",
+          "example": "Texas mug · launch"
+        },
+        "status": {
+          "type": "string",
+          "description": "The run status when the event was sent (awaiting_frame_review, ready, failed …).",
+          "example": "awaiting_frame_review"
+        },
+        "detail": {
+          "type": "string",
+          "nullable": true,
+          "description": "A note: \"2 of 8 frames failed\", \"1 clip(s) need a fix\", \"1 shot(s) are placeholders\"; null = none. Not on run.failed.",
+          "example": null
+        },
+        "error": {
+          "type": "string",
+          "description": "run.failed only: why it stopped (max 2000 characters).",
+          "example": "Flow refused the prompt"
+        },
+        "exportVersionId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "run.ready only: the export version (GET /api/runs/{id}/exports).",
+          "example": "6e5d4c3b-2a19-4807-b6c5-d4e3f2a1b0c9"
+        },
+        "aspectRatio": {
+          "type": "string",
+          "description": "run.ready only: the export's aspect ratio.",
+          "example": "9:16"
+        },
+        "placeholders": {
+          "type": "integer",
+          "description": "run.ready only: shots still placeholders in the export.",
+          "example": 0
+        },
+        "links": {
+          "$ref": "#/components/schemas/WebhookEventLinksDto"
+        }
+      }
+    },
+    "WebhookStaticEventDataDto": {
+      "type": "object",
+      "description": "data of static.ready and static.failed.",
+      "required": [
+        "staticAdId",
+        "name",
+        "status",
+        "links"
+      ],
+      "properties": {
+        "staticAdId": {
+          "type": "string",
+          "format": "uuid",
+          "example": "4d3c2b1a-0f9e-4d8c-b7a6-5f4e3d2c1b0a"
+        },
+        "brandId": {
+          "type": "string",
+          "format": "uuid",
+          "example": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+        },
+        "name": {
+          "type": "string",
+          "example": "Custom hockey jersey"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "ready",
+            "failed"
+          ],
+          "example": "ready"
+        },
+        "files": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "format": "uri"
+          },
+          "description": "static.ready only: the rendered PNG per size id.",
+          "example": {
+            "1:1": "http://localhost:3000/generated/ab.png",
+            "4:5": "http://localhost:3000/generated/cd.png"
+          }
+        },
+        "error": {
+          "type": "string",
+          "description": "static.failed only: why the clone stopped (retry: POST /api/static/{id}/do with { action: \"retry\" }).",
+          "example": "The product page could not be read"
+        },
+        "links": {
+          "$ref": "#/components/schemas/WebhookEventLinksDto"
+        }
+      }
+    },
+    "WebhookBatchEventDataDto": {
+      "type": "object",
+      "description": "data of batch.done.",
+      "required": [
+        "batchId",
+        "name",
+        "status",
+        "counts",
+        "links"
+      ],
+      "properties": {
+        "batchId": {
+          "type": "string",
+          "format": "uuid",
+          "example": "8f7e6d5c-4b3a-4291-8f0e-d9c8b7a6f5e4"
+        },
+        "brandId": {
+          "type": "string",
+          "format": "uuid",
+          "example": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+        },
+        "name": {
+          "type": "string",
+          "example": "October mugs"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "done"
+          ],
+          "example": "done"
+        },
+        "detail": {
+          "type": "string",
+          "example": "5 of 6 runs made, 1 failed — each waits at its frame review."
+        },
+        "counts": {
+          "type": "object",
+          "required": [
+            "total",
+            "created",
+            "failed"
+          ],
+          "properties": {
+            "total": {
+              "type": "integer",
+              "example": 6
+            },
+            "created": {
+              "type": "integer",
+              "example": 5
+            },
+            "failed": {
+              "type": "integer",
+              "example": 1
+            }
+          }
+        },
+        "links": {
+          "$ref": "#/components/schemas/WebhookEventLinksDto"
+        }
+      }
+    },
+    "WebhookPingEventDataDto": {
+      "type": "object",
+      "description": "data of ping (Send test).",
+      "required": [
+        "name",
+        "status",
+        "links"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "example": "Test from Creative Tool"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "ok"
+          ],
+          "example": "ok"
+        },
+        "detail": {
+          "type": "string",
+          "example": "This endpoint receives Creative Tool webhooks."
+        },
+        "links": {
+          "$ref": "#/components/schemas/WebhookEventLinksDto"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,852 @@
+import { randomUUID } from 'node:crypto';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import type { Locator, Page } from 'playwright-core';
+import { accountInfo, attach, BrowserBusy, busyHere, exclusive, profileDir, type BrowserAccount } from './chrome';
+import { knownAccounts, rememberAccount, rememberBlocked, rememberCredits } from './known';
+import { clearNeedsLogin, markNeedsLogin, noteFailure, noteStart, noteSuccess, orderOrWait } from '../accounts/health';
+import { applyPriority } from '../accounts/priority';
+import { logSwitch } from '../accounts/events';
+
+/** Which account a work page belongs to, so the moment Start is clicked counts for that account's pace. */
+const pageAccount = new WeakMap<Page, BrowserAccount>();
+
+/**
+ * Google Flow, driven in the user's own signed-in Chrome (see chrome.ts).
+ *
+ * Everything happens in one project of its own ("Creative Tool"), created on
+ * first use and remembered next to the profile, so the user's projects are
+ * left alone. Each job sets the composer from scratch — Flow keeps the last
+ * settings (image/video, model, aspect, count) between projects and visits:
+ *
+ *   Agent mode off      the agent asks before generating; we want one shot
+ *   Image | Video       video in Frames mode: start frame, optional end frame
+ *   aspect, model, x1   one result per job; a person would not spend on four
+ *
+ * then attaches the frames or reference images, types the prompt, starts, and
+ * waits for a tile the project did not have before. The tile's own image or
+ * video URL is the original file ("1K Original size" in Flow's download menu).
+ *
+ * Learnt from the live page (Oct 2026), and will need care when Flow changes:
+ *   - the settings popover and menus are Angular CDK overlays; Escape does not
+ *     close them, a click on their backdrop does;
+ *   - Veo 3.1 models make 8s clips only; Omni takes 4/6/8/10s;
+ *   - an uploaded file is listed in the picker under its file name, so frames
+ *     are uploaded under a name derived from their content and found again by
+ *     that name instead of being uploaded twice.
+ */
+
+export const FLOW_IMAGE_MODEL = process.env.FLOW_IMAGE_MODEL || 'Nano Banana Pro';
+export const FLOW_VIDEO_MODEL = process.env.FLOW_VIDEO_MODEL || 'Veo 3.1 - Fast';
+/** The start of the error when Flow waits for the account holder (a notice only they can answer). */
+export const FLOW_NEEDS_CONSENT = 'Flow: waiting for you to confirm a notice in the Flow window.';
+export const FLOW_OUT_OF_CREDITS = 'Flow: out of credits (0 Flow credits, 0 AI credits).';
+/** The start of the error when the account's Chrome is signed out of Google. */
+export const FLOW_NOT_SIGNED_IN = 'Google Flow is not signed in.';
+const IMAGE_TIMEOUT_MS = Number(process.env.FLOW_IMAGE_TIMEOUT_MS ?? 4 * 60 * 1000);
+const VIDEO_TIMEOUT_MS = Number(process.env.FLOW_VIDEO_TIMEOUT_MS ?? 12 * 60 * 1000);
+const HOME = 'https://flow.google.com/';
+const PROJECT_NAME = 'Creative Tool';
+const POLL_MS = 3000;
+
+/** Clip lengths per video model family. */
+export function flowVideoLengths(model: string = FLOW_VIDEO_MODEL): number[] {
+  return /veo/i.test(model) ? [8] : [4, 6, 8, 10];
+}
+
+export interface FlowResult {
+  data: Buffer;
+  ext: string;
+  /** Video only: the length Flow made. */
+  durationS?: number;
+}
+
+/**
+ * Text ending in `text`: Flow puts an icon name before each label, unspaced
+ * ("crop_9_169:16"), and some labels end in whitespace (" Start ").
+ */
+const exactly = (text: string) => new RegExp(`${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`);
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new Error('Cancelled by user'));
+    const t = setTimeout(resolve, ms);
+    signal?.addEventListener('abort', () => (clearTimeout(t), reject(new Error('Cancelled by user'))), { once: true });
+  });
+}
+
+// ── The project ─────────────────────────────────────────────────────────────
+
+/** Each account has its own project (a project belongs to the Google account that made it). */
+const projectFile = (account: BrowserAccount) =>
+  path.join(path.dirname(profileDir('flow')), account === 'flow' ? 'flow-project.json' : `${account}-project.json`);
+
+async function savedProjectUrl(account: BrowserAccount): Promise<string | null> {
+  if (account === 'flow' && process.env.FLOW_PROJECT_URL) return process.env.FLOW_PROJECT_URL;
+  try {
+    return (JSON.parse(await readFile(projectFile(account), 'utf8')) as { url?: string }).url ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Open the tool's project, creating it the first time (or when it was deleted). */
+async function openProject(page: Page, account: BrowserAccount): Promise<void> {
+  const saved = await savedProjectUrl(account);
+  if (saved) {
+    if (!page.url().startsWith(saved)) await page.goto(saved, { waitUntil: 'domcontentloaded' });
+    // A deleted project sends you home.
+    if (
+      await page
+        .locator('.ProseMirror[contenteditable=true]')
+        .waitFor({ timeout: 20_000 })
+        .then(
+          () => true,
+          () => false,
+        )
+    ) {
+      return;
+    }
+  }
+  await page.goto(HOME, { waitUntil: 'domcontentloaded' });
+  if (/accounts\.google\.com|\/about/.test(page.url())) {
+    throw new Error(`${FLOW_NOT_SIGNED_IN} Open Accounts and connect ${accountInfo(account).name}.`);
+  }
+  await page.locator('button:has-text("New project")').click({ timeout: 20_000 });
+  await page.waitForURL(/\/project\//, { timeout: 30_000 });
+  const url = page.url().split('?')[0];
+  const title = page.locator('input[aria-label="Editable text"]').first();
+  await title.click().catch(() => {});
+  await page.keyboard.press('Control+A');
+  await page.keyboard.type(PROJECT_NAME);
+  await page.keyboard.press('Enter');
+  await mkdir(path.dirname(projectFile(account)), { recursive: true });
+  await writeFile(projectFile(account), JSON.stringify({ url }));
+  await page.locator('.ProseMirror[contenteditable=true]').waitFor({ timeout: 20_000 });
+}
+
+/** The tab the worker uses: the one already on the project, or a new one. */
+async function workPage(account: BrowserAccount): Promise<{ page: Page; detach: () => Promise<void> }> {
+  const { browser, context } = await attach(account);
+  const saved = await savedProjectUrl(account);
+  const page = (saved && context.pages().find((p) => p.url().startsWith(saved))) || (await context.newPage());
+  return { page, detach: () => browser.close().catch(() => {}) };
+}
+
+// ── The composer ────────────────────────────────────────────────────────────
+
+/** Close menus and popovers (Escape does not: their backdrop does). */
+async function closeOverlays(page: Page): Promise<void> {
+  for (let i = 0; i < 6; i++) {
+    const backdrop = page.locator('.cdk-overlay-backdrop-showing').last();
+    if (!(await backdrop.count())) return;
+    // Most close on a backdrop click; the Tile grid settings menu kept its
+    // backdrop up and blocked the next click, so Escape every other try.
+    if (i % 2) await page.keyboard.press('Escape').catch(() => {});
+    else await backdrop.click({ position: { x: 4, y: 4 }, force: true }).catch(() => {});
+    await page.waitForTimeout(400);
+  }
+  if (await page.locator('.cdk-overlay-backdrop-showing').count()) console.warn('[flow] a menu would not close');
+}
+
+/** Notices that sit over the page: what's new, onboarding tips. */
+async function dismissNotices(page: Page): Promise<void> {
+  for (const sel of ['button:has-text("Get started")', 'button[aria-label="Got it, dismiss onboarding message"]']) {
+    const b = page.locator(sel).first();
+    if (await b.isVisible().catch(() => false)) await b.click().catch(() => {});
+  }
+}
+
+async function agentOff(page: Page): Promise<void> {
+  const chip = page.locator('button.agent-mode-chip').first();
+  for (let i = 0; i < 3; i++) {
+    if ((await chip.getAttribute('aria-pressed').catch(() => 'false')) !== 'true') return;
+    await chip.click();
+    await page.waitForTimeout(600);
+  }
+  throw new Error('Flow: could not turn Agent mode off.');
+}
+
+/** Empty the prompt and the frame/ingredient slots left by the last job. */
+async function clearComposer(page: Page): Promise<void> {
+  const clear = page.locator('button[aria-label="Clear prompt"]').first();
+  if (await clear.isVisible().catch(() => false)) {
+    await clear.click();
+    await page.waitForTimeout(400);
+  }
+}
+
+/**
+ * The composer's Settings button. Flow keeps a hidden copy in the page and
+ * hides the real one while the composer is collapsed: clicking "the" button
+ * waited 30s on the hidden one and failed the job (shots 1 and 5 of the white
+ * Valenzuela clone). The visible one, after opening the composer if needed.
+ */
+async function settingsTrigger(page: Page): Promise<Locator> {
+  const visible = page.locator('button[aria-label="Settings trigger"]:visible').first();
+  if (await visible.count()) return visible;
+  await page
+    .locator('.ProseMirror[contenteditable=true]')
+    .first()
+    .click({ timeout: 5000 })
+    .catch(() => {});
+  await visible.waitFor({ state: 'visible', timeout: 10_000 }).catch(() => {});
+  return visible;
+}
+
+async function openSettings(page: Page): Promise<Locator> {
+  const pop = page.locator('.cdk-overlay-container');
+  const family = pop.locator('button[aria-label="Select model family"]');
+  if (!(await family.isVisible().catch(() => false))) {
+    await closeOverlays(page);
+    await (await settingsTrigger(page)).click();
+  }
+  await family.waitFor({ timeout: 8000 });
+  return pop;
+}
+
+/** The settings popover has no backdrop: its trigger toggles it. */
+async function closeSettings(page: Page): Promise<void> {
+  await closeOverlays(page); // the model menu, if open
+  const family = page.locator('.cdk-overlay-container button[aria-label="Select model family"]');
+  for (let i = 0; i < 3 && (await family.isVisible().catch(() => false)); i++) {
+    await (await settingsTrigger(page)).click();
+    await page.waitForTimeout(500);
+  }
+  if (await family.isVisible().catch(() => false)) throw new Error('Flow: the settings popover did not close.');
+}
+
+async function pickRadio(pop: Locator, text: string, what: string): Promise<void> {
+  const radio = pop
+    .locator('[role=radio]')
+    .filter({ hasText: exactly(text) })
+    .first();
+  // Options for a mode appear a moment after the mode is picked.
+  if (
+    !(await radio.waitFor({ timeout: 4000 }).then(
+      () => true,
+      () => false,
+    ))
+  )
+    throw new Error(`Flow: no "${text}" ${what} option in this mode.`);
+  if ((await radio.getAttribute('aria-checked')) !== 'true') await radio.click();
+}
+
+async function pickModel(page: Page, pop: Locator, model: string): Promise<void> {
+  const family = pop.locator('button[aria-label="Select model family"]');
+  if ((await family.innerText()).includes(model)) return;
+  await family.click();
+  const item = page
+    .locator('[role=menuitem]')
+    .filter({ hasText: exactly(model) })
+    .first();
+  if (
+    !(await item.waitFor({ timeout: 4000 }).then(
+      () => true,
+      () => false,
+    ))
+  ) {
+    const offered = (await page.locator('[role=menuitem]').allInnerTexts()).map((t) => t.replace(/^\S+\s/, '').trim());
+    throw new Error(`Flow has no model "${model}". Offered: ${offered.join(', ')}.`);
+  }
+  await item.click();
+  await page.waitForTimeout(300);
+}
+
+/** Flow's aspect options for each mode, nearest to what the run renders. */
+function flowAspect(aspect: string, video: boolean): string {
+  if (video) return aspect === '16:9' ? '16:9' : '9:16';
+  return ['16:9', '4:3', '1:1', '3:4', '9:16'].includes(aspect) ? aspect : '9:16';
+}
+
+// ── Images in and out ───────────────────────────────────────────────────────
+
+/** A local copy of `file` named by its content: the name Flow will list it under. */
+async function uploadName(file: string): Promise<string> {
+  const { createHash } = await import('node:crypto');
+  const bytes = await readFile(file);
+  const ext = path.extname(file) || '.png';
+  const name = `ct-${createHash('sha1').update(bytes).digest('hex').slice(0, 16)}${ext}`;
+  const dir = path.join(os.tmpdir(), 'creative-tool-flow');
+  await mkdir(dir, { recursive: true });
+  const copy = path.join(dir, name);
+  await copyFile(file, copy);
+  return copy;
+}
+
+/**
+ * Put an image into a slot: `opener` opens Flow's picker ("Select a frame
+ * image" / ingredients), where the image is found by name or uploaded, then
+ * added to the prompt.
+ */
+async function addImage(page: Page, opener: Locator, file: string): Promise<void> {
+  const copy = await uploadName(file);
+  const name = path.basename(copy);
+  await opener.click();
+  const upload = page.locator('button:has-text("Upload media")').first();
+  await upload.waitFor({ timeout: 8000 });
+
+  const search = page.locator('input[aria-label="Search assets"]').first();
+  if (await search.isVisible().catch(() => false)) {
+    await search.fill(name);
+    await page.waitForTimeout(800);
+  }
+  let option = page.locator('[role=option]').filter({ hasText: name }).first();
+  if (!(await option.isVisible().catch(() => false))) {
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 10_000 }), upload.click()]);
+    await chooser.setFiles(copy);
+    option = page.locator('[role=option]').filter({ hasText: name }).first();
+    // Flow can stop an upload to ask the account holder to confirm they have
+    // the rights to the image. That is theirs to confirm, not the tool's.
+    const rights = page.getByText('Rights to use this image').first();
+    for (const until = Date.now() + 60_000; ;) {
+      if (await option.isVisible().catch(() => false)) break;
+      if (await rights.isVisible().catch(() => false)) {
+        throw new Error(`${FLOW_NEEDS_CONSENT} Open the Flow window, read the "Rights to use this image" notice and answer it yourself, then retry.`);
+      }
+      if (Date.now() > until) throw new Error('Flow: the uploaded image did not appear in the picker.');
+      await page.waitForTimeout(700);
+    }
+  }
+  await option.click();
+  // The frame picker previews the choice and asks for "Add to prompt" (kept
+  // disabled while an upload is processed); the ingredients picker adds it on
+  // the click and closes by itself, flashing that button on the way out.
+  const add = page.locator('button:has-text("Add to prompt")').first();
+  for (const until = Date.now() + 60_000; Date.now() < until;) {
+    await page.waitForTimeout(700);
+    if (!(await upload.isVisible().catch(() => false))) break;
+    if ((await add.isVisible().catch(() => false)) && (await add.isEnabled().catch(() => false))) {
+      await add.click({ timeout: 3000 }).catch(() => {});
+    }
+  }
+  if (await upload.isVisible().catch(() => false)) throw new Error('Flow: the image picker did not take the image.');
+  // The chip is busy while Flow takes the image in.
+  await page
+    .locator('button[aria-busy="true"]')
+    .first()
+    .waitFor({ state: 'detached', timeout: 60_000 })
+    .catch(() => {});
+}
+
+interface Tile {
+  /** Position in the grid (newest first), to hover it. */
+  index: number;
+  title: string;
+  id: string | null;
+  /** The image's URL; for a video, its URL once the tile has been hovered. */
+  src: string | null;
+  kind: 'image' | 'video' | null;
+  /** Made by a prompt (it has "Reuse prompt"), not an upload. */
+  generated: boolean;
+  /** Flow marked it failed (flow-error-tile). */
+  failed: boolean;
+  /** Still being made (flow-pending-tile). */
+  pending: boolean;
+  /** It was in the grid before this job pressed Start (markBefore). */
+  before: boolean;
+  /** The job that claimed it as its own (claim). */
+  job: string | null;
+  text: string;
+}
+
+/**
+ * The project's tiles. An image tile carries data-media-id; a video tile shows
+ * only a thumbnail (flow-content.google/image/<id>) and loads its <video>
+ * (…/video/<id>, signed separately) when hovered, so its id is read off the
+ * thumbnail. A tile still being made, or failed, has no id at all.
+ */
+function readTiles(page: Page): Promise<Tile[]> {
+  return page.evaluate(() =>
+    [...document.querySelectorAll('flow-grid-tile-container')].map((tile, index) => {
+      const media = tile.querySelector('[data-media-id]') as HTMLElement | null;
+      const video = tile.querySelector('video') as HTMLVideoElement | null;
+      // Media came from flow-content…; since October 2026 from flow.google.com/asb/….
+      const img = tile.querySelector('img[src*="flow-content"], img[src*="/asb/"]') as HTMLImageElement | null;
+      const isVideo = Boolean(tile.querySelector('flow-video-tile'));
+      const fromUrl = img?.src.match(/\/(?:image|video)\/([0-9a-f-]{36})/)?.[1] ?? null;
+      return {
+        index,
+        title: tile.getAttribute('aria-label') ?? '',
+        id: media?.getAttribute('data-media-id') ?? fromUrl,
+        src: isVideo ? video?.currentSrc || video?.src || null : (img?.src ?? null),
+        kind: isVideo ? ('video' as const) : img ? ('image' as const) : null,
+        generated: Boolean(tile.querySelector('button[aria-label="Reuse prompt"]')),
+        failed: Boolean(tile.querySelector('flow-error-tile')),
+        pending: Boolean(tile.querySelector('flow-pending-tile')),
+        before: tile.hasAttribute('data-ct-before'),
+        job: tile.getAttribute('data-ct-job'),
+        text: (tile as HTMLElement).innerText.replace(/\s+/g, ' ').trim(),
+      };
+    }),
+  );
+}
+
+/** Mark every tile now in the grid, just before Start, as not this job's. */
+function markBefore(page: Page): Promise<void> {
+  return page.evaluate(() => document.querySelectorAll('flow-grid-tile-container').forEach((t) => t.setAttribute('data-ct-before', '')));
+}
+
+/** Mark the tile at `index` as this job's own. */
+function claim(page: Page, index: number, job: string): Promise<void> {
+  return page.evaluate(([i, j]) => document.querySelectorAll('flow-grid-tile-container')[i as number]?.setAttribute('data-ct-job', j as string), [
+    index,
+    job,
+  ] as const);
+}
+
+/** Hover a finished video tile until it loads its <video>, and return the URL. */
+async function videoUrl(page: Page, index: number): Promise<string> {
+  const tile = page.locator('flow-grid-tile-container').nth(index);
+  await tile.hover();
+  const video = tile.locator('video[src*="flow-content"], video[src*="/asb/"]').first();
+  await video.waitFor({ state: 'attached', timeout: 20_000 });
+  const src = await video.getAttribute('src');
+  await page.mouse.move(2, 2).catch(() => {});
+  if (!src) throw new Error('Flow: the finished video has no URL.');
+  return src;
+}
+
+const PROGRESS = /\d+\s*%/;
+const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
+
+/**
+ * Wait for the tile this job made, and download its file.
+ *
+ * Other tiles are in the grid meanwhile: uploads (no "Reuse prompt"), failed
+ * tiles of earlier jobs, clips of earlier jobs still being made — and Flow
+ * names tiles after the prompt, so a retry of a shot has the same title as the
+ * try before it. Titles identify nothing. Instead every tile is marked in the
+ * page just before Start (markBefore), and this job's tile is the newest one
+ * without that mark (Flow puts the newest first), marked as the job's own
+ * (claim) and followed to its result or to Flow's failure tile. Should Flow
+ * redraw the grid and drop the marks, a tile with a media id known from before
+ * is still never taken, and the newest unknown tile is claimed again.
+ */
+async function waitForResult(
+  page: Page,
+  prompt: string,
+  start: { job: string; ids: Set<string>; srcs?: Set<string>; at?: number },
+  want: 'image' | 'video',
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<{ data: Buffer; ext: string }> {
+  const head = squash(prompt).slice(0, 40);
+  const status = (text: string) => {
+    const at = head ? text.indexOf(head) : -1;
+    return (at < 0 ? text : text.slice(0, at) + text.slice(at + squash(prompt).length)).trim();
+  };
+  const deadline = Date.now() + timeoutMs;
+  let lastNote = '';
+  let title: string | null = null;
+  while (Date.now() < deadline) {
+    await sleep(POLL_MS, signal);
+    const tiles = await readTiles(page).catch(() => [] as Tile[]);
+    // Ours: the tile marked as this job's; should a redraw of the grid drop
+    // the mark, the newest unmarked tile under the title it had.
+    let mine: Tile | undefined = tiles.find((t) => t.job === start.job) ?? (title ? tiles.find((t) => t.title === title && !t.before && !t.job) : undefined);
+    if (!mine) {
+      // Claimed only while it is being made (or failed at once, at the top):
+      // a finished tile is an earlier job's, whatever marks the grid lost.
+      mine = tiles.find((t) => t.generated && !t.before && !t.job && !(t.id && start.ids.has(t.id)) && (t.pending || (t.failed && t.index === 0)));
+    }
+    if (!mine && start.srcs && start.at && Date.now() - start.at > 60_000) {
+      // The marks are lost when Flow redraws the grid (a failed tile removed),
+      // and a tile that finished meanwhile was never claimed: the worker waited
+      // out its 12 minutes while the clip sat finished. After a minute — any
+      // clip of ours is in the grid by then — the newest tile, finished, made
+      // by a prompt, with media that was not in the grid at Start, is ours:
+      // jobs on one window run one at a time.
+      const top = tiles[0];
+      if (
+        top &&
+        top.generated &&
+        top.kind === want &&
+        !top.pending &&
+        !top.failed &&
+        !top.job &&
+        top.src &&
+        !start.srcs.has(top.src) &&
+        !(top.id && start.ids.has(top.id))
+      ) {
+        console.warn('[flow] the grid lost its marks; taking the newest finished tile as this job’s');
+        mine = top;
+      }
+    }
+    if (!mine) continue;
+    if (mine.job !== start.job) await claim(page, mine.index, start.job).catch(() => {});
+    title = mine.title || title;
+    if (mine.failed)
+      throw new Error(
+        `Flow: generation failed — ${status(mine.text)
+          .replace(/^warning\s*/, '')
+          .slice(0, 300)}`,
+      );
+    // Finished: no longer a pending tile and no progress left. A finished
+    // video tile may come without its thumbnail (so without an id); its clip
+    // is read by hovering it, which loads the <video>.
+    const finished = mine.kind === want && !mine.pending && !PROGRESS.test(status(mine.text));
+    if (finished && (want === 'video' || (mine.id && mine.src))) {
+      const src = want === 'video' ? (mine.src ?? (await videoUrl(page, mine.index))) : mine.src!;
+      return { data: await download(page, src), ext: want === 'video' ? 'mp4' : 'jpg' };
+    }
+    const note = status(mine.text);
+    if (note && note !== lastNote) console.log(`[flow] ${note.slice(0, 120)}`);
+    lastNote = note;
+  }
+  throw new Error(`Flow: no ${want} after ${Math.round(timeoutMs / 1000)}s.`);
+}
+
+/**
+ * Veo makes sound with every clip, and a clip whose sound fails is lost
+ * ("Audio generation failed"). The clips are muted under the voiceover at
+ * render anyway, so Flow is asked for silent videos (Tile grid settings →
+ * Return silent videos). FLOW_SILENT_VIDEOS=0 leaves the setting alone.
+ */
+let silentConfirmed = false;
+async function silentVideos(page: Page): Promise<void> {
+  if (process.env.FLOW_SILENT_VIDEOS === '0' || silentConfirmed) return;
+  // The setting is the account's, kept by Flow: once seen on, it is not
+  // opened again. A page that will not show it costs a warning, not the clip.
+  const menu = page.locator('button[aria-label="Tile grid settings"]').first();
+  if (
+    !(await menu.click({ timeout: 8000 }).then(
+      () => true,
+      () => false,
+    ))
+  ) {
+    console.warn('[flow] could not open Tile grid settings; clips may come with sound');
+    return;
+  }
+  const toggle = page.locator('button[role=switch][aria-label="Return silent videos toggle"]').first();
+  if (
+    !(await toggle.waitFor({ timeout: 5000 }).then(
+      () => true,
+      () => false,
+    ))
+  ) {
+    console.warn('[flow] no "Return silent videos" setting found; clips will have sound');
+  } else {
+    if ((await toggle.getAttribute('aria-checked')) !== 'true') {
+      await toggle.click();
+      await page.waitForTimeout(400);
+    }
+    silentConfirmed = (await toggle.getAttribute('aria-checked')) === 'true';
+  }
+  await closeOverlays(page);
+  // The menu can stay open without a backdrop for closeOverlays to click, and
+  // then covers the Settings button: the first job of every worker failed on
+  // "Settings trigger" (twice, shot 1 of the Valenzuela white clone).
+  for (let i = 0; i < 3 && (await toggle.isVisible().catch(() => false)); i++) {
+    await page.keyboard.press('Escape').catch(() => {});
+    await page.waitForTimeout(300);
+    if (await toggle.isVisible().catch(() => false)) {
+      await page.mouse.click(8, 8).catch(() => {});
+      await page.waitForTimeout(400);
+    }
+  }
+  if (await toggle.isVisible().catch(() => false)) console.warn('[flow] the Tile grid settings menu would not close');
+}
+
+/**
+ * Scroll the grid back to the top. Scrolled down, Flow hides its toolbar
+ * (Tile grid settings could not be clicked), and the grid only draws the
+ * tiles in view — a new tile, always first, may not be on the page at all.
+ */
+async function scrollToTop(page: Page): Promise<void> {
+  await page
+    .evaluate(() => {
+      window.scrollTo(0, 0);
+      document.querySelectorAll('*').forEach((el) => {
+        if (el.scrollTop > 0) el.scrollTop = 0;
+      });
+    })
+    .catch(() => {});
+  await page.waitForTimeout(300);
+}
+
+/** Flow's media URLs are signed and readable as is; inside the page as a fallback. */
+async function download(page: Page, src: string): Promise<Buffer> {
+  if (/^https?:/.test(src)) {
+    const res = await fetch(src).catch(() => null);
+    if (res?.ok) return Buffer.from(await res.arrayBuffer());
+    // With the browser's cookies, outside the page: an extension in the
+    // profile broke fetch() inside it ("Failed to fetch" on …/asb/ media).
+    const viaBrowser = await page
+      .context()
+      .request.get(src)
+      .catch(() => null);
+    if (viaBrowser?.ok()) return Buffer.from(await viaBrowser.body());
+  }
+  const b64 = await page.evaluate(async (url) => {
+    const res = await fetch(url, { credentials: 'include' });
+    if (!res.ok) throw new Error(`download ${res.status}`);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+  }, src);
+  return Buffer.from(b64, 'base64');
+}
+
+// ── Jobs ────────────────────────────────────────────────────────────────────
+
+/**
+ * The credits the account menu shows ("0 Google Flow credits", "2,500 AI
+ * credits" — the AI credits are spent once the plan's run out). Null when the
+ * menu could not be read.
+ */
+export async function readFlowCredits(page: Page): Promise<{ plan: number | null; extra: number | null; resets: string | null } | null> {
+  const button = page.locator('button[aria-label="Account details"]').first();
+  if (!(await button.isVisible().catch(() => false))) return null;
+  await button.click();
+  try {
+    const plan = page.getByText(/[\d,]+\s+Google Flow credits/).first();
+    await plan.waitFor({ timeout: 5000 });
+    const num = async (re: RegExp) => {
+      const t = await page
+        .getByText(re)
+        .first()
+        .innerText({ timeout: 1500 })
+        .catch(() => '');
+      const m = t.match(/([\d,]+)/);
+      return m ? Number(m[1].replace(/,/g, '')) : null;
+    };
+    // When the plan's credits come back, if the menu says ("Renews on Nov 3", "Resets in 12 days").
+    const resets = await page
+      .getByText(/\b(renew|reset|refresh)(s|ed)?\b/i)
+      .first()
+      .innerText({ timeout: 1000 })
+      .then((t) => t.replace(/\s+/g, ' ').trim().slice(0, 80) || null)
+      .catch(() => null);
+    return { plan: await num(/[\d,]+\s+Google Flow credits/), extra: await num(/^[\d,]+\s+AI credits/), resets };
+  } catch {
+    return null;
+  } finally {
+    await page.keyboard.press('Escape').catch(() => {});
+    await closeOverlays(page);
+  }
+}
+
+const creditsReadAt = new Map<BrowserAccount, number>();
+
+/** Read the credits now and then (not every job: it opens a menu), for the status banner and the choice of account. */
+async function noteCredits(page: Page, account: BrowserAccount, force = false): Promise<{ plan: number | null; extra: number | null } | null> {
+  if (!force && Date.now() - (creditsReadAt.get(account) ?? 0) < 5 * 60_000) return null;
+  creditsReadAt.set(account, Date.now());
+  const credits = await readFlowCredits(page).catch(() => null);
+  if (credits) await rememberCredits(account, credits).catch(() => {});
+  return credits;
+}
+
+/**
+ * The Flow accounts in the order a job should try them: not waiting on their
+ * holder, most credits left, the first account on a tie. An account checked
+ * and found signed out is left out (it would only fail), unless it is the
+ * only one — then its error says what to do.
+ */
+export async function flowOrder(): Promise<BrowserAccount[]> {
+  // Off, signed-out and resting accounts (lib/accounts/health.ts) are left out;
+  // when none is left, a short rest is waited out, else the error says why.
+  const list = await orderOrWait('Google Flow', await knownAccounts('flow'), (x) => `browser:${x.account}`);
+  const left = (k: (typeof list)[number]['known']) => (k?.credits ? (k.credits.plan ?? 0) + (k.credits.extra ?? 0) : null);
+  const usable = list.filter(({ known }) => known?.signedIn !== false);
+  const pool = usable.length ? usable : list.slice(0, 1);
+  const ranked = pool
+    .map((x, i) => ({ ...x, i }))
+    .sort((a, b) => {
+      const blocked = Number(Boolean(a.known?.blocked)) - Number(Boolean(b.known?.blocked));
+      if (blocked) return blocked;
+      // Unknown credits rank after known ones with some left, before empty ones.
+      const la = left(a.known) ?? 0.5;
+      const lb = left(b.known) ?? 0.5;
+      return lb - la || a.i - b.i;
+    })
+    .map((x) => x.account);
+  // The user's order on the Accounts page, when set to Manual (lib/accounts/priority.ts).
+  return applyPriority('browser:flow', ranked, (a) => `browser:${a}`);
+}
+
+/** Errors about the account, not the prompt: another account can do the job. */
+const OTHER_ACCOUNT = (message: string) =>
+  message.startsWith(FLOW_OUT_OF_CREDITS) || message.startsWith(FLOW_NEEDS_CONSENT) || message.startsWith(FLOW_NOT_SIGNED_IN);
+
+/**
+ * A job on one of the Flow accounts: first a free one (not used by this
+ * process, not held by another), else wait for the best. When the account
+ * cannot do it (no credits, a notice to answer, signed out) the next account
+ * takes the job; a failed generation or a refused prompt is not passed on —
+ * that is about the prompt, and a started clip may already have been paid for.
+ */
+async function run<T>(signal: AbortSignal | undefined, job: (page: Page) => Promise<T>): Promise<T> {
+  const order = await flowOrder();
+  const tried = new Set<BrowserAccount>();
+  let last: unknown = null;
+  for (const wait of [false, true]) {
+    for (const account of order) {
+      if (tried.has(account) || (!wait && busyHere(account))) continue;
+      try {
+        return await runOn(account, signal, job, wait ? undefined : 0);
+      } catch (err) {
+        if (err instanceof BrowserBusy) continue;
+        tried.add(account);
+        const message = err instanceof Error ? err.message : String(err);
+        if (signal?.aborted || !OTHER_ACCOUNT(message)) throw err;
+        last = err;
+        if (order.some((a) => !tried.has(a))) {
+          console.warn(`[flow] ${accountInfo(account).name}: ${message.slice(0, 120)} — trying the next account`);
+          logSwitch(`browser:${account}`, message.slice(0, 160));
+        }
+      }
+    }
+  }
+  throw last ?? new Error('Google Flow: no account is usable. Open Accounts and connect one.');
+}
+
+async function runOn<T>(account: BrowserAccount, signal: AbortSignal | undefined, job: (page: Page) => Promise<T>, waitMs?: number): Promise<T> {
+  return exclusive(
+    account,
+    async () => {
+      if (signal?.aborted) throw new Error('Cancelled by user');
+      const { page, detach } = await workPage(account);
+      pageAccount.set(page, account);
+      try {
+        await openProject(page, account);
+        // A notice left open by an earlier job blocks every click.
+        if (
+          await page
+            .getByText('Rights to use this image')
+            .first()
+            .isVisible()
+            .catch(() => false)
+        ) {
+          throw new Error(`${FLOW_NEEDS_CONSENT} Open the Flow window, read the "Rights to use this image" notice and answer it yourself, then retry.`);
+        }
+        await dismissNotices(page);
+        await closeSettings(page);
+        await scrollToTop(page);
+        await clearComposer(page);
+        await agentOff(page);
+        const out = await job(page);
+        await rememberBlocked(account, null).catch(() => {});
+        noteSuccess(`browser:${account}`);
+        clearNeedsLogin(`browser:${account}`);
+        await noteCredits(page, account).catch(() => {});
+        return out;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        const id = `browser:${account}`;
+        if (message.startsWith(FLOW_NEEDS_CONSENT)) {
+          await rememberBlocked(account, message).catch(() => {});
+          // It needs the account holder: jobs go to the other accounts meanwhile.
+          noteFailure(id, { kind: 'quota', reason: 'a notice in the Flow window waits for you' });
+        }
+        if (message.startsWith(FLOW_NOT_SIGNED_IN)) {
+          await rememberAccount(account, false, null).catch(() => {});
+          markNeedsLogin(id, `${accountInfo(account).name} is not signed in.`);
+        }
+        if (/Start button is disabled/.test(message)) {
+          const credits = await noteCredits(page, account, true).catch(() => null);
+          if (credits && !credits.plan && !credits.extra) {
+            const out = `${FLOW_OUT_OF_CREDITS} Add credits to ${accountInfo(account).name}'s Google account, then retry.`;
+            await rememberBlocked(account, out).catch(() => {});
+            noteFailure(`browser:${account}`, { kind: 'quota', reason: 'out of Flow and AI credits' });
+            throw new Error(out);
+          }
+        }
+        throw err;
+      } finally {
+        await closeSettings(page).catch(() => {});
+        await detach();
+      }
+    },
+    waitMs === undefined ? undefined : { waitMs },
+  );
+}
+
+async function typeAndStart(page: Page, prompt: string): Promise<{ job: string; ids: Set<string>; srcs: Set<string>; at: number }> {
+  const box = page.locator('.ProseMirror[contenteditable=true]').first();
+  await box.click();
+  await page.keyboard.press('Control+A');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.insertText(prompt);
+  const start = page.locator('button[aria-label="Start generation"]');
+  // It enables a moment after the text is in, and stays off while a slot is loading.
+  for (let i = 0; i < 30 && (await start.isDisabled()); i++) await page.waitForTimeout(500);
+  if (await start.isDisabled()) throw new Error('Flow: the Start button is disabled (out of credits, or a slot still loading).');
+  await scrollToTop(page);
+  const before = await readTiles(page);
+  const ids = new Set(before.map((t) => t.id).filter((id): id is string => Boolean(id)));
+  const srcs = new Set(before.map((t) => t.src).filter((u): u is string => Boolean(u)));
+  await markBefore(page);
+  await start.click();
+  // The generation started: counted for the account's pace (lib/accounts/pacing.ts).
+  const account = pageAccount.get(page);
+  if (account) noteStart(`browser:${account}`);
+  return { job: randomUUID(), ids, srcs, at: Date.now() };
+}
+
+export function flowImage(args: { prompt: string; aspectRatio: string; referenceFiles: string[]; model?: string }, signal?: AbortSignal): Promise<FlowResult> {
+  const model = args.model ?? FLOW_IMAGE_MODEL;
+  return run(signal, async (page) => {
+    const pop = await openSettings(page);
+    await pickRadio(pop, 'Image', 'mode');
+    await pickModel(page, pop, model);
+    await pickRadio(pop, flowAspect(args.aspectRatio, false), 'aspect');
+    await pickRadio(pop, 'x1', 'count');
+    await closeSettings(page);
+
+    for (const file of args.referenceFiles) {
+      await addImage(page, page.locator('button[aria-label="Add ingredients to the prompt box"]').first(), file);
+    }
+    const started = await typeAndStart(page, args.prompt);
+    return waitForResult(page, args.prompt, started, 'image', IMAGE_TIMEOUT_MS, signal);
+  });
+}
+
+export function flowVideo(
+  args: { prompt: string; aspectRatio: string; lengthS: number; startFile: string; endFile?: string | null; model?: string },
+  signal?: AbortSignal,
+): Promise<FlowResult> {
+  const model = args.model ?? FLOW_VIDEO_MODEL;
+  const lengths = flowVideoLengths(model);
+  const length = lengths.find((l) => l >= args.lengthS) ?? lengths[lengths.length - 1];
+  return run(signal, async (page) => {
+    await silentVideos(page);
+    const pop = await openSettings(page);
+    await pickRadio(pop, 'Video', 'mode');
+    await pickRadio(pop, 'Frames', 'video mode');
+    await pickModel(page, pop, model);
+    await pickRadio(pop, flowAspect(args.aspectRatio, true), 'aspect');
+    if (lengths.length > 1) await pickRadio(pop, `${length}s`, 'length');
+    await pickRadio(pop, 'x1', 'count');
+    const cost = await pop
+      .locator('.credit-cost-label')
+      .innerText()
+      .catch(() => '');
+    await closeSettings(page);
+    if (cost) console.log(`[flow] ${model}, ${length}s: ${cost}`);
+
+    await addImage(
+      page,
+      page
+        .locator('button')
+        .filter({ hasText: exactly('Start') })
+        .first(),
+      args.startFile,
+    );
+    if (args.endFile)
+      await addImage(
+        page,
+        page
+          .locator('button')
+          .filter({ hasText: exactly('End') })
+          .first(),
+        args.endFile,
+      );
+    const started = await typeAndStart(page, args.prompt);
+    const out = await waitForResult(page, args.prompt, started, 'video', VIDEO_TIMEOUT_MS, signal);
+    return { ...out, durationS: length };
+  });
+}

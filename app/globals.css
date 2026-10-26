@@ -1,0 +1,162 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens (spec: design spec §2). Light-only on purpose: native controls
+ * stay light under an OS dark theme, and nothing here is swapped for dark.
+ *
+ * Text greys:  text-ink (titles) · text-ink-2 (body) · text-ink-3 (captions,
+ *              helper — the floor for real text) · text-ink-4 (placeholders,
+ *              disabled only).
+ * Lines:       border-line (cards, dividers) · border-line-strong (controls).
+ * Surfaces:    bg-canvas (page) · bg-surface (cards, inputs) · bg-subtle
+ *              (hover, segmented track) · bg-selected (sidebar / row selected).
+ * Accent:      violet only — text-accent, bg-accent, bg-accent-soft. Rose is
+ *              not an accent: it is `danger`.
+ * Status:      success / warn / danger, each with -soft (fill) and -line (border).
+ * Type:        text-display 32 · text-title 28 · text-section 18 ·
+ *              text-subsection 15 · text-body 14.5 · text-secondary 13.5 ·
+ *              text-caption 12.5 (nothing readable under 12px).
+ * Radii:       rounded-control 10 · rounded-card 16 · rounded-modal 20.
+ * Shadows:     shadow-card · shadow-pop (menus, toasts) · shadow-modal.
+ * Widths:      max-w-page-wide 1280 · max-w-page 1100 · max-w-page-narrow 880
+ *              (use <PageShell width=…> rather than these directly).
+ */
+@theme inline {
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --color-ink: #1c1c1f;
+  --color-ink-2: #4a4a52;
+  --color-ink-3: #6b6b74;
+  --color-ink-4: #a3a3ab;
+  --color-line: rgb(0 0 0 / 0.08);
+  --color-line-strong: rgb(0 0 0 / 0.14);
+  --color-canvas: #fafaf9;
+  --color-surface: #ffffff;
+  --color-subtle: rgb(0 0 0 / 0.035);
+  --color-selected: rgb(0 0 0 / 0.06);
+
+  --color-accent: #7c3aed;
+  --color-accent-hover: #6d28d9;
+  --color-accent-soft: #f3eefe;
+  --color-accent-line: #ddd0fb;
+  --color-focus: rgb(124 58 237 / 0.35);
+
+  --color-success: #047857;
+  --color-success-soft: #ecfdf5;
+  --color-success-line: #a7f3d0;
+  --color-warn: #92400e;
+  --color-warn-soft: #fffbeb;
+  --color-warn-line: #fde68a;
+  --color-danger: #be123c;
+  --color-danger-soft: #fff1f2;
+  --color-danger-line: #fecdd3;
+
+  --text-display: 32px;
+  --text-display--line-height: 40px;
+  --text-display--font-weight: 600;
+  --text-title: 28px;
+  --text-title--line-height: 36px;
+  --text-title--font-weight: 600;
+  --text-section: 18px;
+  --text-section--line-height: 26px;
+  --text-section--font-weight: 600;
+  --text-subsection: 15px;
+  --text-subsection--line-height: 22px;
+  --text-subsection--font-weight: 600;
+  --text-body: 14.5px;
+  --text-body--line-height: 22px;
+  --text-secondary: 13.5px;
+  --text-secondary--line-height: 20px;
+  --text-caption: 12.5px;
+  --text-caption--line-height: 18px;
+
+  --radius-control: 10px;
+  --radius-card: 16px;
+  --radius-modal: 20px;
+
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.04);
+  --shadow-pop: 0 8px 24px -6px rgb(0 0 0 / 0.12), 0 2px 6px rgb(0 0 0 / 0.06);
+  --shadow-modal: 0 24px 64px -12px rgb(0 0 0 / 0.25);
+
+  --container-page-wide: 1280px;
+  --container-page: 1100px;
+  --container-page-narrow: 880px;
+
+  --animate-toast-in: toast-in 160ms ease-out;
+  --animate-pop-in: pop-in 140ms ease-out;
+}
+
+@keyframes toast-in {
+  from { transform: translateY(8px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+@keyframes pop-in {
+  from { transform: scale(0.98); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+
+/* Inside the base layer, so a utility on <body> (bg-canvas, text-ink) always wins. */
+@layer base {
+  :root {
+    color-scheme: light;
+  }
+  body {
+    background: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-feature-settings: 'cv11', 'ss01';
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+/* Horizontal scrollers (page tabs on a phone) without a visible scrollbar. */
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/*
+ * Caption animations for the editor canvas. Each mirrors the ASS override the
+ * export renderer writes for the same setting (lib/render/captions.ts), with
+ * the same durations — so what plays in the editor is what ships.
+ */
+@keyframes cap-pop {
+  from { transform: scale(1.12); }
+  to { transform: scale(1); }
+}
+@keyframes cap-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes cap-slide {
+  from { transform: translateY(0.4em); }
+  to { transform: translateY(0); }
+}
+
+/*
+ * Tailwind v4 dropped Preflight's `cursor: pointer` on buttons, so every
+ * action in the app showed an arrow and read as plain text. Restored for
+ * anything clickable; disabled controls keep the arrow so they don't look live.
+ * In the base layer, so a `cursor-*` utility on an element still wins.
+ */
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  summary,
+  select:not(:disabled),
+  input[type="checkbox"]:not(:disabled),
+  input[type="radio"]:not(:disabled),
+  input[type="color"]:not(:disabled),
+  input[type="range"]:not(:disabled),
+  input[type="file"]:not(:disabled),
+  label:has(> input[type="checkbox"], > input[type="radio"]) {
+    cursor: pointer;
+  }
+  button:disabled,
+  [role="button"][aria-disabled="true"] {
+    cursor: not-allowed;
+  }
+}

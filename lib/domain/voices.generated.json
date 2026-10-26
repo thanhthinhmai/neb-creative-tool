@@ -1,0 +1,110 @@
+{
+  "house-m1": {
+    "id": "y0s2ExEMuum3muUnA6Zd",
+    "name": "Marcus - Bright, Upbeat and Clear",
+    "previewUrl": "https://storage.googleapis.com/eleven-public-prod/database/workspace/9f331c0ac2ea47838ad80c5a31819f15/voices/y0s2ExEMuum3muUnA6Zd/5TXfB5O5rQnIoAihDhsi.mp3",
+    "wps": 3.29
+  },
+  "house-m2": {
+    "id": "g6fJBFvZZp41FerGMMx7",
+    "name": "Giovanni",
+    "previewUrl": "https://storage.googleapis.com/eleven-public-prod/73xPyuaLNWNisjLdCn4DvpEAYa32/voices/g6fJBFvZZp41FerGMMx7/d076459a-012d-4122-b84c-d7e437bdf734.mp3",
+    "wps": 2.56
+  },
+  "house-m3": {
+    "id": "TX3LPaxmHKxFdv7VOQHJ",
+    "name": "Liam - Energetic, Social Media Creator",
+    "previewUrl": "https://storage.googleapis.com/eleven-public-prod/premade/voices/TX3LPaxmHKxFdv7VOQHJ/63148076-6363-42db-aea8-31424308b92c.mp3",
+    "wps": 3.2
+  },
+  "house-f1": {
+    "id": "XfNU2rGpBa01ckF309OY",
+    "name": "Nichalia Schwartz - Friendly, Bright 20s-30s",
+    "previewUrl": "https://storage.googleapis.com/eleven-public-prod/custom/voices/XfNU2rGpBa01ckF309OY/kuFJZI5s8GbgYm5f0hMo.mp3",
+    "wps": 3.04
+  },
+  "house-f2": {
+    "id": "qTRV75fy2dUja4REMifv",
+    "name": "Sia - Energetic, Confident ã Commercial",
+    "previewUrl": "https://api.us.elevenlabs.io/v1/voices/qTRV75fy2dUja4REMifv/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJjdXN0b20iLCJ3b3Jrc3BhY2VfaWQiOiJlNWM4OGY1YmJlOWE0YzBkOWEzNzU0OGI4YTI2OWVlNyIsImZpbGVuYW1lIjoiUmIxc0YxSk5nRHJPN1U5eU5Td2EubXAzIiwidGltZXN0YW1wIjoxNzg4NTI2ODAwMDAwMDAwfQ%3D%3D",
+    "wps": 2.57
+  },
+  "house-f3": {
+    "id": "aMSt68OGf4xUZAnLpTU8",
+    "name": "Juniper",
+    "previewUrl": "https://storage.googleapis.com/eleven-public-prod/database/workspace/1da06ea679a54975ad96a2221fe6530d/voices/aMSt68OGf4xUZAnLpTU8/J1MZWsaESdkAy9Offbd7.mp3",
+    "wps": 3.64
+  },
+  "house-f4": {
+    "id": "FGY2WhTYpPnrIDTdsKH5",
+    "name": "Laura - Enthusiast, Quirky Attitude",
+    "previewUrl": "https://api.us.elevenlabs.io/v1/voices/FGY2WhTYpPnrIDTdsKH5/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiI2NzM0MTc1OS1hZDA4LTQxYTUtYmU2ZS1kZTEyZmU0NDg2MTgubXAzIiwidGltZXN0YW1wIjoxNzg4NTI2ODAwMDAwMDAwfQ%3D%3D",
+    "wps": 3.19
+  },
+  "deep-professional": {
+    "id": "Qdoacjdd3OKJ1mMc318A",
+    "name": "Drew - A deep & crisp unique voice",
+    "previewUrl": "https://storage.googleapis.com/eleven-public-prod/database/user/ORe3NGzEcpVLmf1lPgP435AC7Px2/voices/Qdoacjdd3OKJ1mMc318A/dPmXOB8hf460JbO9Jaek.mp3",
+    "wps": 3.14
+  },
+  "soothing-narrator": {
+    "id": "nPczCjzI2devNBz1zQrb",
+    "name": "Brian - Deep, Resonant and Comforting",
+    "previewUrl": "https://api.us.elevenlabs.io/v1/voices/nPczCjzI2devNBz1zQrb/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJwcmVtYWRlIiwiZmlsZW5hbWUiOiIyZGQzZTcyYy00ZmQzLTQyZjEtOTNlYS1hYmM1ZDRlNWFhMWQubXAzIiwidGltZXN0YW1wIjoxNzg4NTI2ODAwMDAwMDAwfQ%3D%3D",
+    "wps": 2.99
+  },
+  "monotone-tech": {
+    "id": "pNInz6obpgDQGcFmaJgB",
+    "name": "Adam - Dominant, Firm",
+    "previewUrl": "https://storage.googleapis.com/eleven-public-prod/premade/voices/pNInz6obpgDQGcFmaJgB/d6905d7a-dd26-4187-bfff-1bd3a5ea7cac.mp3",
+    "wps": 3.07
+  },
+  "soothing-personal": {
+    "id": "tnSpp4vdxKPjI9w0GnoV",
+    "name": "Hope - upbeat and clear",
+    "previewUrl": "https://storage.googleapis.com/eleven-public-prod/custom/voices/tnSpp4vdxKPjI9w0GnoV/LiIyxRT1qFJ1QJPr8sWl.mp3",
+    "wps": 3.52
+  },
+  "og-ai-voiceover": {
+    "id": "pqHfZKP75CvOlQylNhV4",
+    "name": "Bill - Wise, Mature, Balanced",
+    "previewUrl": "https://storage.googleapis.com/eleven-public-prod/premade/voices/pqHfZKP75CvOlQylNhV4/d782b3ff-84ba-4029-848c-acf01285524d.mp3",
+    "wps": 2.66
+  },
+  "storyteller": {
+    "id": "S75jVZ0i3J6Xa5BbK8CE",
+    "name": "Spartan - Deep Narration & Storytelling",
+    "previewUrl": "https://storage.googleapis.com/eleven-public-prod/database/workspace/8ea9ae20a2314572bbe590bb097bbe8d/voices/S75jVZ0i3J6Xa5BbK8CE/cpRMhLr2lZRpzQjKGip5.mp3",
+    "wps": 3.03
+  },
+  "warm-professional": {
+    "id": "hpp4J3VqNfWAUOO0d1Us",
+    "name": "Bella - Professional, Bright, Warm",
+    "previewUrl": "https://storage.googleapis.com/eleven-public-prod/premade/voices/hpp4J3VqNfWAUOO0d1Us/dab0f5ba-3aa4-48a8-9fad-f138fea1126d.mp3",
+    "wps": 3.01
+  },
+  "warm-grounded": {
+    "id": "cgSgspJ2msm6clMCkdW9",
+    "name": "Jessica - Playful, Bright, Warm",
+    "previewUrl": "https://storage.googleapis.com/eleven-public-prod/premade/voices/cgSgspJ2msm6clMCkdW9/56a97bf8-b69b-448f-846c-c3a11683d45a.mp3",
+    "wps": 2.96
+  },
+  "young-broadcast": {
+    "id": "cfc7wVYq4gw4OpcEEAom",
+    "name": "TOP-Nayva-DeepWarmStoryteller-28k-F",
+    "previewUrl": "https://storage.googleapis.com/eleven-public-prod/database/workspace/fc92ed88c0dd4a80ac439afe6933c1b7/voices/cfc7wVYq4gw4OpcEEAom/QvGK619xkO9g6drfIZEx.mp3",
+    "wps": 3.02
+  },
+  "audiobook": {
+    "id": "49S3tHf0uTVzQN5pADIu",
+    "name": "Amy - Warm, Mature, Audiobook Narrator",
+    "previewUrl": "https://storage.googleapis.com/eleven-public-prod/database/workspace/f0e1d78d04c544bda0c83167c8630a02/voices/49S3tHf0uTVzQN5pADIu/822d790c-c8ae-47ee-a9f3-df3b5ed89ebd.mp3",
+    "wps": 2.94
+  },
+  "grandpa-story": {
+    "id": "1SM7GgM6IMuvQlz2BwM3",
+    "name": "Mark - ConvoAI",
+    "previewUrl": "https://api.us.elevenlabs.io/v1/voices/1SM7GgM6IMuvQlz2BwM3/previews/audio?payload=eyJ2b2ljZV9zb3VyY2UiOiJjdXN0b20iLCJ3b3Jrc3BhY2VfaWQiOiJmOTRlMjYwMjAwNzY0Njc4YmFiYzgwN2I5MzViZmIwYiIsImZpbGVuYW1lIjoieTk0RzFyR2l4YXFMMkZ2UDNUdGUubXAzIiwidGltZXN0YW1wIjoxNzg4NTI2ODAwMDAwMDAwfQ%3D%3D",
+    "wps": 3.19
+  }
+}

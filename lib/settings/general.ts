@@ -1,0 +1,187 @@
+import { readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { readJson, writeJson } from '../accounts/jsonFile';
+import { profileDir } from '../browser/chrome';
+
+/**
+ * The app's general choices — which service draws images, makes clips, reads
+ * the voice, plans — set on Settings › General instead of in .env.local.
+ *
+ * getSetting(name): the value chosen on the page; else the environment; else
+ * the built-in default. Read on every call (the file is cached by its change
+ * time), so the app and the worker pick a change up without a restart.
+ *
+ * One exception keeps the test scripts safe: a value a script put into the
+ * environment itself (scripts/e2e*.ts set IMAGE_PROVIDER=mock and so on) —
+ * one that differs from .env.local — wins over the page, so a test run never
+ * reaches a paid service because of a choice made here.
+ *
+ * Left in .env.local on purpose: MEDIA_PROVIDERS (the old one-for-all default,
+ * still the fallback below) and the test switches MOCK_MEDIA / MOCK_FAST.
+ */
+
+export interface SettingOption {
+  value: string;
+  label: string;
+  detail: string;
+}
+
+export interface SettingDef {
+  name: GeneralSetting;
+  label: string;
+  about: string;
+  options: SettingOption[];
+  /** The default when neither the page nor the environment sets it. */
+  fallback: () => string;
+}
+
+export type GeneralSetting = 'IMAGE_PROVIDER' | 'VIDEO_PROVIDER' | 'TTS_PROVIDER' | 'CLAUDE_BACKEND' | 'SOCIAL_PIPELINE';
+
+const media = () => process.env.MEDIA_PROVIDERS ?? 'mock';
+
+export const GENERAL_SETTINGS: SettingDef[] = [
+  {
+    name: 'IMAGE_PROVIDER',
+    label: 'Images (default)',
+    about: 'Draws frames and stills when a run does not pick its own image model.',
+    fallback: media,
+    options: [
+      { value: 'flow', label: 'Google Flow · Nano Banana', detail: 'your Google AI plan, in its Chrome window' },
+      { value: 'codex', label: 'ChatGPT · direct', detail: 'your ChatGPT plan, no browser, several at once' },
+      { value: 'chatgpt', label: 'ChatGPT · browser', detail: 'your ChatGPT plan, in its Chrome window' },
+      { value: 'openai', label: 'OpenAI API', detail: 'gpt-image, billed per image (API key)' },
+      { value: 'fal', label: 'fal · Nano Banana', detail: 'billed per image (fal key)' },
+      { value: 'mock', label: 'Placeholders (test)', detail: 'no service — grey frames, nothing is paid' },
+    ],
+  },
+  {
+    name: 'VIDEO_PROVIDER',
+    label: 'Video clips (default)',
+    about: 'Animates frames into clips when a run does not pick its own video model. Needs a real image service.',
+    fallback: media,
+    options: [
+      { value: 'flow', label: 'Google Flow · Veo', detail: 'your Google AI plan, in its Chrome window' },
+      { value: 'grok', label: 'Grok Imagine', detail: 'any length 1–15 s, billed per second (xAI key)' },
+      { value: 'fal', label: 'fal', detail: 'start + end frame, billed per second (fal key)' },
+      { value: 'mock', label: 'Placeholders (test)', detail: 'no service — nothing is paid' },
+    ],
+  },
+  {
+    name: 'TTS_PROVIDER',
+    label: 'Voice-over',
+    about: 'Reads scripts aloud.',
+    fallback: media,
+    options: [
+      { value: 'elevenlabs', label: 'ElevenLabs', detail: 'the voices in the Voice picker (API key)' },
+      { value: 'mock', label: 'Silent timing (test)', detail: 'no audio, only predicted timings' },
+    ],
+  },
+  {
+    name: 'CLAUDE_BACKEND',
+    label: 'Planner, analysis, QC',
+    about: 'Which Claude the planner, Social analysis, prompt fixes and QC run on.',
+    fallback: () => 'auto',
+    options: [
+      { value: 'auto', label: 'Auto', detail: 'Claude · plan when it is signed in, else the API key' },
+      { value: 'claude-code', label: 'Claude · plan only', detail: 'always the Pro/Max plan (fails when not signed in)' },
+      { value: 'api', label: 'Claude API only', detail: 'always the API key, billed per token' },
+    ],
+  },
+  {
+    name: 'SOCIAL_PIPELINE',
+    label: 'How Social draws shots',
+    about: 'How a planned Social shot becomes a frame.',
+    fallback: () => 'prompt',
+    options: [
+      { value: 'prompt', label: 'Described', detail: 'Claude writes the picture; drawn with our product photos attached' },
+      { value: 'copy', label: 'Copied', detail: 'the reference frame itself is redrawn with our product (fal edit model)' },
+    ],
+  },
+];
+
+const defOf = (name: GeneralSetting) => GENERAL_SETTINGS.find((d) => d.name === name)!;
+
+const storeFile = () => path.join(path.dirname(profileDir('flow')), 'app-settings.json');
+
+type Store = Partial<Record<GeneralSetting, string>>;
+
+function readStore(): Store {
+  return readJson<Store>(storeFile(), () => ({}));
+}
+
+// .env.local as written in the file — to tell its values from ones a script set at run time.
+let envFile: { mtime: number; values: Record<string, string> } | null = null;
+function envLocal(): Record<string, string> {
+  const file = path.join(process.cwd(), '.env.local');
+  try {
+    const mtime = statSync(file).mtimeMs;
+    if (envFile?.mtime !== mtime) {
+      const values: Record<string, string> = {};
+      for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
+        const m = /^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line);
+        if (m) values[m[1]] = /^['"]/.test(m[2]) ? m[2].replace(/^(['"])(.*)\1$/, '$2') : m[2].replace(/\s+#.*$/, '');
+      }
+      envFile = { mtime, values };
+    }
+    return envFile.values;
+  } catch {
+    return {};
+  }
+}
+
+/** The environment's value, and whether a script set it at run time (not from .env.local). */
+function fromEnv(name: GeneralSetting): { value: string | undefined; runtime: boolean } {
+  const value = process.env[name] || undefined;
+  if (value === undefined) return { value, runtime: false };
+  return { value, runtime: envLocal()[name] !== value };
+}
+
+const valid = (name: GeneralSetting, v: string | undefined) => Boolean(v && defOf(name).options.some((o) => o.value === v));
+
+/** The value in force. CLAUDE_BACKEND answers 'auto' | 'claude-code' | 'api'. */
+export function getSetting(name: GeneralSetting): string {
+  return settingSource(name).value;
+}
+
+export function settingSource(name: GeneralSetting): { value: string; source: 'here' | 'env' | 'runtime' | 'default'; envValue: string | null } {
+  const env = fromEnv(name);
+  const norm = (v: string) => (name === 'CLAUDE_BACKEND' ? v.toLowerCase() || 'auto' : v);
+  // A script's own override wins: tests never reach a paid service because of the page.
+  if (env.value !== undefined && env.runtime) return { value: norm(env.value), source: 'runtime', envValue: env.value };
+  let here: string | undefined;
+  try {
+    here = readStore()[name];
+  } catch {
+    here = undefined; // unreadable for a moment: the environment decides
+  }
+  if (valid(name, here)) return { value: here!, source: 'here', envValue: env.value ?? null };
+  if (env.value !== undefined) return { value: norm(env.value), source: 'env', envValue: env.value };
+  return { value: defOf(name).fallback(), source: 'default', envValue: null };
+}
+
+/** Choose a value on the page (null: back to .env.local). Refuses a choice the app cannot run. */
+export function setSetting(name: GeneralSetting, value: string | null): void {
+  if (!GENERAL_SETTINGS.some((d) => d.name === name)) throw new Error('Unknown setting.');
+  if (value !== null && !valid(name, value)) throw new Error(`"${value}" is not a choice for ${defOf(name).label}.`);
+  const store = readStore();
+  const next: Store = { ...store };
+  if (value === null) delete next[name];
+  else next[name] = value;
+  // Real clips need real frames: a mock image cannot be animated (lib/providers/index.ts).
+  const after = (n: GeneralSetting) => (n in next ? next[n]! : settingSourceWithout(n));
+  if (after('VIDEO_PROVIDER') !== 'mock' && after('IMAGE_PROVIDER') === 'mock') {
+    throw new Error('Video clips need a real image service: choose an image service other than Placeholders first.');
+  }
+  writeJson(storeFile(), next);
+}
+
+/** What a setting would be with nothing chosen on the page. */
+function settingSourceWithout(name: GeneralSetting): string {
+  const env = fromEnv(name);
+  return env.value ?? defOf(name).fallback();
+}
+
+/** Everything for the page. */
+export function generalSettings() {
+  return GENERAL_SETTINGS.map((d) => ({ name: d.name, label: d.label, about: d.about, options: d.options, ...settingSource(d.name) }));
+}

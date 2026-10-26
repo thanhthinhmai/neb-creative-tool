@@ -1,0 +1,161 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { run as ffmpeg, probeDuration, FFMPEG } from '../render/ffmpeg';
+
+const exec = promisify(execFile);
+import { save } from '../storage';
+
+/**
+ * A reference video, cut into shots.
+ *
+ * Shot boundaries come from ffmpeg's scene-change score — the same signal an
+ * editor's "detect cuts" uses. Social edits cut fast, so two guards keep the
+ * list usable: a flicker shorter than MIN_SHOT is folded into the shot before
+ * it, and a reel with more than MAX_SHOTS cuts is merged down (shortest first)
+ * so the analysis and the rebuild stay a sensible size.
+ */
+
+export interface DetectedShot {
+  index: number;
+  startS: number;
+  endS: number;
+  /** A still from the middle of the shot, for the UI. */
+  keyframeUrl: string;
+  /**
+   * The shot's first and last frames, full size: what the analysis reads the
+   * motion from, and what the image model redraws with our product in it.
+   * Absent on projects analysed before shots were copied.
+   */
+  firstFrameUrl?: string;
+  lastFrameUrl?: string;
+}
+
+/** Back off from the cut so the last frame is still this shot, not the next. */
+const LAST_FRAME_MARGIN_S = 0.06;
+
+const SCENE_THRESHOLD = Number(process.env.SOCIAL_SCENE_THRESHOLD ?? 0.28);
+/** ffmpeg's own scene score: reads structure and brightness, misses same-brightness colour cuts. */
+const STRUCTURE_THRESHOLD = 0.22;
+const MIN_SHOT = 0.35;
+const MAX_SHOTS = 24;
+
+/**
+ * Cut points, from colour differences between consecutive frames.
+ *
+ * ffmpeg's built-in scene score reads mostly luma: a hard cut between two
+ * shots of similar brightness — a red jersey to a green one — scored near zero
+ * and was missed. Here every frame is shrunk to 32x32 and compared on all three
+ * colour channels; a cut is a difference well above the threshold AND far above
+ * the motion around it, so a fast pan or a flash does not count.
+ */
+const SAMPLE_FPS = 15;
+const SIDE = 32;
+
+async function colourCuts(file: string): Promise<number[]> {
+  const { stdout } = await exec(
+    FFMPEG,
+    ['-hide_banner', '-nostdin', '-loglevel', 'error', '-i', file, '-vf', `fps=${SAMPLE_FPS},scale=${SIDE}:${SIDE}`,
+     '-an', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+    { encoding: 'buffer', maxBuffer: 256 * 1024 * 1024 },
+  );
+  const frameBytes = SIDE * SIDE * 3;
+  const frames = Math.floor(stdout.length / frameBytes);
+  const diffs: number[] = [0];
+  for (let f = 1; f < frames; f++) {
+    let sum = 0;
+    const a = (f - 1) * frameBytes;
+    const b = f * frameBytes;
+    for (let i = 0; i < frameBytes; i++) sum += Math.abs(stdout[a + i] - stdout[b + i]);
+    diffs.push(sum / frameBytes / 255);
+  }
+  const cuts: number[] = [];
+  for (let f = 1; f < frames; f++) {
+    const around = diffs.slice(Math.max(1, f - 4), f).concat(diffs.slice(f + 1, f + 5)).sort((x, y) => x - y);
+    const median = around.length ? around[Math.floor(around.length / 2)] : 0;
+    if (diffs[f] > SCENE_THRESHOLD / 2 && diffs[f] > median * 3 + 0.02) cuts.push(f / SAMPLE_FPS);
+  }
+  return cuts;
+}
+
+export function shotsFromCuts(cuts: number[], duration: number): { startS: number; endS: number }[] {
+  const edges = [0, ...cuts.filter((t) => t < duration).sort((a, b) => a - b), duration];
+  let shots: { startS: number; endS: number }[] = [];
+  for (let i = 0; i < edges.length - 1; i++) {
+    const s = { startS: edges[i], endS: edges[i + 1] };
+    if (s.endS - s.startS < MIN_SHOT && shots.length) shots[shots.length - 1].endS = s.endS;
+    else shots.push(s);
+  }
+  // A very short FIRST shot has no shot before it to join: fold it forwards.
+  if (shots.length > 1 && shots[0].endS - shots[0].startS < MIN_SHOT) {
+    shots[1].startS = 0;
+    shots = shots.slice(1);
+  }
+  while (shots.length > MAX_SHOTS) {
+    let k = 0;
+    for (let i = 1; i < shots.length; i++) {
+      if (shots[i].endS - shots[i].startS < shots[k].endS - shots[k].startS) k = i;
+    }
+    const into = k === 0 ? 1 : k - 1;
+    shots[into] = {
+      startS: Math.min(shots[into].startS, shots[k].startS),
+      endS: Math.max(shots[into].endS, shots[k].endS),
+    };
+    shots.splice(k, 1);
+  }
+  return shots.map((s) => ({ startS: +s.startS.toFixed(3), endS: +s.endS.toFixed(3) }));
+}
+
+export async function detectShots(file: string, key: string): Promise<{ durationS: number; shots: DetectedShot[] }> {
+  const durationS = await probeDuration(file);
+  if (!(durationS > 0)) throw new Error('That file could not be read as video.');
+  const shots = shotsFromCuts(await cutTimes(file), durationS);
+
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'social-keyframes-'));
+  try {
+    const out: DetectedShot[] = [];
+    const still = async (at: number, name: string, width: number) => {
+      const jpg = path.join(dir, `${name}.jpg`);
+      await ffmpeg(['-ss', Math.max(0, at).toFixed(3), '-i', file, '-frames:v', '1', '-vf', `scale='min(${width},iw)':-2`, '-q:v', '2', jpg]);
+      return (await save({ data: await readFile(jpg), ext: 'jpg', key: `social-${name}|${key}` })).url;
+    };
+    for (const [index, s] of shots.entries()) {
+      out.push({
+        index,
+        startS: s.startS,
+        endS: s.endS,
+        keyframeUrl: await still(s.startS + (s.endS - s.startS) / 2, `keyframe-${index}`, 512),
+        firstFrameUrl: await still(s.startS + 0.01, `first-${index}`, 1080),
+        lastFrameUrl: await still(Math.max(s.startS + 0.01, s.endS - LAST_FRAME_MARGIN_S), `last-${index}`, 1080),
+      });
+    }
+    return { durationS, shots: out };
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/** ffmpeg's scene detector: precise timestamps, catches cuts between shots of similar colour. */
+async function structureCuts(file: string): Promise<number[]> {
+  const { stderr } = await exec(
+    FFMPEG,
+    ['-hide_banner', '-nostdin', '-i', file, '-vf', `select='gt(scene,${STRUCTURE_THRESHOLD})',showinfo`, '-an', '-f', 'null', '-'],
+    { maxBuffer: 64 * 1024 * 1024 },
+  ).catch((e: { stderr?: string }) => ({ stderr: e.stderr ?? '' }));
+  return [...String(stderr).matchAll(/pts_time:([\d.]+)/g)].map((m) => Number(m[1])).filter((t) => t > 0);
+}
+
+/**
+ * Both detectors, merged. Each misses what the other sees: structure misses a
+ * red-to-green cut of equal brightness; colour misses a cut between two shots
+ * of the same person in the same kitchen. Cuts within 0.3s of each other are
+ * one cut, timed by the structure detector (frame-accurate) when it has it.
+ */
+async function cutTimes(file: string): Promise<number[]> {
+  const [structure, colour] = await Promise.all([structureCuts(file), colourCuts(file)]);
+  const merged = [...structure];
+  for (const c of colour) if (!merged.some((m) => Math.abs(m - c) < 0.3)) merged.push(c);
+  return merged.sort((a, b) => a - b);
+}
