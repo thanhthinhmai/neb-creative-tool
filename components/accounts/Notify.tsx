@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Badge, Button, Card, CardHeader, Checkbox, Input, confirmDialog, toast } from '@/components/ui';
 
-type Kind = 'needs-login' | 'all-resting' | 'proxy-down' | 'ip-change' | 'strike' | 'rest' | 'switch' | 'pace' | 'success' | 'manual' | 'frames-ready' | 'video-ready' | 'run-failed' | 'clips-ready' | 'api-token' | 'backup-failed';
+type Kind = 'needs-login' | 'all-resting' | 'proxy-down' | 'ip-change' | 'strike' | 'rest' | 'switch' | 'pace' | 'success' | 'manual' | 'frames-ready' | 'video-ready' | 'run-failed' | 'clips-ready' | 'qc-stopped' | 'qc-done' | 'api-token' | 'backup-failed';
 
 interface Settings {
   telegram: { token: string; chatId: string } | null;
@@ -28,6 +28,8 @@ const KINDS: { kind: Kind; label: string }[] = [
   { kind: 'video-ready', label: 'A video is exported' },
   { kind: 'run-failed', label: 'A video stops with an error' },
   { kind: 'clips-ready', label: 'A video’s clips are made (editor open)' },
+  { kind: 'qc-stopped', label: 'The QC auto-fix stopped at a limit (tries, budget)' },
+  { kind: 'qc-done', label: 'The QC auto-fix made every frame and clip pass' },
   { kind: 'api-token', label: 'API token spending (alert level or daily cap reached)' },
   { kind: 'backup-failed', label: 'The database backup failed' },
 ];
@@ -107,7 +109,7 @@ export function NotifySection() {
   const groups: { title: string; kinds: Kind[] }[] = [
     { title: 'Accounts', kinds: ['needs-login', 'all-resting', 'strike', 'rest', 'switch', 'pace', 'success', 'manual'] },
     { title: 'Proxies', kinds: ['proxy-down', 'ip-change'] },
-    { title: 'Videos', kinds: ['frames-ready', 'video-ready', 'run-failed', 'clips-ready'] },
+    { title: 'Videos', kinds: ['frames-ready', 'video-ready', 'run-failed', 'clips-ready', 'qc-stopped', 'qc-done'] },
     { title: 'API tokens', kinds: ['api-token'] },
     { title: 'Backup', kinds: ['backup-failed'] },
   ];

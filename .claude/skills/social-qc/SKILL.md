@@ -31,6 +31,8 @@ clip". In the terminal, do the same: when the fix is new words, write them out
 for the user before anything is redrawn. A redraw with the same words repeats
 the same defect.
 
+**Auto-fix (Settings › QC & auto-fix, lib/queue/autoFix.ts).** When the owner turns it on, the worker regenerates red frames/clips itself until they pass (tries, same-fault, refusal and budget limits; shots marked "Keep as is" are skipped) and runs the whole-run rounds — all frames, all clips, speed (lib/queue/qcRounds.ts, runs.qc_rounds). Preview what it would do: GET /api/runs/<id>/auto-fix?preview=1. When it is off, the rule below holds.
+
 **Nothing is redrawn or regenerated without the user.** The user's rule: QC
 reports the faulty images and clips, and a new image or video is made only
 after they approve it. The checks only report; the fixes are buttons the user

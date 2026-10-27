@@ -24,10 +24,12 @@ import { FRAME_QC_KINDS, QC_KINDS, type ClipQc, type FrameQc, type FrameQcIssue,
  *   checkClip    12 moments of the clip against the approved start frame, the
  *                photos and the reference shot
  *
- * They only report. Nothing is redrawn or regenerated on their word: the user
- * reads the findings on the run page or in the editor and decides (Redraw,
- * Zoom out, Regenerate clip). The user asked for that — every new image or
- * clip is their call.
+ * They only report. What happens next is the owner's choice (Settings › QC &
+ * auto-fix): off (the default), the user reads the findings on the run page or
+ * in the editor and decides (Redraw, Zoom out, Regenerate clip); on, the
+ * worker regenerates what is red until it passes, within the limits set there
+ * (lib/queue/autoFix.ts), and also runs the whole-run rounds
+ * (lib/queue/qcRounds.ts).
  */
 
 const ENABLED = (process.env.CLIP_QC ?? 'on') !== 'off';
@@ -160,7 +162,7 @@ export async function qcNotesFor(shot?: { runId: string; index: number } | null)
 }
 
 /** The notes as text for a check's request, or nothing. */
-function notesText(notes: { template: string | null; product: string | null }): string {
+export function notesText(notes: { template: string | null; product: string | null }): string {
   return [
     notes.product ? 'PRODUCT FACTS (confirmed by the user — true even where the photos are too small to show it):\n' + notes.product : null,
     notes.template ? 'TEMPLATE NOTES (what this shot must be, learned from earlier clones):\n' + notes.template : null,

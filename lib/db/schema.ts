@@ -11,7 +11,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import type { OverlayStyle } from '../domain/captions';
-import type { ClipQc, ClipVersion, FrameQc, FrameVersion } from '../social/clipQcTypes';
+import type { ClipQc, ClipVersion, FrameQc, FrameVersion, QcRounds } from '../social/clipQcTypes';
 import type { ClipPost, TemplateShot } from '../social/templateTypes';
 
 /**
@@ -169,6 +169,8 @@ export const runs = pgTable(
     variantHook: text('variant_hook'),
     /** Made as one of a batch (video_batches.id). */
     batchId: uuid('batch_id'),
+    /** The whole-run QC rounds (all frames, all clips, speed) and the auto-fix state (lib/queue/autoFix.ts). */
+    qcRounds: jsonb('qc_rounds').$type<QcRounds | null>(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

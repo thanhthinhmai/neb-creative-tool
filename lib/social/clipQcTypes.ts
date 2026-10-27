@@ -159,3 +159,113 @@ export interface ClipVersion {
   /** What replaced it: regenerate, clip edit, restore. */
   replacedBy: string;
 }
+
+/**
+ * The QC rounds over a whole run (lib/queue/qcRounds.ts), after each frame and
+ * clip has had its own check:
+ *   frames  all start frames side by side: product, outfit, props, person and
+ *           light the same from shot to shot
+ *   clips   one moment of every clip side by side, in order: continuity
+ *           across the cuts, no shot far off the reference
+ *   speed   how fast each clip plays against real time (the used stretch of the
+ *           vendor's clip squeezed into the shot)
+ * `key` is the set of frames/clips the round looked at: a new frame or clip
+ * makes the round stale, and it runs again.
+ */
+export interface QcRoundIssue {
+  /** Shot number, 1-based. */
+  shot: number;
+  severity: 'severe' | 'minor';
+  note: string;
+}
+
+export interface QcRound {
+  key: string;
+  verdict: 'pass' | 'warn' | 'fail';
+  issues: QcRoundIssue[];
+  checkedAt: string;
+  error?: string;
+}
+
+export interface SpeedRow {
+  shot: number;
+  /** Played speed: 1 = real time, 2 = twice as fast. */
+  speed: number;
+  /** Only shots with a person are held to real time; a product shot may be squeezed. */
+  person: boolean;
+  /** How much our clip moves ÷ how much the same stretch of the reference moves (1 = as much); null = not measured. */
+  motion?: number | null;
+  /** The reference stretch barely moves: the ratio is not judged. */
+  stillReference?: boolean;
+  /** Why it is red, in words (speed and/or motion). */
+  reason?: string | null;
+  verdict: 'pass' | 'fail';
+}
+
+export interface AutoFixState {
+  /** working: fixes queued or running; done: every frame and clip passed; stopped: a limit was reached. */
+  state: 'working' | 'done' | 'stopped';
+  note: string | null;
+  /** Credits the auto-fix has charged on this run. */
+  spent: number;
+  at: string;
+}
+
+export interface QcRounds {
+  frames?: QcRound | null;
+  clips?: QcRound | null;
+  speed?: { key: string; verdict: 'pass' | 'fail'; shots: SpeedRow[]; checkedAt: string } | null;
+  autoFix?: AutoFixState | null;
+  /** Shots (segment ids) the user keeps as they are: the auto-fix never touches them. */
+  keep?: string[];
+  /** Before the clips: how likely each shot is to come out still, and the motion rewritten for it (lib/social/motionRisk.ts). */
+  motionRisk?: MotionRisk | null;
+}
+
+/**
+ * Why a shot may come out still next to the reference, judged from the
+ * reference before any clip is paid for:
+ *   short     under 2 s — Veo needs ~0.5–1 s to start moving
+ *   handheld  the reference's camera sways (a selfie, a phone in hand)
+ *   cause     what makes the reference move: the body, the product itself (a
+ *             loose dress swinging — a fitted top cannot), the camera, or nothing
+ */
+export interface ShotMotionRisk {
+  shot: number;
+  segmentId: string;
+  seconds: number;
+  /** The reference stretch's frame difference (lib/queue/qcRounds.ts motionOf). */
+  referenceMotion: number | null;
+  short: boolean;
+  handheld: boolean;
+  cause: 'body' | 'product' | 'camera' | 'mixed' | 'still';
+  level: 'low' | 'medium' | 'high';
+  note: string;
+  /** The motion text before it was rewritten, to put back. Null when it was not rewritten. */
+  originalMotion?: string | null;
+  /** The rewritten motion (now the shot's motion), or null. */
+  rewrittenMotion?: string | null;
+  /** The reference's hand-held camera will be put on this shot's clip (post.handheld). */
+  cameraFromReference?: boolean;
+}
+
+export interface MotionRisk {
+  /** The frames the assessment looked at. */
+  key: string;
+  shots: ShotMotionRisk[];
+  checkedAt: string;
+  error?: string;
+}
+
+/** One automatic fix, kept on its job (jobs.payload.autoFix). */
+export interface AutoFixAttempt {
+  /** The kind of fault it fixes: a QC issue kind, 'refused', 'failed', 'speed', 'round'. */
+  signal: string;
+  /** Which try of this frame/clip this is (1 = the first generation). */
+  attempt: number;
+  /** What was done differently: 'same', 'suggestion', 'drop_end_frame', 'redraw_frame', 'zoom_out'. */
+  approach: string;
+  /** The fault, in words. */
+  reason: string;
+  stage: 'frame' | 'clip';
+}

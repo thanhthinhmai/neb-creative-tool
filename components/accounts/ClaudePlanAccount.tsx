@@ -179,7 +179,7 @@ export function ClaudePlanAccount() {
           <Badge>Not signed in</Badge>
         )
       }
-      description="Planner, prompt fixes, Social analysis and QC on your Claude Pro / Max plan instead of the API key. The AI Copywriter still uses the API key."
+      description="Planner, prompt fixes, Social analysis, QC and the AI Copywriter on your Claude Pro / Max plan instead of the API key. When an account reaches its limit, calls move to the next signed-in account."
       footer={
         canAdd || several ? (
           <>

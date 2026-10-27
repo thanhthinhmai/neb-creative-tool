@@ -13,11 +13,11 @@ import { rewritePrompts } from '../planner/rewrite';
 import { EXPORT_RATIOS, renderRun } from '../render/render';
 import { persistRemote, save, localPath } from '../storage';
 import { makeKenBurnsClip, KENBURNS_VERSION } from '../render/kenburns';
-import { composeReplicaMotion, cropFrameToReference, drawReplicaFrames, fitClipToShot, framingOf, zoomOutFrame } from '../social/replica';
+import { actionWindow, composeReplicaMotion, cropFrameToReference, drawReplicaFrames, fitClipToShot, framingOf, zoomOutFrame } from '../social/replica';
 import { adRefsFor, avoidNamesFor, checkAdShotFrames, checkClip, checkFrames, checkShotFrames, qcFlags, qcReferenceFor } from '../social/clipQc';
 import { withClipHistory } from '../social/clipHistory';
 import type { ClipPost } from '../social/templateTypes';
-import type { FrameQc, FrameQcIssue, FrameVersion } from '../social/clipQcTypes';
+import type { AutoFixAttempt, FrameQc, FrameQcIssue, FrameVersion } from '../social/clipQcTypes';
 import { removeLetterbox } from '../render/letterbox';
 import { lastShownFrame } from '../render/chain';
 import { upscaleAvailable } from '../render/upscale';
@@ -69,6 +69,8 @@ export async function enqueueRegenerate(args: {
   /** Social: zoom out this drawn frame (start or end) — the frame check's fix, run only when the user asks. */
   zoomOut?: 'start' | 'end';
   continueFromPrevious?: boolean;
+  /** Queued by the auto-fix (lib/queue/autoFix.ts): what it fixes and how — the shot's history for the next sweep. */
+  autoFix?: AutoFixAttempt;
 }): Promise<{ jobId: string; credits: number }> {
   const [seg] = await db.select().from(segments).where(eq(segments.id, args.segmentId));
   if (!seg) throw new Error('Segment not found');
@@ -126,6 +128,7 @@ export async function enqueueRegenerate(args: {
         frameOnly: args.frameOnly ?? false,
         zoomOut: args.zoomOut ?? null,
         startFrameUrl,
+        ...(args.autoFix ? { autoFix: args.autoFix } : {}),
       },
     })
     .returning({ id: jobs.id });
@@ -316,6 +319,7 @@ function cleanPost(post: ClipPost | null | undefined, rawSeconds: number, keep: 
     pushIn: num(post.pushIn, 0, 0.5),
     fadeOutS: num(post.fadeOutS, 0, 3),
     interpolate: post.interpolate ? true : undefined,
+    handheld: post.handheld ? true : undefined,
     // Not on the form: how the motion prompt was written, kept as it was.
     actionInWindow: keep?.actionInWindow,
   };
@@ -324,6 +328,14 @@ function cleanPost(post: ClipPost | null | undefined, rawSeconds: number, keep: 
   if (out.fromS != null && out.toS != null && out.toS - out.fromS < 0.2) throw new Error('The stretch kept must be at least 0.2s.');
   for (const k of Object.keys(out) as (keyof ClipPost)[]) if (out[k] === undefined || out[k] === 0) delete out[k];
   return Object.keys(out).length ? out : null;
+}
+
+/** The reference stretch a hand-held shot takes its camera from (post.handheld), or null. */
+export async function cameraFor(seg: { runId: string; startS: number }, post: ClipPost | null | undefined): Promise<{ referenceFile: string; referenceStartS: number } | null> {
+  if (!post?.handheld) return null;
+  const url = await qcReferenceFor(seg.runId).catch(() => null);
+  const file = url ? localPath(url) : null;
+  return file ? { referenceFile: file, referenceStartS: seg.startS } : null;
 }
 
 /**
@@ -344,7 +356,7 @@ export async function editClip(segmentId: string, post: ClipPost | null, apply: 
   const squeezed = Boolean(seg.sceneUrl || seg.fitToShot);
   // Script ad, no end chosen: the shot's length from the chosen start, in real time.
   if (!squeezed && clean && clean.toS == null) clean.toS = +Math.min(rawSeconds, (clean.fromS ?? 0) + (seg.endS - seg.startS)).toFixed(3);
-  const videoUrl = !squeezed && !clean ? seg.rawVideoUrl : await fitClipToShot(seg.rawVideoUrl, seg.endS - seg.startS, clean);
+  const videoUrl = !squeezed && !clean ? seg.rawVideoUrl : await fitClipToShot(seg.rawVideoUrl, seg.endS - seg.startS, clean, await cameraFor(seg, clean));
   if (!apply || videoUrl === seg.videoUrl) return { videoUrl };
   await db
     .update(segments)
@@ -657,6 +669,25 @@ type Job = typeof jobs.$inferSelect;
 type Segment = typeof segments.$inferSelect;
 
 /**
+ * The clip edit a NEW take of a copied (Social) shot starts from: the recipe's
+ * action window (lib/social/replica.ts actionWindow) plus the effects that
+ * carry over to any take (push-in, fade, interpolation). A stretch cut by hand
+ * (Clip edit) belongs to the take it was cut from: carried into the next
+ * prompt ("only seconds 2.0–4.7 of this clip are used") it pushed the action
+ * into the middle of the new clip and cut its start off — four takes of a
+ * gua sha shot missed their opening beat that way.
+ */
+export function postForNewTake(seg: Pick<Segment, 'post' | 'genLength' | 'startS' | 'endS' | 'shotType'>, videoProvider: string | null | undefined): ClipPost | null {
+  const window = actionWindow(clipSecondsFor(videoProvider ?? undefined, seg.genLength), seg.endS - seg.startS, seg.shotType === 'character');
+  const out: ClipPost = { ...(window ?? {}) };
+  if (seg.post?.pushIn) out.pushIn = seg.post.pushIn;
+  if (seg.post?.fadeOutS) out.fadeOutS = seg.post.fadeOutS;
+  if (seg.post?.interpolate) out.interpolate = true;
+  if (seg.post?.handheld) out.handheld = true;
+  return Object.keys(out).length ? out : null;
+}
+
+/**
  * Subject text -> the full prompts sent to the vendor. Only the subject is ever
  * edited; the style fragment and the character's fixed description are
  * re-attached here, so no edit — human or AI — can drift the look of a shot.
@@ -679,7 +710,11 @@ async function composeFor(
         shotSeconds: seg.endS - seg.startS,
         cameraFixed: Boolean(seg.cameraFixed),
         hasPerson: seg.shotType === 'character',
-        used: seg.post?.actionInWindow ? seg.post : null,
+        // The window of the NEXT take, not a stretch cut by hand from the last one.
+        used: (() => {
+          const next = postForNewTake(seg, run?.videoProvider);
+          return next?.actionInWindow ? next : null;
+        })(),
       }),
     };
   }
@@ -1001,6 +1036,8 @@ async function executeRegenerate(job: Job): Promise<void> {
     }
 
     const copied = Boolean(seg.sceneUrl || seg.fitToShot);
+    // A new take is cut by the recipe's window, never by a hand-cut stretch of the old take.
+    const nextPost = copied ? postForNewTake(seg, run.videoProvider) : null;
     const make = async () => {
       await markVendorCall(job.id);
       const vid = await video.generate({
@@ -1015,7 +1052,7 @@ async function executeRegenerate(job: Job): Promise<void> {
       // A result that arrives after a stop is dropped, not saved.
       throwIfCancelled();
       const fetched = await persistRemote(vid.videoUrl, 'mp4');
-      return { videoUrl: copied ? await fitClipToShot(fetched, seg.endS - seg.startS, seg.post) : fetched, rawVideoUrl: fetched, durationS: vid.durationS };
+      return { videoUrl: copied ? await fitClipToShot(fetched, seg.endS - seg.startS, nextPost, await cameraFor(seg, nextPost)) : fetched, rawVideoUrl: fetched, durationS: vid.durationS };
     };
     const clip = await make();
     // A copied (Social) shot is checked (lib/social/clipQc.ts); it only reports.
@@ -1045,8 +1082,8 @@ async function executeRegenerate(job: Job): Promise<void> {
         rawVideoUrl: made.rawVideoUrl,
         videoHistory: withClipHistory(seg, 'regenerate'),
         // A script-ad clip's edit was cut for the clip it replaces; a copied
-        // shot's edit is part of the recipe and was applied to the new one.
-        ...(copied ? {} : { post: null }),
+        // shot gets the recipe's window (plus carried-over effects) it was cut with.
+        post: copied ? nextPost : null,
         generatedSeconds: made.durationS,
         state: 'video_ready',
         qc: made.qc,

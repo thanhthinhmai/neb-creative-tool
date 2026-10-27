@@ -115,6 +115,12 @@ export function ClipTools(props: {
                 <input type="checkbox" className="mt-0.5 accent-[var(--color-accent)]" checked={form.interpolate} disabled={disabled} onChange={(e) => setForm({ ...form, interpolate: e.target.checked })} />
                 Smooth slow-down (new frames between the model&apos;s, when the stretch is played slower)
               </label>
+              {squeezed && (
+                <label className="flex items-start gap-2 text-caption">
+                  <input type="checkbox" className="mt-0.5 accent-[var(--color-accent)]" checked={form.handheld} disabled={disabled} onChange={(e) => setForm({ ...form, handheld: e.target.checked })} />
+                  Camera like the reference (its hand-held sway and drift put on this clip; zooms in a little so no border shows)
+                </label>
+              )}
               <div className="flex flex-wrap gap-2">
                 <Btn
                   disabled={disabled}
@@ -205,6 +211,7 @@ interface Form {
   pushIn: number | null;
   fadeOutS: number | null;
   interpolate: boolean;
+  handheld: boolean;
 }
 
 /** The form for a clip edit; `natural` is where the clip ends with no edit. */
@@ -215,18 +222,20 @@ function fromPost(post: ClipPost | null | undefined, natural: number): Form {
     pushIn: post?.pushIn ? Math.round(post.pushIn * 100) : 0,
     fadeOutS: post?.fadeOutS ?? 0,
     interpolate: Boolean(post?.interpolate),
+    handheld: Boolean(post?.handheld),
   };
 }
 
 /** The edit to send; `realTime` (script ad) is the shot's length, which needs no edit when kept from 0s. */
 function toPost(f: Form, rawSeconds: number, realTime: number | null): ClipPost | null {
   const p: ClipPost = {};
-  if (realTime != null && !f.fromS && f.toS != null && Math.abs(f.toS - realTime) < 0.02 && !f.pushIn && !f.fadeOutS && !f.interpolate) return null;
+  if (realTime != null && !f.fromS && f.toS != null && Math.abs(f.toS - realTime) < 0.02 && !f.pushIn && !f.fadeOutS && !f.interpolate && !f.handheld) return null;
   if (f.fromS) p.fromS = f.fromS;
   if (f.toS != null && f.toS < rawSeconds - 0.02) p.toS = f.toS;
   if (f.pushIn) p.pushIn = f.pushIn / 100;
   if (f.fadeOutS) p.fadeOutS = f.fadeOutS;
   if (f.interpolate) p.interpolate = true;
+  if (f.handheld) p.handheld = true;
   return Object.keys(p).length ? p : null;
 }
 

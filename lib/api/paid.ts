@@ -14,6 +14,7 @@ export const PAID_OPERATIONS: { method: 'POST' | 'PATCH' | 'PUT' | 'DELETE'; pat
   { method: 'POST', path: '/api/flo/chat' },
   { method: 'POST', path: '/api/runs' },
   { method: 'POST', path: '/api/runs/{id}/approve' },
+  { method: 'POST', path: '/api/runs/{id}/auto-fix' },
   { method: 'POST', path: '/api/runs/{id}/retry' },
   { method: 'POST', path: '/api/runs/{id}/transcript' },
   { method: 'POST', path: '/api/runs/{id}/variants' },

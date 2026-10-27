@@ -20,6 +20,8 @@ export interface ClipPost {
   fadeOutS?: number;
   /** The motion prompt asks for the whole action inside fromS–toS (a very short shot), instead of over the whole clip. */
   actionInWindow?: boolean;
+  /** The reference's hand-held camera path is put on the clip (lib/social/cameraShake.ts): a selfie or phone-in-hand shot. */
+  handheld?: boolean;
 }
 
 /** One shot of a Social template. */

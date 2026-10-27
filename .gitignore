@@ -50,3 +50,7 @@ next-env.d.ts
 scratch-*.ts
 *.dump
 *.ctbackup
+
+# Excel lock files and Python caches
+~$*
+__pycache__/

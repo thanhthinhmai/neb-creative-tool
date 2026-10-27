@@ -8,6 +8,7 @@ import { localPath, persistRemote, save } from '../storage';
 import { composeAnimationPrompt } from '../domain/compose';
 import { throwIfCancelled } from '../providers/cancel';
 import type { ClipPost } from './templateTypes';
+import { addReferenceCamera } from './cameraShake';
 import type { Box } from './clipQcTypes';
 
 /**
@@ -56,19 +57,28 @@ export function actionWindow(clipSeconds: number, shotSeconds: number, hasPerson
   if (!(shotSeconds > 0)) return null;
   // A person's gestures, smile and steps read as fast-forward above ~1.3×: a
   // try-on clone squeezed 2–3× looked jerky shot after shot. Their action is
-  // asked for in real time (the shot's length × 1.2) and only that is kept.
+  // asked for in real time and only that is kept. The floor is low (0.9s): a
+  // 1.5s floor played a 0.8s hug shot at 1.9× next to 1.0–1.2× shots, and the
+  // cut-to-cut change of pace read as "now fast, now slow" (Dodgers clone,
+  // 2026-10-26). A very short shot is played at most ~1.3×.
   // Product-only shots keep the squeeze, which gives the reference's strong
   // camera moves, unless it would pass 6×.
   if (hasPerson) {
-    const window = Math.min(clipSeconds, Math.max(1.5, shotSeconds * REAL_TIME));
+    const window = Math.min(clipSeconds, Math.max(MIN_PERSON_WINDOW, shotSeconds * REAL_TIME));
     return window < clipSeconds - 0.05 ? { fromS: 0, toS: +window.toFixed(1), actionInWindow: true } : null;
   }
   if (clipSeconds / shotSeconds <= 6) return null;
   return { fromS: 0, toS: +Math.min(clipSeconds, Math.max(2, shotSeconds * 3)).toFixed(1), actionInWindow: true };
 }
 
-/** How much faster than real time a shot with a person is played (its window ÷ its length). */
-export const REAL_TIME = 1.2;
+/**
+ * How much faster than real time a shot with a person is played (its window ÷ its length).
+ * 1.0: the same pace in every shot; 1.2 made people look slightly hurried and,
+ * mixed with hand-cut 1.0× shots, uneven.
+ */
+export const REAL_TIME = 1.0;
+/** The shortest stretch of clip a person's shot is cut from: Veo needs a moment to start moving. */
+export const MIN_PERSON_WINDOW = 0.9;
 
 /** What the talent's portrait is for, said after the frame's own instruction. */
 export function talentInstruction(imageNumber: number): string {
@@ -382,7 +392,22 @@ export function fitFilter(length: number, seconds: number, post?: ClipPost | nul
   return f.join(',');
 }
 
-export async function fitClipToShot(videoUrl: string, seconds: number, post?: ClipPost | null): Promise<string> {
+/**
+ * `camera`: where the shot sits in the reference, for post.handheld — the
+ * reference's camera path is put on the fitted clip (lib/social/cameraShake.ts).
+ */
+export async function fitClipToShot(
+  videoUrl: string,
+  seconds: number,
+  post?: ClipPost | null,
+  camera?: { referenceFile: string; referenceStartS: number } | null,
+): Promise<string> {
+  const fitted = await fitOnly(videoUrl, seconds, post);
+  if (!post?.handheld || !camera) return fitted;
+  return addReferenceCamera({ clipUrl: fitted, referenceFile: camera.referenceFile, referenceStartS: camera.referenceStartS, seconds }).catch(() => fitted);
+}
+
+async function fitOnly(videoUrl: string, seconds: number, post?: ClipPost | null): Promise<string> {
   const file = localPath(videoUrl);
   if (!file || !(seconds > 0)) return videoUrl;
   const length = await probeDuration(file);

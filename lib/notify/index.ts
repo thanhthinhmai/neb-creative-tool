@@ -32,6 +32,8 @@ export type AccountEventKind =
   | 'clips-ready' // a video's clips are made, the editor is open
   | 'video-ready' // a video was exported
   | 'run-failed' // a video stopped with an error
+  | 'qc-stopped' // the auto-fix stopped at a limit (tries, budget, every approach tried)
+  | 'qc-done' // the auto-fix made every frame and clip pass
   // API tokens (account = "token:<id>:alert|cap:<day>"):
   | 'api-token' // a token passed its paid-call alert level or hit its daily cap
   | 'backup-failed'; // the database backup failed (or its copy to the second folder)
@@ -59,6 +61,8 @@ export const EVENT_KINDS: AccountEventKind[] = [
   'video-ready',
   'run-failed',
   'clips-ready',
+  'qc-stopped',
+  'qc-done',
   'api-token',
   'backup-failed',
 ];
@@ -79,6 +83,8 @@ export const DEFAULT_KINDS: Record<AccountEventKind, boolean> = {
   'video-ready': true,
   'run-failed': true,
   'clips-ready': false,
+  'qc-stopped': true,
+  'qc-done': false,
   'api-token': true,
   'backup-failed': true,
 };
@@ -204,6 +210,8 @@ const ICON: Record<AccountEventKind, string> = {
   'clips-ready': '🎞',
   'video-ready': '🎬',
   'run-failed': '❌',
+  'qc-stopped': '🛑',
+  'qc-done': '✔',
   'api-token': '💳',
   'backup-failed': '🗄',
 };

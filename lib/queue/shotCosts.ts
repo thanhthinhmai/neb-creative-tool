@@ -4,7 +4,7 @@ import { jobs, segments } from '../db/schema';
 import { currentPriceSheet } from '../domain/priceSheet';
 import { estimateRegen } from '../domain/pricing';
 import type { GenLength } from '../domain/types';
-import type { ClipQc } from '../social/clipQcTypes';
+import type { AutoFixAttempt, ClipQc } from '../social/clipQcTypes';
 
 /**
  * What each shot has cost so far and whether it keeps failing the same way.
@@ -24,6 +24,8 @@ export interface ShotCost {
   credits: number;
   /** The same problem three times or more, with what to do instead. */
   repeated: RepeatedFailure | null;
+  /** The fixes the QC auto-fix queued for this shot, oldest first (lib/queue/autoFix.ts). */
+  autoFix: (AutoFixAttempt & { status: string; credits: number; at: string; error: string | null })[];
 }
 
 export interface RepeatedFailure {
@@ -138,6 +140,10 @@ export async function shotCosts(runId: string): Promise<Record<string, ShotCost>
       failed: failedJobs.length,
       credits: +(regenCredits + first).toFixed(2),
       repeated: sig ? { signal: sig.signal, count: worst![1], label: sig.label, advice: sig.advice } : null,
+      autoFix: mine
+        .filter((j) => j.payload?.autoFix)
+        .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+        .map((j) => ({ ...(j.payload.autoFix as AutoFixAttempt), status: j.status, credits: j.chargedCredits ?? 0, at: j.createdAt.toISOString(), error: j.error })),
     };
   }
   return out;

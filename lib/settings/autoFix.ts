@@ -1,0 +1,94 @@
+import path from 'node:path';
+import { readJson, writeJson } from '../accounts/jsonFile';
+import { profileDir } from '../browser/chrome';
+
+/**
+ * Settings › QC & auto-fix: whether the worker regenerates a frame or clip
+ * the QC marks red, by itself, until it passes (lib/queue/autoFix.ts) — and
+ * the limits that keep that loop from spending without end.
+ *
+ * Off by default: every regeneration costs credits, so the owner turns it on.
+ * Read on every call (a small JSON file), so the worker picks a change up
+ * without a restart. Kept in the settings backup (lib/accounts/backup.ts).
+ */
+export interface AutoFixSettings {
+  enabled: boolean;
+  /** Fix red start/end frames (redraw / zoom out) at the frame review. */
+  frames: boolean;
+  /** Fix red clips, refused or failed clips, and clips played too fast or too slow. */
+  clips: boolean;
+  /** Run the whole-run rounds (all frames, all clips, speed) and fix the shots they flag. */
+  rounds: boolean;
+  /** Tries per frame or clip, the first generation included. */
+  maxTries: number;
+  /** The same kind of fault this many times: change the approach instead of regenerating the same way. */
+  sameFault: number;
+  /** Refusals (Flow "prominent people"…) before the approach changes. */
+  refusals: number;
+  /** Credits the auto-fix may spend on one run; 0 = no limit. */
+  budget: number;
+  /** A person's clip must play between these speeds (1 = real time). */
+  speedMin: number;
+  speedMax: number;
+  /** Speed round: also measure how much each clip moves against the same stretch of the reference. */
+  motion: boolean;
+  /** Our motion ÷ the reference's below this: the clip is too still (red). */
+  motionMin: number;
+  /** Above this: it moves too much or too fast (red). */
+  motionMax: number;
+  /** A reference stretch that barely moves gives a meaningless ratio: skip those shots. */
+  skipStillReference: boolean;
+  /** Before the clips: rate each shot's risk of coming out still and rewrite the motion of shots that move by their product (lib/social/motionRisk.ts). Free; on by default. */
+  motionPlan: boolean;
+}
+
+export const AUTO_FIX_DEFAULTS: AutoFixSettings = {
+  enabled: false,
+  frames: true,
+  clips: true,
+  rounds: true,
+  maxTries: 5,
+  sameFault: 3,
+  refusals: 2,
+  budget: 30,
+  speedMin: 0.8,
+  speedMax: 1.25,
+  motion: true,
+  motionMin: 0.6,
+  motionMax: 1.6,
+  skipStillReference: true,
+  motionPlan: true,
+};
+
+const file = () => path.join(path.dirname(profileDir('flow')), 'auto-fix-settings.json');
+
+export function readAutoFixSettings(): AutoFixSettings {
+  return { ...AUTO_FIX_DEFAULTS, ...readJson<Partial<AutoFixSettings>>(file(), () => ({})) };
+}
+
+function int(v: unknown, label: string, min: number, max: number): number {
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < min || n > max) throw new Error(`${label}: a whole number from ${min} to ${max}.`);
+  return n;
+}
+
+function num(v: unknown, label: string, min: number, max: number): number {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < min || n > max) throw new Error(`${label}: a number from ${min} to ${max}.`);
+  return Math.round(n * 100) / 100;
+}
+
+export function saveAutoFixSettings(input: Partial<AutoFixSettings>): AutoFixSettings {
+  const next = { ...readAutoFixSettings() };
+  for (const k of ['enabled', 'frames', 'clips', 'rounds', 'motion', 'skipStillReference', 'motionPlan'] as const) if (input[k] !== undefined) next[k] = Boolean(input[k]);
+  if (input.maxTries !== undefined) next.maxTries = int(input.maxTries, 'Tries per frame or clip', 1, 20);
+  if (input.sameFault !== undefined) next.sameFault = int(input.sameFault, 'Same fault before changing approach', 1, 20);
+  if (input.refusals !== undefined) next.refusals = int(input.refusals, 'Refusals before changing approach', 1, 20);
+  if (input.budget !== undefined) next.budget = num(input.budget, 'Budget per run', 0, 100000);
+  if (input.speedMin !== undefined) next.speedMin = num(input.speedMin, 'Slowest speed', 0.1, 1);
+  if (input.speedMax !== undefined) next.speedMax = num(input.speedMax, 'Fastest speed', 1, 10);
+  if (input.motionMin !== undefined) next.motionMin = num(input.motionMin, 'Least motion', 0, 1);
+  if (input.motionMax !== undefined) next.motionMax = num(input.motionMax, 'Most motion', 1, 20);
+  writeJson(file(), next);
+  return next;
+}

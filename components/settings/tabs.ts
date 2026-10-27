@@ -4,6 +4,7 @@ export const SETTINGS_TABS = [
   { id: 'proxies', label: 'Proxies', about: 'The proxies accounts go out through, their IP, and giving each account its own.' },
   { id: 'pacing', label: 'Pacing', about: 'How fast each kind of account takes jobs, and the slow start of new accounts.' },
   { id: 'usage', label: 'Usage', about: 'Jobs and credits per account, day by day.' },
+  { id: 'qc', label: 'QC & auto-fix', about: 'Whether the worker makes red frames and clips again until QC passes, and its limits.' },
   { id: 'worker', label: 'Worker', about: 'Whether the worker runs, what it is doing, and what waits.' },
   { id: 'notifications', label: 'Notifications', about: 'Telegram or a webhook when an account needs you.' },
   { id: 'activity', label: 'Activity', about: 'What happened to every account.' },

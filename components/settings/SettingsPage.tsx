@@ -13,6 +13,7 @@ import { WorkerSection } from './Worker';
 import { UsageSection } from './Usage';
 import { UsersSection } from './Users';
 import { ApiTokensSection } from './ApiTokens';
+import { AutoFixSection } from './AutoFix';
 import { WebhooksSection } from './Webhooks';
 import { SETTINGS_TABS, type SettingsTab } from './tabs';
 
@@ -50,6 +51,7 @@ export function SettingsPage({ initialTab }: { initialTab: SettingsTab }) {
       {tab === 'proxies' && <ProxiesSection />}
       {tab === 'pacing' && <PacingSection />}
       {tab === 'usage' && <UsageSection />}
+      {tab === 'qc' && <AutoFixSection />}
       {tab === 'worker' && <WorkerSection />}
       {tab === 'notifications' && <NotifySection />}
       {tab === 'activity' && <ActivitySection />}

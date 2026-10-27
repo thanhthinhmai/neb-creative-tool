@@ -11,7 +11,8 @@ import type { ClipQc, ClipVersion, FrameQc, FrameVersion, PromptSuggestion } fro
 import type { ClipPost } from '@/lib/social/templateTypes';
 import { FrameHistory } from './FrameHistory';
 import { ClipTools } from './ClipTools';
-import { RepeatedFailure, ShotCostChip, VeoRiskNote } from './ShotCost';
+import { AutoFixNote, QcRoundsPanel, RepeatedFailure, ShotCostChip, VeoRiskNote } from './ShotCost';
+import type { QcRounds } from '@/lib/social/clipQcTypes';
 import type { ShotCost } from '@/lib/queue/shotCosts';
 import { QcNotesPanel } from './QcNotesPanel';
 import { ScriptVoicePanel } from './ScriptVoicePanel';
@@ -111,6 +112,8 @@ interface RunPayload {
     /** What the run was quoted at creation, and what it has actually cost (same units). */
     estimate?: { total: number } | null;
     actualUsd?: number | null;
+    /** Whole-run QC rounds and the auto-fix state. */
+    qcRounds?: QcRounds | null;
   };
   segments: Segment[];
   prices: PriceSheet;
@@ -502,6 +505,8 @@ export function RunProgress({ runId }: { runId: string }) {
           </div>
         )}
 
+        <QcRoundsPanel rounds={run.qcRounds} className="border-t border-line px-5 py-3" />
+
         {(notice || run.error || run.status === 'failed' || run.status === 'cancelled' || retryNote) && (
           <div className="space-y-3 border-t border-line px-5 py-4">
             {notice && (
@@ -612,6 +617,8 @@ export function RunProgress({ runId }: { runId: string }) {
                 canRegenerate={ready}
                 cost={data.costs?.[s.id]}
                 billing={prices.billing}
+                runId={runId}
+                kept={(run.qcRounds?.keep ?? []).includes(s.id)}
                 onChanged={refresh}
               />
             ))}
@@ -686,6 +693,9 @@ function ShotCard(props: {
   canRegenerate?: boolean;
   cost?: ShotCost;
   billing?: boolean;
+  runId: string;
+  /** Kept as it is: the QC auto-fix skips it. */
+  kept: boolean;
   onChanged: () => void;
 }) {
   const s = props.segment;
@@ -1008,6 +1018,21 @@ function ShotCard(props: {
           <ShotCostChip cost={props.cost} billing={props.billing} />
         </div>
         <RepeatedFailure cost={props.cost} className="mb-2" />
+        <AutoFixNote cost={props.cost} className="mb-2" />
+        <label className="mb-2 flex w-fit cursor-pointer items-center gap-2 text-secondary text-ink-2" title="The QC auto-fix (Settings › QC & auto-fix) never makes a kept shot again.">
+          <input
+            type="checkbox"
+            checked={props.kept}
+            onChange={(e) =>
+              void fetch(`/api/runs/${props.runId}/auto-fix`, {
+                method: 'PATCH',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ segmentId: s.id, keep: e.target.checked }),
+              }).then(props.onChanged)
+            }
+          />
+          Keep as is (auto-fix skips this shot)
+        </label>
         {(s.sceneUrl || s.fitToShot) && !s.videoUrl && <VeoRiskNote seg={s} className="mb-2" />}
         <p className="mb-3 break-words text-body italic text-ink-2">“{s.text}”</p>
 

@@ -3224,6 +3224,9 @@
           "description": "Last change (the stranded-run sweep compares it)",
           "example": "2026-10-26T09:30:00.000Z",
           "format": "date-time"
+        },
+        "qcRounds": {
+          "$ref": "#/components/schemas/QcRoundsDto"
         }
       },
       "required": [
@@ -3598,6 +3601,48 @@
               "type": "string",
               "description": "What to do instead of regenerating",
               "example": "Restage it…"
+            }
+          }
+        },
+        "autoFix": {
+          "type": "array",
+          "description": "The fixes the QC auto-fix queued for this shot, oldest first (Settings › QC & auto-fix). Each: signal (the fault), attempt (which try), approach (same / suggestion / drop_end_frame / redraw_frame / zoom_out), reason, stage (frame / clip), status of its job, credits, at, error.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "signal": {
+                "type": "string"
+              },
+              "attempt": {
+                "type": "integer"
+              },
+              "approach": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "stage": {
+                "type": "string",
+                "enum": [
+                  "frame",
+                  "clip"
+                ]
+              },
+              "status": {
+                "type": "string"
+              },
+              "credits": {
+                "type": "number"
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "error": {
+                "type": "string",
+                "nullable": true
+              }
             }
           }
         }

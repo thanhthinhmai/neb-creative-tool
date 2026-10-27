@@ -1,0 +1,183 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { Button, Card, CardHeader, Field, Input, Notice, Switch, toast } from '@/components/ui';
+
+interface Settings {
+  enabled: boolean;
+  frames: boolean;
+  clips: boolean;
+  rounds: boolean;
+  maxTries: number;
+  sameFault: number;
+  refusals: number;
+  budget: number;
+  speedMin: number;
+  speedMax: number;
+  motion: boolean;
+  motionMin: number;
+  motionMax: number;
+  skipStillReference: boolean;
+  motionPlan: boolean;
+}
+
+type NumKey = 'maxTries' | 'sameFault' | 'refusals' | 'budget' | 'speedMin' | 'speedMax' | 'motionMin' | 'motionMax';
+
+const NUMBERS: { key: NumKey; label: string; hint: string; motion?: boolean }[] = [
+  { key: 'maxTries', label: 'Tries per frame or clip', hint: 'The first generation included. After this the shot stops and you are told.' },
+  { key: 'sameFault', label: 'Same fault before changing approach', hint: 'Then: the QC’s rewritten prompt, no end frame, a new start frame — not the same take again.' },
+  { key: 'refusals', label: 'Refusals before changing approach', hint: 'Flow “prominent people” and other refusals.' },
+  { key: 'budget', label: 'Auto-fix budget per video (credits)', hint: 'What the fixes of one video may cost in all. 0 = no limit.' },
+  { key: 'speedMin', label: 'Slowest speed for a person', hint: '1 = real time. Product shots may be squeezed.' },
+  { key: 'speedMax', label: 'Fastest speed for a person', hint: 'A clip at 1.9× between clips at 1.0× reads as fast-forward.' },
+  { key: 'motionMin', label: 'Least motion', hint: 'Our clip moves less than this × the reference: too still (red). 0.6 caught the “lệch so với video gốc” shots.', motion: true },
+  { key: 'motionMax', label: 'Most motion', hint: 'Moves more than this × the reference: too much or too jerky (red).', motion: true },
+];
+
+/**
+ * Settings › QC & auto-fix (lib/settings/autoFix.ts, lib/queue/autoFix.ts):
+ * the worker regenerates what QC marks red until it passes, within limits.
+ */
+export function AutoFixSection() {
+  const [s, setS] = useState<Settings | null>(null);
+  const [form, setForm] = useState<Record<NumKey, string> | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = (next: Settings) => {
+    setS(next);
+    setForm(Object.fromEntries(NUMBERS.map((n) => [n.key, String(next[n.key])])) as Record<NumKey, string>);
+  };
+
+  useEffect(() => {
+    fetch('/api/settings/auto-fix')
+      .then((r) => r.json())
+      .then((d) => d.settings && load(d.settings))
+      .catch(() => toast('Could not read the settings.', { tone: 'error' }));
+  }, []);
+
+  async function save(patch: Partial<Record<keyof Settings, unknown>>) {
+    setBusy(true);
+    try {
+      const r = await fetch('/api/settings/auto-fix', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch) });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error ?? 'Could not save.');
+      load(d.settings);
+      toast('Saved.');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err), { tone: 'error' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!s || !form) {
+    return (
+      <Card>
+        <CardHeader title="QC & auto-fix" description="Reading…" />
+      </Card>
+    );
+  }
+
+  const dirty = NUMBERS.some((n) => form[n.key] !== String(s[n.key]));
+
+  return (
+    <div className="space-y-4">
+      <Card>
+        <CardHeader
+          title="QC & auto-fix"
+          description="Every frame and clip is checked as it is made. With auto-fix on, the worker also checks all frames together, all clips together and the speed of every shot, and makes anything red again — not trimmed — until it passes."
+        />
+        <div className="space-y-3">
+          <Switch checked={s.enabled} disabled={busy} onChange={(on) => void save({ enabled: on })} label="Auto-fix red frames and clips" />
+          {s.enabled ? (
+            <Notice tone="warn">
+              On: each fix is a paid regeneration, charged like one you start yourself. It stays within the limits below and tells you
+              (Settings › Notifications, “auto-fix stopped”) when a shot hits one.
+            </Notice>
+          ) : (
+            <Notice tone="info">Off: the QC only reports. Nothing is made again unless you press Redraw or Regenerate.</Notice>
+          )}
+          <div className="grid gap-2 sm:grid-cols-3">
+            <Switch checked={s.frames} disabled={busy} onChange={(on) => void save({ frames: on })} label="Fix frames at the review" />
+            <Switch checked={s.clips} disabled={busy} onChange={(on) => void save({ clips: on })} label="Fix clips" />
+            <Switch checked={s.rounds} disabled={busy} onChange={(on) => void save({ rounds: on })} label="Whole-video rounds + speed" />
+          </div>
+        </div>
+      </Card>
+
+      <Card>
+        <CardHeader
+          title="Limits"
+          description="What keeps the loop from spending without end."
+          actions={
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={busy || !dirty}
+              onClick={() => void save(Object.fromEntries(NUMBERS.map((n) => [n.key, Number(form[n.key])])))}
+            >
+              Save limits
+            </Button>
+          }
+        />
+        <div className="grid gap-4 sm:grid-cols-2">
+          {NUMBERS.filter((n) => !n.motion).map((n) => (
+            <Field key={n.key} label={n.label} hint={n.hint}>
+              <Input inputMode="decimal" value={form[n.key]} onChange={(e) => setForm({ ...form, [n.key]: e.target.value })} />
+            </Field>
+          ))}
+        </div>
+      </Card>
+
+      <Card>
+        <CardHeader
+          title="Motion vs reference"
+          description="Part of the speed round: how much each clip moves (the difference from frame to frame) against the same stretch of the reference video. A clip can play at 1.0× and still stand nearly still where the reference moves."
+          actions={<Button
+              size="sm"
+              variant="primary"
+              disabled={busy || !dirty}
+              onClick={() => void save(Object.fromEntries(NUMBERS.map((n) => [n.key, Number(form[n.key])])))}
+            >
+              Save
+            </Button>}
+        />
+        <div className="space-y-3">
+          <Switch
+            checked={s.motionPlan}
+            disabled={busy}
+            onChange={(on) => void save({ motionPlan: on })}
+            label="Before the clips: rate each shot’s risk of coming out still, and rewrite the motion of shots the reference moves by its product (free)"
+          />
+          <Switch checked={s.motion} disabled={busy} onChange={(on) => void save({ motion: on })} label="Check motion vs reference" />
+          <Switch
+            checked={s.skipStillReference}
+            disabled={busy || !s.motion}
+            onChange={(on) => void save({ skipStillReference: on })}
+            label="Ignore shots where the reference is nearly still (the ratio means nothing there)"
+          />
+          <div className="grid gap-4 sm:grid-cols-2">
+            {NUMBERS.filter((n) => n.motion).map((n) => (
+              <Field key={n.key} label={n.label} hint={n.hint}>
+                <Input inputMode="decimal" disabled={!s.motion} value={form[n.key]} onChange={(e) => setForm({ ...form, [n.key]: e.target.value })} />
+              </Field>
+            ))}
+          </div>
+        </div>
+      </Card>
+
+      <Card>
+        <CardHeader title="How a video is checked" />
+        <ol className="list-decimal space-y-1 pl-5 text-secondary text-ink-2">
+          <li>Each start/end frame and each clip, as soon as it is made (against the reference and the product photos).</li>
+          <li>All start frames together: the same product, outfit, props and person in every shot.</li>
+          <li>All clips together: continuity across the cuts, no shot far off the reference.</li>
+          <li>Speed and motion: a person plays at about real time in every shot, and moves about as much as the reference does there.</li>
+        </ol>
+        <p className="mt-2 text-secondary text-ink-3">
+          Each shot’s fixes are listed on the video’s page and in the API (GET /api/runs/&#123;id&#125; → costs[shot].autoFix; GET /api/runs/&#123;id&#125;/auto-fix for the rounds).
+        </p>
+      </Card>
+    </div>
+  );
+}

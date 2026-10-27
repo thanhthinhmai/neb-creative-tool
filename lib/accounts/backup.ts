@@ -44,7 +44,7 @@ const snapshotsDir = () => path.join(root(), 'backups');
 const KEEP_DAYS = 7;
 const FORMAT = 'creative-tool-accounts';
 /** Settings kept with the accounts: General (app-settings), Notifications (Telegram / webhook, sealed), the webhooks' Public URL, the database backup schedule. */
-const SETTINGS_FILES = ['app-settings.json', 'notify-settings.json', 'webhook-settings.json', 'db-backup-settings.json'];
+const SETTINGS_FILES = ['app-settings.json', 'notify-settings.json', 'webhook-settings.json', 'db-backup-settings.json', 'auto-fix-settings.json'];
 
 /** The files a backup holds, relative to the stores folder. */
 function backupFiles(): string[] {

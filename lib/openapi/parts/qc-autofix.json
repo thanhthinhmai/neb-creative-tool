@@ -1,0 +1,843 @@
+{
+  "tags": [
+    {
+      "name": "QC & Auto-fix",
+      "description": "The QC of a video and its automatic fixes. Every start/end frame and clip is checked as it is made (segments[].frameQc / qc in GET /api/runs/{id}). With the auto-fix on (Settings › QC & auto-fix, off by default) the worker also checks all frames together, all clips together and the speed of every shot, and regenerates anything red — not trimmed — until it passes, within the limits: tries per frame/clip, the same fault before the approach changes (the QC's rewritten prompt → no end frame → a new start frame), refusals, and a credit budget per video. Each fix is an ordinary paid regeneration; its record is on the shot (GET /api/runs/{id} → costs[segmentId].autoFix). Shots marked \"keep\" are never touched. A stop is sent as the notice \"qc-stopped\" (Settings › Notifications)."
+    }
+  ],
+  "paths": {
+    "/api/settings/auto-fix": {
+      "get": {
+        "summary": "Auto-fix settings",
+        "operationId": "AutoFix_settings",
+        "tags": [
+          "QC & Auto-fix"
+        ],
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "description": "The auto-fix settings in force and the defaults. Readable with an API token, so an agent follows the same limits.",
+        "responses": {
+          "200": {
+            "description": "Settings and defaults.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoFixSettingsResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in and no valid API token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Change the auto-fix settings",
+        "operationId": "AutoFix_saveSettings",
+        "tags": [
+          "QC & Auto-fix"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "description": "Turn the auto-fix on or off and set its limits. Only the fields sent change. Owner only, signed-in browser only (turning it on lets the worker spend).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutoFixSettingsInputDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The settings now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoFixSettingsResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A value out of range, e.g. \"Tries per frame or clip: a whole number from 1 to 20.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in and no valid API token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member, or an API token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runs/{id}/auto-fix": {
+      "get": {
+        "summary": "QC rounds and auto-fix state of a run, or a preview",
+        "operationId": "AutoFix_run",
+        "tags": [
+          "QC & Auto-fix"
+        ],
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Run id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "preview",
+            "in": "query",
+            "required": false,
+            "description": "Any value: also work out what a sweep would do now — per red shot the fault, the fix and its credits, or why it would stop — without queueing anything. Works with the auto-fix off. The rounds it needs (Claude looks at all frames or all clips) still run and are kept; nothing is regenerated.",
+            "schema": {
+              "type": "string",
+              "example": "1"
+            }
+          }
+        ],
+        "description": "runs.qc_rounds: the all-frames, all-clips and speed rounds (each with the frames/clips it looked at), the auto-fix state (working / done / stopped, credits spent, why it stopped) and the shots kept as they are.",
+        "responses": {
+          "200": {
+            "description": "The rounds and state (and the preview with ?preview).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoFixRunDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in and no valid API token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such run in this workspace.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Sweep a run now",
+        "operationId": "AutoFix_sweep",
+        "tags": [
+          "QC & Auto-fix"
+        ],
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Run id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "description": "Run the auto-fix on this run now instead of waiting for its next job (e.g. right after turning it on). Answers at once (202); the rounds and the fixes go on in the background. Only at the frame review (fixes frames) or after the clips are made (fixes clips).",
+        "responses": {
+          "202": {
+            "description": "Started.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "started": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in and no valid API token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such run.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The auto-fix is off, or the run is not at the frame review or finished.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Keep a shot as it is, or put back its motion",
+        "operationId": "AutoFix_keep",
+        "tags": [
+          "QC & Auto-fix"
+        ],
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Run id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "description": "Mark a shot to keep (the auto-fix never regenerates it, whatever the QC says) or let it be fixed again. Free. With restoreMotion: true, put back the motion text the motion plan rewrote (free).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "segmentId"
+                ],
+                "properties": {
+                  "segmentId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "keep": {
+                    "type": "boolean",
+                    "default": true
+                  },
+                  "restoreMotion": {
+                    "type": "boolean",
+                    "description": "Put back the motion text before the motion plan rewrote it."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Kept (or released).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "qcRounds": {
+                      "$ref": "#/components/schemas/QcRoundsDto"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No such shot in this run.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in and no valid API token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such run.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "schemas": {
+    "AutoFixSettingsDto": {
+      "type": "object",
+      "required": [
+        "enabled",
+        "frames",
+        "clips",
+        "rounds",
+        "maxTries",
+        "sameFault",
+        "refusals",
+        "budget",
+        "speedMin",
+        "speedMax",
+        "motion",
+        "motionMin",
+        "motionMax",
+        "skipStillReference",
+        "motionPlan"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "The worker regenerates red frames and clips by itself. Default false."
+        },
+        "frames": {
+          "type": "boolean",
+          "description": "Fix red start/end frames at the frame review."
+        },
+        "clips": {
+          "type": "boolean",
+          "description": "Fix red, failed and refused clips, and clips played too fast or too slow."
+        },
+        "rounds": {
+          "type": "boolean",
+          "description": "Run the all-frames, all-clips and speed rounds and fix the shots they flag."
+        },
+        "maxTries": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20,
+          "example": 5,
+          "description": "Tries per frame or clip, the first generation included."
+        },
+        "sameFault": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20,
+          "example": 3,
+          "description": "The same kind of fault this many times: change the approach."
+        },
+        "refusals": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20,
+          "example": 2,
+          "description": "Refusals before the approach changes."
+        },
+        "budget": {
+          "type": "number",
+          "minimum": 0,
+          "example": 30,
+          "description": "Credits the fixes of one video may cost in all; 0 = no limit."
+        },
+        "speedMin": {
+          "type": "number",
+          "example": 0.8,
+          "description": "Slowest a person may play (1 = real time)."
+        },
+        "speedMax": {
+          "type": "number",
+          "example": 1.25,
+          "description": "Fastest a person may play."
+        },
+        "motion": {
+          "type": "boolean",
+          "description": "Speed round: also measure how much each clip moves against the same stretch of the reference (frame-to-frame difference). Default true."
+        },
+        "motionMin": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "example": 0.6,
+          "description": "Our motion ÷ the reference's below this: too still (red)."
+        },
+        "motionMax": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 20,
+          "example": 1.6,
+          "description": "Above this: moves too much or too jerkily (red)."
+        },
+        "skipStillReference": {
+          "type": "boolean",
+          "description": "Do not judge shots whose reference stretch is nearly still (the ratio means nothing there). Default true."
+        },
+        "motionPlan": {
+          "type": "boolean",
+          "description": "Before the clips (at the frame review): rate each copied shot's risk of coming out still — short (< 2 s), handheld reference, moved by the product (a loose dress swinging) — and rewrite the motion of shots the reference moves by its product, with body movement of the same size, moving from the first frame. Free. Default true."
+        }
+      }
+    },
+    "AutoFixSettingsInputDto": {
+      "type": "object",
+      "description": "Any of the AutoFixSettingsDto fields; the ones sent change.",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "frames": {
+          "type": "boolean"
+        },
+        "clips": {
+          "type": "boolean"
+        },
+        "rounds": {
+          "type": "boolean"
+        },
+        "maxTries": {
+          "type": "integer"
+        },
+        "sameFault": {
+          "type": "integer"
+        },
+        "refusals": {
+          "type": "integer"
+        },
+        "budget": {
+          "type": "number"
+        },
+        "speedMin": {
+          "type": "number"
+        },
+        "speedMax": {
+          "type": "number"
+        },
+        "motion": {
+          "type": "boolean"
+        },
+        "motionMin": {
+          "type": "number"
+        },
+        "motionMax": {
+          "type": "number"
+        },
+        "skipStillReference": {
+          "type": "boolean"
+        },
+        "motionPlan": {
+          "type": "boolean"
+        }
+      }
+    },
+    "AutoFixSettingsResponseDto": {
+      "type": "object",
+      "properties": {
+        "settings": {
+          "$ref": "#/components/schemas/AutoFixSettingsDto"
+        },
+        "defaults": {
+          "$ref": "#/components/schemas/AutoFixSettingsDto"
+        }
+      }
+    },
+    "QcRoundDto": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "The frames/clips the round looked at; it runs again when they change."
+        },
+        "verdict": {
+          "type": "string",
+          "enum": [
+            "pass",
+            "warn",
+            "fail"
+          ]
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "shot": {
+                "type": "integer",
+                "description": "1-based."
+              },
+              "severity": {
+                "type": "string",
+                "enum": [
+                  "severe",
+                  "minor"
+                ]
+              },
+              "note": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "checkedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "error": {
+          "type": "string",
+          "nullable": true
+        }
+      }
+    },
+    "QcRoundsDto": {
+      "type": "object",
+      "nullable": true,
+      "properties": {
+        "frames": {
+          "$ref": "#/components/schemas/QcRoundDto"
+        },
+        "clips": {
+          "$ref": "#/components/schemas/QcRoundDto"
+        },
+        "speed": {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "verdict": {
+              "type": "string",
+              "enum": [
+                "pass",
+                "fail"
+              ]
+            },
+            "shots": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "shot": {
+                    "type": "integer"
+                  },
+                  "speed": {
+                    "type": "number",
+                    "description": "1 = real time."
+                  },
+                  "person": {
+                    "type": "boolean"
+                  },
+                  "verdict": {
+                    "type": "string",
+                    "enum": [
+                      "pass",
+                      "fail"
+                    ]
+                  },
+                  "motion": {
+                    "type": "number",
+                    "nullable": true,
+                    "description": "How much our clip moves ÷ how much the same stretch of the reference moves (1 = as much); null = not measured."
+                  },
+                  "stillReference": {
+                    "type": "boolean",
+                    "description": "The reference stretch barely moves: the ratio is not judged."
+                  },
+                  "reason": {
+                    "type": "string",
+                    "nullable": true,
+                    "description": "Why the shot is red: its speed and/or its motion."
+                  }
+                }
+              }
+            },
+            "checkedAt": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        },
+        "autoFix": {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "working",
+                "done",
+                "stopped"
+              ]
+            },
+            "note": {
+              "type": "string",
+              "nullable": true
+            },
+            "spent": {
+              "type": "number"
+            },
+            "at": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        },
+        "keep": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "description": "Segment ids kept as they are."
+        },
+        "motionRisk": {
+          "type": "object",
+          "nullable": true,
+          "description": "Before the clips: each shot's risk of coming out still and the motion rewritten for it (originalMotion holds the text it replaced; PATCH restoreMotion puts it back).",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "checkedAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "error": {
+              "type": "string",
+              "nullable": true
+            },
+            "shots": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "shot": {
+                    "type": "integer"
+                  },
+                  "segmentId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "seconds": {
+                    "type": "number"
+                  },
+                  "referenceMotion": {
+                    "type": "number",
+                    "nullable": true
+                  },
+                  "short": {
+                    "type": "boolean"
+                  },
+                  "handheld": {
+                    "type": "boolean"
+                  },
+                  "cause": {
+                    "type": "string",
+                    "enum": [
+                      "body",
+                      "product",
+                      "camera",
+                      "mixed",
+                      "still"
+                    ]
+                  },
+                  "level": {
+                    "type": "string",
+                    "enum": [
+                      "low",
+                      "medium",
+                      "high"
+                    ]
+                  },
+                  "note": {
+                    "type": "string"
+                  },
+                  "originalMotion": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "rewrittenMotion": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "cameraFromReference": {
+                    "type": "boolean",
+                    "description": "The reference is hand-held: its camera path will be put on this shot's clip (post.handheld)."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "AutoFixPlanDto": {
+      "type": "object",
+      "properties": {
+        "shot": {
+          "type": "integer"
+        },
+        "stage": {
+          "type": "string",
+          "enum": [
+            "frame",
+            "clip"
+          ]
+        },
+        "signal": {
+          "type": "string",
+          "description": "The fault: a QC issue kind (product_changed, extra_hands, framing…), refused, failed, speed, motion or round."
+        },
+        "reason": {
+          "type": "string"
+        },
+        "approach": {
+          "type": "string",
+          "nullable": true,
+          "enum": [
+            "same",
+            "suggestion",
+            "drop_end_frame",
+            "redraw_frame",
+            "zoom_out"
+          ]
+        },
+        "attempt": {
+          "type": "integer",
+          "description": "Which try this fix would be (1 = the first generation)."
+        },
+        "credits": {
+          "type": "number"
+        },
+        "stopped": {
+          "type": "string",
+          "nullable": true,
+          "description": "Why the shot stops instead (tries used, budget, every approach tried)."
+        }
+      }
+    },
+    "AutoFixRunDto": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "description": "The run status (without preview)."
+        },
+        "qcRounds": {
+          "$ref": "#/components/schemas/QcRoundsDto"
+        },
+        "stage": {
+          "type": "string",
+          "nullable": true,
+          "enum": [
+            "frame",
+            "clip"
+          ],
+          "description": "With preview."
+        },
+        "waiting": {
+          "type": "boolean",
+          "description": "With preview: a fix is still queued or running."
+        },
+        "plan": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/AutoFixPlanDto"
+          },
+          "description": "With preview."
+        }
+      }
+    }
+  }
+}

@@ -71,7 +71,17 @@ export function fitFor(native: string, target: string): 'native' | 'crop' | 'blu
   return b.w / b.h / (a.w / a.h) > 1.5 ? 'blur' : 'crop';
 }
 
-export async function renderRun(runId: string, opts: { upscale?: boolean; aspect?: string } = {}): Promise<RenderResult> {
+export async function renderRun(
+  runId: string,
+  opts: {
+    upscale?: boolean;
+    aspect?: string;
+    /** Use these clips (segment id -> clip url) instead of the shots' own, for this render only (a model comparison). */
+    clips?: Record<string, string>;
+    /** Render the file only: no export version, no change to the project, no notice. */
+    preview?: boolean;
+  } = {},
+): Promise<RenderResult> {
   // What the file is a picture of: everything as it stood when the render read
   // it. A clip redone while this renders is newer than the file (projects.exportedAt).
   const startedAt = new Date();
@@ -87,11 +97,13 @@ export async function renderRun(runId: string, opts: { upscale?: boolean; aspect
     );
   }
 
-  const rows = await db
-    .select()
-    .from(segmentsTable)
-    .where(eq(segmentsTable.runId, runId))
-    .orderBy(asc(segmentsTable.index));
+  const rows = (
+    await db
+      .select()
+      .from(segmentsTable)
+      .where(eq(segmentsTable.runId, runId))
+      .orderBy(asc(segmentsTable.index))
+  ).map((r) => (opts.clips?.[r.id] ? { ...r, videoUrl: opts.clips[r.id] } : r));
   if (rows.length === 0) throw new Error('This run has no segments.');
 
   const [project] = await db.select().from(projects).where(eq(projects.runId, runId));
@@ -242,6 +254,10 @@ export async function renderRun(runId: string, opts: { upscale?: boolean; aspect
       ext: 'mp4',
       key: `export|${runId}|${target}|${Date.now()}`,
     });
+
+    if (opts.preview) {
+      return { versionId: '', aspectRatio: target, fit, url: saved.url, durationS: atSpeed(run.audioSeconds ?? 0, speed), segments: rows.length, placeholders };
+    }
 
     // Every export is kept (export_versions): an earlier one can be downloaded or put back.
     const [version] = await db

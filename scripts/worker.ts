@@ -21,6 +21,7 @@ import { pool } from '../lib/db';
 import { claimJob, claimRun } from '../lib/queue/claim';
 import { executeRun, resumeRun } from '../lib/queue/orchestrator';
 import { runJob } from '../lib/queue/editorOps';
+import { autoFixAfterJob, autoFixRun } from '../lib/queue/autoFix';
 import { setBusy, startHeartbeat, stopHeartbeat } from '../lib/queue/heartbeat';
 import { reapStranded } from '../lib/queue/recover';
 
@@ -42,6 +43,8 @@ async function tick(): Promise<boolean> {
         // runJob has already marked it failed and refunded if nothing was billed.
         console.error(`[worker] job ${jobId} failed:`, err instanceof Error ? err.message : err);
       }
+      // QC auto-fix (Settings › QC & auto-fix): regenerate what is still red. Never throws.
+      await autoFixAfterJob(jobId);
       setBusy(null, ROLE);
       return true;
     }
@@ -61,6 +64,7 @@ async function tick(): Promise<boolean> {
       } catch (err) {
         console.error(`[worker] run ${runId} failed:`, err instanceof Error ? err.message : err);
       }
+      await autoFixRun(runId);
       setBusy(null, ROLE);
       return true;
     }

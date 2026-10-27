@@ -22,6 +22,8 @@ import { removeLetterbox } from '../render/letterbox';
 import { drawReplicaFrames, fitClipToShot } from '../social/replica';
 import { adRefsFor, avoidNamesFor, checkAdShotFrames, checkClip, checkFrames, checkShotFrames, qcFlags, qcReferenceFor } from '../social/clipQc';
 import { withClipHistory } from '../social/clipHistory';
+import { assessMotion } from '../social/motionRisk';
+import { readAutoFixSettings } from '../settings/autoFix';
 import { isCancelled, runCancellable, throwIfCancelled, watchForStop } from '../providers/cancel';
 import { save, localPath, persistRemote } from '../storage';
 import { RUN_STAGES, type GenLength, type RunStage, type StageProgress } from '../domain/types';
@@ -643,6 +645,19 @@ export async function generateMedia(
   }
   await assertNotCancelled(runId);
 
+  // Before any clip: rate each copied shot's risk of coming out still, and
+  // rewrite the motion of shots the reference moves by its product (a loose
+  // dress swinging) — free, and shown at the frame review (lib/social/motionRisk.ts).
+  if (readAutoFixSettings().motionPlan && rows.some((r) => (r.sceneUrl || r.fitToShot) && !r.videoUrl)) {
+    const risk = await assessMotion(runId, { apply: true }).catch(() => null);
+    for (const r of risk?.shots ?? []) {
+      if (!r.originalMotion) continue;
+      const [fresh] = await db.select().from(segmentsTable).where(eq(segmentsTable.id, r.segmentId));
+      const row = rows.find((x) => x.id === r.segmentId);
+      if (fresh && row) Object.assign(row, { animationSubject: fresh.animationSubject, animationPrompt: fresh.animationPrompt });
+    }
+  }
+
   // The review checkpoint. Nothing is settled here: the run is not over, and
   // the hold stays in place until the videos are made or the run is stopped.
   if (opts?.haltAfterImages) {
@@ -728,7 +743,8 @@ export async function generateMedia(
         throwIfCancelled();
         const fetched = await persistRemote(produced.videoUrl, 'mp4');
         // The vendor's clip is kept: a clip edit is cut from it again (lib/queue/editorOps.ts editClip).
-        return { videoUrl: copied ? await fitClipToShot(fetched, seg.endS - seg.startS, seg.post) : fetched, rawVideoUrl: fetched, durationS: produced.durationS };
+        const camera = seg.post?.handheld ? await qcReference().then((u) => (u && localPath(u) ? { referenceFile: localPath(u)!, referenceStartS: seg.startS } : null)) : null;
+        return { videoUrl: copied ? await fitClipToShot(fetched, seg.endS - seg.startS, seg.post, camera) : fetched, rawVideoUrl: fetched, durationS: produced.durationS };
       };
       const clip = await make();
       // A copied (Social) shot is checked against its frame and the reference

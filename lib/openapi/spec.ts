@@ -27,6 +27,7 @@ const TAG_ORDER = [
   'Video Ads Templates',
   'Runs',
   'Segments',
+  'QC & Auto-fix',
   'Editor',
   'Static Ads',
   'Videos',
