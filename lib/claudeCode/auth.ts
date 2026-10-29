@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
+import { resourcesDir } from '../paths';
 import { clearNeedsLogin, forget } from '../accounts/health';
 import { profileDir } from '../browser/chrome';
 import { captureBrowser, openSigninWindow } from '../browser/signin';
@@ -53,7 +54,7 @@ export function claudeSlots(): number[] {
 /** The Claude Code binary the Agent SDK installed for this platform. */
 export function claudeExe(): string {
   return path.join(
-    process.cwd(),
+    resourcesDir(),
     'node_modules',
     '@anthropic-ai',
     `claude-agent-sdk-${process.platform}-${process.arch}`,

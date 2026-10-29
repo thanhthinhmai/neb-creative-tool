@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { localPath } from '../storage';
 
 /**
  * Files a video download hands out. Names keep the video's own name,
@@ -33,7 +34,8 @@ export function contentDisposition(name: string): string {
 /** The bytes behind a public URL (/generated/…), or null when it is not a local file. */
 export async function localBytes(url: string | null): Promise<Buffer | null> {
   if (!url || !url.startsWith('/') || url.includes('..')) return null;
-  const file = path.join(process.cwd(), 'public', url.split('?')[0]);
+  const clean = url.split('?')[0];
+  const file = localPath(clean) ?? path.join(process.cwd(), 'public', clean);
   try {
     return await readFile(file);
   } catch {

@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { profilesRoot } from '../paths';
 import { chromium, type Browser, type BrowserContext } from 'playwright-core';
 import { pool } from '../db';
 
@@ -74,12 +74,7 @@ export const CHROME =
       : 'google-chrome');
 
 export function profileDir(account: BrowserAccount): string {
-  const root =
-    process.env.BROWSER_PROFILES_DIR ??
-    (process.platform === 'win32'
-      ? path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), 'AppData', 'Local'), 'creative-tool', 'browser')
-      : path.join(os.homedir(), '.creative-tool', 'browser'));
-  return path.join(root, account);
+  return path.join(profilesRoot(), account);
 }
 
 const debugUrl = (account: BrowserAccount) => `http://127.0.0.1:${accountInfo(account).port}`;

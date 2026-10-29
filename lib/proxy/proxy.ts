@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { resourcesDir } from '../paths';
 import { ProxyAgent, type Dispatcher } from 'undici';
 import { logEvent } from '../accounts/events';
 import { readJson, writeJson } from '../accounts/jsonFile';
@@ -219,7 +220,7 @@ export async function ensureForwarder(p: ProxyEntry): Promise<string> {
         }
         await new Promise((r) => setTimeout(r, 300));
       }
-      const child = spawn(process.execPath, [path.join(process.cwd(), 'scripts', 'proxy-forwarder.mjs')], {
+      const child = spawn(process.execPath, [path.join(resourcesDir(), 'scripts', 'proxy-forwarder.mjs')], {
         detached: true,
         stdio: 'ignore',
         windowsHide: true,

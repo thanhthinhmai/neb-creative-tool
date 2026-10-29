@@ -1,5 +1,6 @@
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { envFile as envFilePath } from '../paths';
 import { readJson, writeJson } from '../accounts/jsonFile';
 import { profileDir } from '../browser/chrome';
 
@@ -112,7 +113,7 @@ function readStore(): Store {
 // .env.local as written in the file — to tell its values from ones a script set at run time.
 let envFile: { mtime: number; values: Record<string, string> } | null = null;
 function envLocal(): Record<string, string> {
-  const file = path.join(process.cwd(), '.env.local');
+  const file = envFilePath();
   try {
     const mtime = statSync(file).mtimeMs;
     if (envFile?.mtime !== mtime) {

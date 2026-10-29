@@ -3,6 +3,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { upscalerDir } from '../paths';
 import { run as ffmpeg, FFMPEG } from './ffmpeg';
 import { loadCached, localPath, save } from '../storage';
 import { activeSignal, Cancelled, throwIfCancelled } from '../providers/cancel';
@@ -22,9 +23,7 @@ import { activeSignal, Cancelled, throwIfCancelled } from '../providers/cancel';
  * Installed by `npm run upscaler:setup`. Without it, nothing is upscaled and
  * the export is what it was (upscaleAvailable() says which).
  */
-export const UPSCALER_DIR =
-  process.env.UPSCALER_DIR ??
-  path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), '.local', 'share'), 'creative-tool', 'upscaler');
+export const UPSCALER_DIR = upscalerDir();
 
 const EXE = process.platform === 'win32' ? 'realesrgan-ncnn-vulkan.exe' : 'realesrgan-ncnn-vulkan';
 export const UPSCALE_MODEL = process.env.UPSCALE_MODEL ?? 'realesr-animevideov3';

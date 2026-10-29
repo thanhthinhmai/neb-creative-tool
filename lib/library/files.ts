@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { generatedDir, trashDir } from '../paths';
 import { sql } from 'drizzle-orm';
 import { db } from '../db';
 
@@ -19,8 +20,8 @@ import { db } from '../db';
  * undone for a week, and the disk is freed after that.
  */
 
-const DIR = path.join(process.cwd(), 'public', 'generated');
-const TRASH = path.join(process.cwd(), '.trash');
+const DIR = generatedDir();
+const TRASH = trashDir();
 export const TRASH_DAYS = 7;
 const NAME = /generated\/([A-Za-z0-9_-]+\.[A-Za-z0-9]+)/g;
 

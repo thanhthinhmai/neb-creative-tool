@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, writeFile, readFile, access } from 'node:fs/promises';
 import path from 'node:path';
+import { generatedDir } from './paths';
 
 /**
  * Where generated media lands.
@@ -14,7 +15,7 @@ import path from 'node:path';
  * seam is here: swap these for S3/R2 and nothing upstream changes.
  */
 
-const PUBLIC_DIR = path.join(process.cwd(), 'public', 'generated');
+const PUBLIC_DIR = generatedDir();
 const PUBLIC_PREFIX = '/generated';
 
 export interface SavedFile {

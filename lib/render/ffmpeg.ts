@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { resourcesDir } from '../paths';
 import { promisify } from 'node:util';
 import ffmpegPath from 'ffmpeg-static';
 
@@ -27,7 +28,7 @@ function resolveFfmpeg(): string {
   if (packaged && existsSync(packaged)) return packaged;
 
   const local = path.join(
-    process.cwd(),
+    resourcesDir(),
     'node_modules',
     'ffmpeg-static',
     process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg',

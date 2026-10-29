@@ -2,9 +2,10 @@ import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
+import { generatedDir } from '@/lib/paths';
 
 /**
- * Serves public/generated/<name> — the images, clips, renders and voices the
+ * Serves public/generated/<name> (APP_DATA_DIR/generated in the desktop app) — the images, clips, renders and voices the
  * app makes while it runs. `next start` only serves files that were in
  * public/ at build time, so anything made later would be a 404; next.config.ts
  * sends /generated/<name> here when no built file matches (a fallback
@@ -15,7 +16,7 @@ import { Readable } from 'node:stream';
  * pages); this /api path itself needs a session like any API.
  */
 
-const DIR = path.join(process.cwd(), 'public', 'generated');
+const DIR = generatedDir();
 
 const TYPES: Record<string, string> = {
   '.jpg': 'image/jpeg',
