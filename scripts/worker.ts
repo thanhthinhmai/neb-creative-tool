@@ -96,11 +96,17 @@ async function loop() {
   }
 }
 
-for (const sig of ['SIGINT', 'SIGTERM'] as const) {
-  process.on(sig, () => {
-    console.log(`\n[worker] ${sig} — finishing current item, then exiting`);
-    stopping = true;
-  });
+function stop(why: string) {
+  if (stopping) return;
+  console.log(`\n[worker] ${why} — finishing current item, then exiting`);
+  stopping = true;
+}
+for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => stop(sig));
+// Started by the desktop app (an IPC channel): it asks with a message, since
+// Windows has no SIGTERM. A parent that is gone cannot stop us later, so stop too.
+if (process.send) {
+  process.on('message', (m) => m === 'shutdown' && stop('asked to stop'));
+  process.on('disconnect', () => stop('the app closed'));
 }
 
 loop()
@@ -111,4 +117,5 @@ loop()
   .finally(async () => {
     await stopHeartbeat();
     await pool.end();
+    if (process.connected) process.disconnect();
   });

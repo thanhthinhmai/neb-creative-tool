@@ -54,3 +54,6 @@ scratch-*.ts
 # Excel lock files and Python caches
 ~$*
 __pycache__/
+
+# desktop app build output
+/desktop/dist/

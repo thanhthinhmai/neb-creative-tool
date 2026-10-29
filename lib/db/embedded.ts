@@ -1,7 +1,10 @@
+import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import EmbeddedPostgres from 'embedded-postgres';
 
 /**
@@ -14,6 +17,10 @@ import EmbeddedPostgres from 'embedded-postgres';
  * is random, made once and kept in <dir>/password (only the app reads it).
  * The database is "creative", owned by the user "creative" — the names the
  * Docker setup uses, so a dump from one restores into the other.
+ *
+ * Stopped with `pg_ctl stop -m fast`: a clean shutdown, so there is no crash
+ * recovery on the next start. The package's own stop() is `taskkill /f` on
+ * Windows. A Postgres left running by an app that died is stopped the same way.
  */
 
 const USER = 'creative';
@@ -41,6 +48,37 @@ function password(dir: string): string {
   return pw;
 }
 
+/** pg_ctl from the binary package that embedded-postgres runs postgres from. */
+async function pgCtl(): Promise<string> {
+  const plat = os.platform() === 'win32' ? 'windows' : os.platform();
+  const mod = (await import(`@embedded-postgres/${plat}-${os.arch()}`)) as { pg_ctl: string };
+  return mod.pg_ctl;
+}
+
+async function ctlStop(cluster: string, log: (line: string) => void): Promise<boolean> {
+  try {
+    await promisify(execFile)(await pgCtl(), ['stop', '-D', cluster, '-m', 'fast', '-w', '-t', '60'], { windowsHide: true });
+    return true;
+  } catch (e) {
+    log(`pg_ctl stop: ${e instanceof Error ? e.message.trim() : e}`);
+    return false;
+  }
+}
+
+/** The pid in postmaster.pid when that process is alive: a Postgres an earlier run never stopped. */
+function leftoverPid(cluster: string): number | null {
+  const file = path.join(cluster, 'postmaster.pid');
+  if (!existsSync(file)) return null;
+  const pid = Number(readFileSync(file, 'utf8').split(/\r?\n/)[0]);
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+  try {
+    process.kill(pid, 0);
+    return pid;
+  } catch {
+    return null;
+  }
+}
+
 export interface EmbeddedDb {
   url: string;
   port: number;
@@ -53,6 +91,11 @@ export async function startEmbeddedDb(opts: { dir: string; port?: number; log?: 
   const cluster = path.join(opts.dir, 'cluster');
   const fresh = !existsSync(path.join(cluster, 'PG_VERSION'));
   const pw = password(opts.dir);
+  const left = fresh ? null : leftoverPid(cluster);
+  if (left) {
+    log(`stopping a Postgres left running (pid ${left})`);
+    await ctlStop(cluster, log);
+  }
   const port = opts.port ?? (await freePort(FIRST_PORT));
   const pg = new EmbeddedPostgres({
     databaseDir: cluster,
@@ -82,6 +125,8 @@ export async function startEmbeddedDb(opts: { dir: string; port?: number; log?: 
   return {
     url: `postgres://${USER}:${encodeURIComponent(pw)}@127.0.0.1:${port}/${DATABASE}`,
     port,
-    stop: () => pg.stop(),
+    stop: async () => {
+      if (!(await ctlStop(cluster, log))) await pg.stop();
+    },
   };
 }
