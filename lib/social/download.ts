@@ -5,6 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { FFMPEG } from '../render/ffmpeg';
 import { save } from '../storage';
+import { ytdlpPath } from '../tools/ytdlp';
 
 const exec = promisify(execFile);
 
@@ -12,10 +13,9 @@ const exec = promisify(execFile);
  * Fetch a reference video from a link — Instagram, TikTok, YouTube Shorts,
  * Facebook, X, and anything else yt-dlp knows.
  *
- * yt-dlp is not bundled: it ships updates every few weeks because the sites
- * change, so it is used from the machine (YTDLP_PATH, or `yt-dlp` on PATH —
- * `winget install yt-dlp` on Windows). Merging the separate video and audio
- * streams uses the project's own ffmpeg.
+ * yt-dlp: YTDLP_PATH, else the machine's (`winget install yt-dlp`), else the
+ * app downloads its own copy and keeps it updated (lib/tools/ytdlp.ts).
+ * Merging the separate video and audio streams uses the project's own ffmpeg.
  *
  * Some posts need a logged-in session. YTDLP_COOKIES points at a cookies.txt
  * exported from a browser where you are logged in; YTDLP_COOKIES_BROWSER
@@ -24,7 +24,6 @@ const exec = promisify(execFile);
  * For reference only: the clone uses the video's structure, never its footage.
  */
 
-const YTDLP = process.env.YTDLP_PATH || 'yt-dlp';
 const TIMEOUT_MS = Number(process.env.YTDLP_TIMEOUT_MS ?? 180_000);
 const MAX_BYTES = 200 * 1024 * 1024;
 
@@ -61,7 +60,7 @@ function explain(stderr: string): string {
   }
   if (s.includes('unsupported url')) return 'That site is not supported. Download the video and upload the file instead.';
   if (s.includes('enoent') || s.includes('not recognized')) {
-    return 'yt-dlp is not installed on this machine (winget install yt-dlp), or set YTDLP_PATH.';
+    return 'yt-dlp could not be started. Set YTDLP_PATH, or install it (winget install yt-dlp).';
   }
   const last = stderr.trim().split('\n').filter((l) => l.includes('ERROR')).pop();
   return last ? last.replace(/^ERROR:\s*/, '').slice(0, 300) : 'The download failed.';
@@ -88,8 +87,11 @@ export async function downloadReference(link: string): Promise<{ url: string; ti
     else if (process.env.YTDLP_COOKIES_BROWSER) args.push('--cookies-from-browser', process.env.YTDLP_COOKIES_BROWSER);
     args.push(source);
 
+    const ytdlp = await ytdlpPath().catch((e) => {
+      throw new Error(`yt-dlp could not be installed: ${e instanceof Error ? e.message : e}`);
+    });
     try {
-      await exec(YTDLP, args, { timeout: TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, windowsHide: true });
+      await exec(ytdlp, args, { timeout: TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, windowsHide: true });
     } catch (err) {
       const e = err as { stderr?: string; message?: string; code?: string };
       throw new Error(explain(`${e.stderr ?? ''}\n${e.code ?? ''} ${e.message ?? ''}`));

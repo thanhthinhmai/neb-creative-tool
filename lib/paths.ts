@@ -62,3 +62,10 @@ export function upscalerDir(): string {
   if (data) return path.join(data, 'upscaler');
   return path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), '.local', 'share'), 'creative-tool', 'upscaler');
 }
+
+/** Tools the app downloads and keeps up to date itself (yt-dlp): <data>/tools, else next to the browser profiles. */
+export function toolsDir(): string {
+  const data = dataDir();
+  if (data) return path.join(data, 'tools');
+  return path.join(path.dirname(profilesRoot()), 'tools');
+}

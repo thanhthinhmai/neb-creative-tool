@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { profilesRoot } from '../paths';
 import { chromium, type Browser, type BrowserContext } from 'playwright-core';
@@ -64,14 +65,35 @@ export function accountInfo(account: BrowserAccount): { service: BrowserService;
   };
 }
 
-/** The Chrome the app drives (Flow) and renders with (static ads). */
-export const CHROME =
-  process.env.CHROME_PATH ??
-  (process.platform === 'win32'
-    ? 'C:/Program Files/Google/Chrome/Application/chrome.exe'
-    : process.platform === 'darwin'
-      ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-      : 'google-chrome');
+/**
+ * Where Chrome is usually installed. On Windows a Chrome installed without
+ * admin rights lives in the user's AppData (common on staff computers); on
+ * macOS one can sit in ~/Applications.
+ */
+function chromeCandidates(): string[] {
+  if (process.platform === 'win32') {
+    const roots = [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)'], process.env.LOCALAPPDATA, 'C:/Program Files'];
+    return roots.filter((r): r is string => !!r).map((r) => path.join(r, 'Google', 'Chrome', 'Application', 'chrome.exe'));
+  }
+  if (process.platform === 'darwin') {
+    const app = path.join('Google Chrome.app', 'Contents', 'MacOS', 'Google Chrome');
+    return [path.join('/Applications', app), path.join(os.homedir(), 'Applications', app)];
+  }
+  return ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
+}
+
+/** The installed Chrome, or null. CHROME_PATH wins. */
+export function findChrome(): string | null {
+  const set = process.env.CHROME_PATH?.trim();
+  if (set) return set;
+  return chromeCandidates().find((p) => existsSync(p)) ?? null;
+}
+
+/**
+ * The Chrome the app drives (Flow) and renders with (static ads). When none is
+ * found this is the usual path, so the error names where Chrome was expected.
+ */
+export const CHROME = findChrome() ?? chromeCandidates()[0];
 
 export function profileDir(account: BrowserAccount): string {
   return path.join(profilesRoot(), account);

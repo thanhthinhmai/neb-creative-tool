@@ -49,7 +49,7 @@ Dữ liệu (APP_DATA_DIR, người dùng chọn ổ):
 | 7 | **Riêng macOS:** khoá bí mật trong Keychain (`safeStorage`) thay DPAPI; đường dẫn Chrome; Real-ESRGAN trên Apple Silicon; quyền hệ thống | 3–4 ngày |
 | 8 | **Kiểm thử trên máy sạch** (Windows và mac): cài đặt; làm trọn một video Social; đăng nhập AI; tắt giữa job; cập nhật bản 1 → 2 còn dữ liệu; Client nối Host | 5 ngày |
 
-Tiến độ: giai đoạn 1 ✅ (f360672), 2 ✅ (609c6b5), 3 ✅ — chạy thử: `npm run build` rồi `npm run desktop` (hoặc `npm run desktop:dev`). Dữ liệu mặc định ở `%APPDATA%/CreativeTool/data`; `CT_DATA_DIR` để chỉ thư mục khác; log ở `<data>/logs`.
+Tiến độ: giai đoạn 1 ✅ (f360672), 2 ✅ (609c6b5), 3 ✅ (d1ec834), 4 ✅ (`npm run desktop:vendor` tải pg_dump + Real-ESRGAN cho OS đang chạy; yt-dlp app tự tải và tự cập nhật; Chrome tự tìm cả bản cài trong AppData) — chạy thử: `npm run build` rồi `npm run desktop` (hoặc `npm run desktop:dev`). Dữ liệu mặc định ở `%APPDATA%/CreativeTool/data`; `CT_DATA_DIR` để chỉ thư mục khác; log ở `<data>/logs`.
 
 **Tổng cộng khoảng 5–6 tuần.** Phần bản quyền / bán (license key, Lemon Squeezy hoặc Paddle, ký số) để sau, khi nào quyết định bán thì thêm khoảng 2 tuần.
 

@@ -41,6 +41,7 @@
     "upscaler:setup": "tsx scripts/upscaler-setup.ts",
     "pgtools:setup": "tsx scripts/pgtools-setup.ts",
     "desktop:build": "node desktop/build.mjs",
+    "desktop:vendor": "tsx scripts/desktop-vendor.ts",
     "desktop": "npm run desktop:build && node desktop/run.mjs",
     "desktop:dev": "npm run desktop:build && node desktop/run.mjs --dev",
     "e2e:upscale": "tsx --env-file=.env.local scripts/e2e-upscale.ts",

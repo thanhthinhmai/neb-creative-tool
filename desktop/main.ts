@@ -39,6 +39,8 @@ app.setPath('userData', path.join(app.getPath('appData'), 'CreativeTool'));
 /** The app's code and tools: the project folder here, resources/app once packaged. */
 const resources = app.isPackaged ? path.join(process.resourcesPath, 'app') : path.resolve(__dirname, '..', '..');
 const dist = path.join(resources, 'desktop', 'dist');
+/** Tools fetched for this OS by `npm run desktop:vendor` (pg_dump, Real-ESRGAN). */
+const vendor = app.isPackaged ? path.join(process.resourcesPath, 'vendor') : path.join(resources, 'desktop', 'vendor', `${process.platform}-${process.arch}`);
 
 // ---------------------------------------------------------------- data folder
 
@@ -98,15 +100,21 @@ function readEnvFile(file: string): Record<string, string> {
   }
 }
 
-/** pg_dump / pg_restore for backups: shipped in resources/pgtools, else PG_BIN, else `npm run pgtools:setup`'s folder. */
+/** pg_dump / pg_restore for backups: the shipped ones, else PG_BIN, else `npm run pgtools:setup`'s folder. */
 function pgBin(): string | null {
-  const candidates = [
-    path.join(resources, 'pgtools'),
-    process.env.PG_BIN?.trim(),
-    path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), 'AppData', 'Local'), 'creative-tool', 'pgtools'),
-  ];
+  const setup =
+    process.platform === 'win32'
+      ? path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), 'AppData', 'Local'), 'creative-tool', 'pgtools')
+      : path.join(os.homedir(), '.creative-tool', 'pgtools');
+  const candidates = [path.join(vendor, 'pgtools'), path.join(vendor, 'pgtools', 'bin'), process.env.PG_BIN?.trim(), setup, path.join(setup, 'bin')];
   const exe = process.platform === 'win32' ? 'pg_dump.exe' : 'pg_dump';
   return candidates.find((d) => d && existsSync(path.join(d, exe))) ?? null;
+}
+
+/** Real-ESRGAN: the shipped one; without it lib/paths.ts falls back to <data>/upscaler. */
+function upscaler(): Record<string, string> {
+  const dir = path.join(vendor, 'upscaler');
+  return existsSync(dir) ? { UPSCALER_DIR: dir } : {};
 }
 
 /**
@@ -130,6 +138,7 @@ function childEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
     APP_ENV_FILE: envFile,
     BACKUP_DIR: path.join(DATA, 'backup'),
     ...(bin ? { PG_BIN: bin } : {}),
+    ...upscaler(),
     ...extra,
   };
 }
@@ -368,6 +377,7 @@ async function start() {
   try {
     if (!DEV && !existsSync(path.join(resources, '.next', 'BUILD_ID'))) throw new Error('The app is not built: run `npm run build` first (or `npm run desktop:dev`).');
     stopLeftovers();
+    log('desktop', `tools: pg_dump ${pgBin() ?? 'missing (no backups)'}; Real-ESRGAN ${upscaler().UPSCALER_DIR ?? 'not shipped'}`);
     await startDb();
     await migrate();
     step('Starting the app');

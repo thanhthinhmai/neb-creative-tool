@@ -20,7 +20,7 @@ import { activeSignal, Cancelled, throwIfCancelled } from '../providers/cancel';
  * keep frames steady over time. x4plus is sharper on photographs but several
  * times slower, and on an integrated GPU a short clip already takes minutes.
  *
- * Installed by `npm run upscaler:setup`. Without it, nothing is upscaled and
+ * Installed by `npm run upscaler:setup` (lib/tools/upscaler.ts); the desktop app ships it. Without it, nothing is upscaled and
  * the export is what it was (upscaleAvailable() says which).
  */
 export const UPSCALER_DIR = upscalerDir();
@@ -30,13 +30,13 @@ export const UPSCALE_MODEL = process.env.UPSCALE_MODEL ?? 'realesr-animevideov3'
 const UPSCALE_VERSION = 'v1';
 
 /** The installed binary, wherever the release zip put it (it unpacks flat or in a folder). */
-export function upscalerBinary(): string | null {
-  if (!existsSync(UPSCALER_DIR)) return null;
-  const direct = path.join(UPSCALER_DIR, EXE);
+export function upscalerBinary(dir: string = UPSCALER_DIR): string | null {
+  if (!existsSync(dir)) return null;
+  const direct = path.join(dir, EXE);
   if (existsSync(direct)) return direct;
-  for (const entry of readdirSync(UPSCALER_DIR, { withFileTypes: true })) {
-    if (entry.isDirectory() && existsSync(path.join(UPSCALER_DIR, entry.name, EXE))) {
-      return path.join(UPSCALER_DIR, entry.name, EXE);
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory() && existsSync(path.join(dir, entry.name, EXE))) {
+      return path.join(dir, entry.name, EXE);
     }
   }
   return null;

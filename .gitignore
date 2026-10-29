@@ -57,3 +57,4 @@ __pycache__/
 
 # desktop app build output
 /desktop/dist/
+/desktop/vendor/
