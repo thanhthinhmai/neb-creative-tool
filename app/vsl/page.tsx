@@ -58,7 +58,7 @@ export default async function VslPage() {
           <p className="mt-0.5 font-mono text-[12.5px] opacity-70">{dbError}</p>
           <p className="mt-1.5">
             Start it with <code className="rounded bg-black/[0.06] px-1">docker compose up -d</code>,
-            then <code className="rounded bg-black/[0.06] px-1">npm run db:push</code> and{' '}
+            then <code className="rounded bg-black/[0.06] px-1">npm run db:migrate</code> and{' '}
             <code className="rounded bg-black/[0.06] px-1">npm run seed</code>.
           </p>
         </div>

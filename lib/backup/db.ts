@@ -17,14 +17,15 @@ import { readJson, writeJson } from '../accounts/jsonFile';
  *                                (this computer: creative_db)
  *
  * Files: BACKUP_DIR or <stores>/backups/db, named
- * creative-<date>-<time>-<kind>.dump (kind: auto | manual | before-restore | upload).
+ * creative-<date>-<time>-<kind>.dump (kind: auto | manual | before-restore |
+ * before-migrate (lib/db/migrate.ts) | upload).
  * Daily automatic dump at the chosen hour (started by instrumentation.ts in
  * the app server), the last `keep` days kept; optionally copied to a second
  * folder (another disk, a mounted share). A restore always dumps first.
  * One operation at a time.
  */
 
-export type DumpKind = 'auto' | 'manual' | 'before-restore' | 'upload';
+export type DumpKind = 'auto' | 'manual' | 'before-restore' | 'before-migrate' | 'upload';
 
 export interface DbBackupSettings {
   enabled: boolean;
@@ -52,7 +53,7 @@ export interface DumpFile {
 
 const DEFAULTS: DbBackupSettings = { enabled: true, hour: 3, keep: 14, copyDir: '' };
 const SAFETY_DAYS = 30;
-const NAME = /^creative-\d{4}-\d{2}-\d{2}-\d{6}-(auto|manual|before-restore|upload)\.dump$/;
+const NAME = /^creative-\d{4}-\d{2}-\d{2}-\d{6}-(auto|manual|before-restore|before-migrate|upload)\.dump$/;
 
 const stores = () => path.dirname(profileDir('flow'));
 const settingsFile = () => path.join(stores(), 'db-backup-settings.json');
@@ -324,7 +325,7 @@ async function notifyFailure(text: string) {
 }
 
 /** Make a dump now. Throws when another backup or restore is running. */
-export async function backupDb(kind: 'auto' | 'manual'): Promise<DumpFile & { warning: string | null }> {
+export async function backupDb(kind: 'auto' | 'manual' | 'before-migrate'): Promise<DumpFile & { warning: string | null }> {
   if (busy || dbBackupState().running) throw new Error('A backup or restore is already running.');
   busy = true;
   const t0 = Date.now();

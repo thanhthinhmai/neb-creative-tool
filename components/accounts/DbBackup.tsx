@@ -5,7 +5,7 @@ import { Badge, Button, Card, CardHeader, Field, Input, List, ListRow, Modal, No
 
 interface Dump {
   name: string;
-  kind: 'auto' | 'manual' | 'before-restore' | 'upload';
+  kind: 'auto' | 'manual' | 'before-restore' | 'before-migrate' | 'upload';
   at: number;
   bytes: number;
 }
@@ -23,7 +23,7 @@ interface Status {
   dumps: Dump[];
 }
 
-const KIND: Record<Dump['kind'], string> = { auto: 'Daily', manual: 'Made by hand', 'before-restore': 'Before restore', upload: 'Uploaded' };
+const KIND: Record<Dump['kind'], string> = { auto: 'Daily', manual: 'Made by hand', 'before-restore': 'Before restore', 'before-migrate': 'Before update', upload: 'Uploaded' };
 const size = (b: number) => (b > 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(2)} GB` : b > 1024 ** 2 ? `${(b / 1024 ** 2).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
 const when = (t: number) => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -203,7 +203,7 @@ export function DbBackupSection() {
               title={<span title={d.name}>{when(d.at)}</span>}
               meta={
                 <span className="flex flex-wrap items-center gap-2">
-                  <Badge tone={d.kind === 'before-restore' ? 'warn' : d.kind === 'upload' ? 'accent' : 'neutral'} className="h-5">
+                  <Badge tone={d.kind === 'before-restore' || d.kind === 'before-migrate' ? 'warn' : d.kind === 'upload' ? 'accent' : 'neutral'} className="h-5">
                     {KIND[d.kind]}
                   </Badge>
                   {size(d.bytes)}

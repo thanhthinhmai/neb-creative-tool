@@ -104,9 +104,9 @@ if ($RestoreDump) {
   Ok 'database restored'
 }
 
-Step 'Database tables (drizzle push)'
-npm run db:push
-if ($LASTEXITCODE -ne 0) { Fail 'db:push failed.' }
+Step 'Database tables (migrations)'
+npm run db:migrate -- --without-backup
+if ($LASTEXITCODE -ne 0) { Fail 'db:migrate failed.' }
 
 Step 'Building (next build)'
 npx next build

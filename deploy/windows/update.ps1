@@ -4,7 +4,7 @@
 
   1. stops if the worker is in the middle of a job (a restart would cut a generation short) - -Force to go on
   2. dumps the database (npm run backup:db) - -SkipBackup to skip
-  3. git pull, npm ci, db:push, next build
+  3. git pull, npm ci, db:migrate (numbered migrations in drizzle/), next build
   4. restarts the app and the worker, then checks /api/health
   The app is down for the length of the build (a few minutes).
 #>
@@ -37,8 +37,8 @@ npm ci
 if ($LASTEXITCODE -ne 0) { Fail 'npm ci failed.' }
 
 Step 'Database tables'
-npm run db:push
-if ($LASTEXITCODE -ne 0) { Fail 'db:push failed.' }
+npm run db:migrate
+if ($LASTEXITCODE -ne 0) { Fail 'db:migrate failed.' }
 
 Step 'Building'
 pm2 stop web | Out-Null

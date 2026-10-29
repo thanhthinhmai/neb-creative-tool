@@ -21,12 +21,19 @@ disturbing the rest.
 
 ```bash
 docker compose up -d      # Postgres on :5433
-npm run db:push           # apply the schema
+npm run db:migrate        # create / update the tables (numbered files in drizzle/)
 npm run seed              # create a brand with 500 credits
 
 npm run dev               # web app on :3000
 npm run worker            # run worker — separate process, in a second terminal
 ```
+
+Changing the tables: edit `lib/db/schema.ts`, then
+`npx drizzle-kit generate --name <what-changed>` writes the next numbered file
+in `drizzle/`. Commit it with the code; `npm run db:migrate` (and the desktop
+app on start) applies it, dumping the database first. Never ALTER by hand: a
+change that is not in `drizzle/` never reaches the VPS or the desktop app.
+`npm run db:push` is only for trying a change on a throwaway database.
 
 Defaults in `.env.local` use mock providers and a mock planner, so the whole
 pipeline runs end to end with no API keys and no spend.

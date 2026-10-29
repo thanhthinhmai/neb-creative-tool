@@ -26,7 +26,7 @@ export default async function EditorIndex() {
     return (
       <NotBuilt
         title="Editor"
-        blurb="Database not reachable. Start it with docker compose up -d, then npm run db:push."
+        blurb="Database not reachable. Start it with docker compose up -d, then npm run db:migrate."
       />
     );
   }
