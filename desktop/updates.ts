@@ -64,7 +64,7 @@ export function initUpdates(o: Options) {
         type: 'info',
         title: 'CreativeTool',
         message: `CreativeTool ${info.version} is ready.`,
-        detail: 'Restart now to install it, or it installs the next time the app quits.',
+        detail: 'Restart now to install it, or it installs the next time the app quits. Installing takes a few minutes; the app opens again by itself.',
         buttons: ['Restart now', 'Later'],
         cancelId: 1,
       })
@@ -84,7 +84,9 @@ export function onRestartForUpdate(fn: () => void) {
 export function installUpdate(runAfter: boolean): boolean {
   if (!ready || !winAuto()) return false;
   opts?.log(`update: installing ${ready}`);
-  autoUpdater.quitAndInstall(true, runAfter);
+  // Not silent: the installer shows its progress window. It takes a few
+  // minutes, and without it the app looks gone (the old files are removed first).
+  autoUpdater.quitAndInstall(false, runAfter);
   return true;
 }
 

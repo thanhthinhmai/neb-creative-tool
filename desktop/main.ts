@@ -629,22 +629,33 @@ let updateTimer: NodeJS.Timeout | null = null;
 let mirrorError = '';
 
 /** The Host first copies the newest GitHub release into its folder, then every app checks its source. */
+/** The copy from GitHub under way: one at a time (two would write the same files). */
+let mirroring: Promise<void> | null = null;
+
+async function mirror(token: string) {
+  try {
+    const tag = await mirrorGitHub(RELEASES_REPO, token, releasesFolder(), (l) => log('desktop', l));
+    log('desktop', `update: releases folder has ${tag}`);
+    mirrorError = '';
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (msg !== mirrorError) log('desktop', `update: GitHub copy failed: ${msg}`);
+    mirrorError = msg;
+  }
+}
+
 async function updateNow(manual: boolean) {
   const token = db ? githubToken() : null;
   if (token) {
-    try {
-      const tag = await mirrorGitHub(RELEASES_REPO, token, releasesFolder(), (l) => log('desktop', l));
-      log('desktop', `update: releases folder has ${tag}`);
-      mirrorError = '';
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      if (msg !== mirrorError) log('desktop', `update: GitHub copy failed: ${msg}`);
-      mirrorError = msg;
-      if (manual) void dialog.showMessageBox({ type: 'warning', title: 'CreativeTool', message: 'Could not get the new version from GitHub.', detail: msg });
-    }
+    if (manual && mirroring) info('Getting the new version from GitHub.', 'It is already downloading. You are told when it is ready to install.');
+    mirroring ??= mirror(token).finally(() => (mirroring = null));
+    await mirroring;
+    if (manual && mirrorError) void dialog.showMessageBox({ type: 'warning', title: 'CreativeTool', message: 'Could not get the new version from GitHub.', detail: mirrorError });
   }
   await checkForUpdates(manual);
 }
+
+const info = (message: string, detail: string) => void dialog.showMessageBox({ type: 'info', title: 'CreativeTool', message, detail });
 
 function startUpdates(source: Parameters<typeof initUpdates>[0]['source']) {
   initUpdates({ source, log: (l) => log('desktop', l), window: () => win, changed: () => buildTray(trayStaff) });
