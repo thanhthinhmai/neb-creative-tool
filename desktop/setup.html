@@ -1,0 +1,161 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self'" />
+    <title>Set up CreativeTool</title>
+    <style>
+      :root { --ink: #1f1d1a; --muted: #6b665e; --line: #e6e2dc; --bg: #faf9f7; --card: #fff; --accent: #1f1d1a; --ok: #2f7a3e; --bad: #b3261e; }
+      * { box-sizing: border-box; }
+      body { margin: 0; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
+      main { max-width: 620px; margin: 0 auto; padding: 32px 28px 28px; }
+      header { display: flex; align-items: center; gap: 12px; margin-bottom: 22px; }
+      header img { width: 36px; height: 36px; }
+      h1 { font-size: 20px; margin: 0; }
+      h2 { font-size: 16px; margin: 0 0 4px; }
+      p { margin: 0 0 12px; color: var(--muted); }
+      .choice { display: block; width: 100%; text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin-bottom: 12px; cursor: pointer; font: inherit; color: inherit; }
+      .choice:hover { border-color: #bdb6ab; }
+      .choice b { display: block; font-size: 15px; margin-bottom: 2px; }
+      .choice span { color: var(--muted); }
+      section { display: none; }
+      section.on { display: block; }
+      label { display: block; font-weight: 600; margin: 16px 0 6px; }
+      .row { display: flex; gap: 8px; align-items: center; }
+      .path { flex: 1; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 38px; }
+      .path.empty { color: var(--muted); }
+      input[type=text], input[type=password] { flex: 1; width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: var(--card); }
+      button.btn { padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); font: inherit; cursor: pointer; white-space: nowrap; }
+      button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+      button:disabled { opacity: .5; cursor: default; }
+      .hint { font-size: 12.5px; color: var(--muted); margin-top: 6px; }
+      .check { display: flex; gap: 10px; align-items: flex-start; margin-top: 18px; font-weight: 400; }
+      .check input { margin-top: 3px; }
+      details { margin-top: 18px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+      summary { cursor: pointer; font-weight: 600; }
+      .actions { display: flex; justify-content: space-between; margin-top: 26px; }
+      .status { margin-top: 8px; font-size: 13px; min-height: 20px; }
+      .status.ok { color: var(--ok); }
+      .status.bad { color: var(--bad); }
+      .x { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0 4px; font-size: 16px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header><img src="assets/icon.png" alt="" /><h1>Set up CreativeTool</h1></header>
+
+      <section id="s-mode" class="on">
+        <p>How will this computer be used? You can change this later from the tray icon.</p>
+        <button class="choice" data-go="host"><b>This computer is the team's server</b><span>It keeps the videos, the database and the AI sign-ins, and makes the videos. Usually one computer per team, owned by the owner.</span></button>
+        <button class="choice" data-go="client"><b>Connect to the team's server</b><span>For staff: open the app on the team's server and sign in with your member account. Nothing is stored here.</span></button>
+      </section>
+
+      <section id="s-host">
+        <h2>Team server</h2>
+        <p>Videos take space: choose a drive with room to spare.</p>
+
+        <label>Data folder</label>
+        <div class="row"><div class="path" id="dataDir"></div><button class="btn" id="pickData">Choose…</button></div>
+        <div class="hint" id="free"></div>
+
+        <label class="check"><input type="checkbox" id="lan" checked /><span><b>Let staff computers connect</b><br /><span class="hint">Staff open the app with this computer's address (same office network, or Tailscale). Windows asks to allow network access the first time: choose Allow. Everyone still signs in.</span></span></label>
+
+        <details id="import">
+          <summary>Bring data from the web version (optional)</summary>
+          <p class="hint">From the old install: Settings › Backup › Database (a .dump file), Account › Backup (a .ctbackup file and its password), and the public/generated folder. AI sign-ins in Chrome do not move: sign in again here.</p>
+          <label>Database (.dump)</label>
+          <div class="row"><div class="path empty" id="dump">None</div><button class="x" data-clear="dump" title="Remove">×</button><button class="btn" data-file="dump">Choose…</button></div>
+          <label>Accounts and settings (.ctbackup)</label>
+          <div class="row"><div class="path empty" id="accounts">None</div><button class="x" data-clear="accounts" title="Remove">×</button><button class="btn" data-file="accounts">Choose…</button></div>
+          <div class="row" style="margin-top:8px"><input type="password" id="accountsPassword" placeholder="Backup password" /></div>
+          <label>Images and videos (the generated folder)</label>
+          <div class="row"><div class="path empty" id="generated">None</div><button class="x" data-clear="generated" title="Remove">×</button><button class="btn" id="pickGenerated">Choose…</button></div>
+        </details>
+
+        <div class="status bad" id="hostStatus"></div>
+        <div class="actions"><button class="btn" data-go="mode">Back</button><button class="btn primary" id="startHost">Start</button></div>
+      </section>
+
+      <section id="s-client">
+        <h2>Connect to the team's server</h2>
+        <p>Ask the owner for the address: the server shows it under "Copy address for staff" in its tray icon.</p>
+        <label>Server address</label>
+        <div class="row"><input type="text" id="server" placeholder="http://192.168.1.20:3210" spellcheck="false" /><button class="btn" id="test">Test</button></div>
+        <div class="status" id="clientStatus"></div>
+        <div class="actions"><button class="btn" data-go="mode">Back</button><button class="btn primary" id="connect" disabled>Connect</button></div>
+      </section>
+    </main>
+
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const state = { dataDir: '', dump: '', accounts: '', generated: '' };
+      const show = (name) => document.querySelectorAll('section').forEach((s) => s.classList.toggle('on', s.id === 's-' + name));
+      document.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => show(b.dataset.go)));
+
+      function setPath(key, value) {
+        state[key] = value || '';
+        const el = $(key);
+        el.textContent = value || 'None';
+        el.title = value || '';
+        el.classList.toggle('empty', !value);
+      }
+
+      async function refreshFree() {
+        const info = await window.setup.info(state.dataDir);
+        $('free').textContent = info.freeGB == null ? '' : `${info.freeGB} GB free on this drive.`;
+      }
+
+      (async () => {
+        const info = await window.setup.info();
+        setPath('dataDir', info.dataDir);
+        $('lan').checked = info.lan;
+        $('server').value = info.serverUrl || '';
+        $('free').textContent = info.freeGB == null ? '' : `${info.freeGB} GB free on this drive.`;
+        if (info.mode) show(info.mode);
+      })();
+
+      $('pickData').onclick = async () => {
+        const p = await window.setup.chooseFolder(state.dataDir);
+        if (p) { setPath('dataDir', p); refreshFree(); }
+      };
+      $('pickGenerated').onclick = async () => {
+        const p = await window.setup.chooseFolder(state.generated);
+        if (p) setPath('generated', p);
+      };
+      document.querySelectorAll('[data-file]').forEach((b) => (b.onclick = async () => {
+        const p = await window.setup.chooseFile(b.dataset.file);
+        if (p) setPath(b.dataset.file, p);
+      }));
+      document.querySelectorAll('[data-clear]').forEach((b) => (b.onclick = () => setPath(b.dataset.clear, '')));
+
+      $('startHost').onclick = async () => {
+        if (state.accounts && !$('accountsPassword').value) { $('hostStatus').textContent = 'Enter the password of the accounts backup.'; return; }
+        $('startHost').disabled = true;
+        const r = await window.setup.finish({
+          mode: 'host',
+          dataDir: state.dataDir,
+          lan: $('lan').checked,
+          import: { dump: state.dump, accounts: state.accounts, accountsPassword: $('accountsPassword').value, generated: state.generated },
+        });
+        if (r && r.error) { $('hostStatus').textContent = r.error; $('startHost').disabled = false; }
+      };
+
+      let tested = '';
+      $('server').oninput = () => { $('connect').disabled = true; $('clientStatus').textContent = ''; };
+      $('test').onclick = async () => {
+        $('clientStatus').className = 'status';
+        $('clientStatus').textContent = 'Testing…';
+        const r = await window.setup.testServer($('server').value);
+        $('clientStatus').className = 'status ' + (r.ok ? 'ok' : 'bad');
+        $('clientStatus').textContent = r.ok ? `Connected to ${r.url}` : r.error;
+        tested = r.ok ? r.url : '';
+        $('connect').disabled = !r.ok;
+      };
+      $('connect').onclick = async () => {
+        $('connect').disabled = true;
+        const r = await window.setup.finish({ mode: 'client', serverUrl: tested });
+        if (r && r.error) { $('clientStatus').className = 'status bad'; $('clientStatus').textContent = r.error; $('connect').disabled = false; }
+      };
+    </script>
+  </body>
+</html>

@@ -3,7 +3,13 @@
  *   npm run desktop        the app as staff get it (`next start`; run `npm run build` first)
  *   npm run desktop:dev    the same with `next dev`
  *
- * On start, in order:
+ * The first start asks how this computer is used (desktop/setup.html):
+ *   Host    the team's server: everything below runs here; with "Let staff
+ *           computers connect" Next listens on every network (port 3210).
+ *   Client  a window onto a Host (or the web/VPS install). Nothing runs here.
+ * The answer is kept in <userData>/desktop.json; "Change setup…" in the tray asks again.
+ *
+ * A Host starts, in order:
  *   1. the embedded Postgres (lib/db/embedded.ts), run in this process;
  *   2. the migrations (migrate.cjs), which dump the database first when something changes;
  *   3. Next on 127.0.0.1;
@@ -19,9 +25,9 @@
  * Everything that differs is environment: DATABASE_URL, APP_DATA_DIR,
  * APP_RESOURCES_DIR, APP_ENV_FILE, PG_BIN, BACKUP_DIR (lib/paths.ts).
  */
-import { app, BrowserWindow, dialog, Menu, nativeImage, shell, Tray } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync, type WriteStream } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, statfsSync, statSync, writeFileSync, type WriteStream } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -34,7 +40,8 @@ const FIRST_PORT = 3210;
 
 // Before anything reads it: the folder name of the app's own settings (window, cookies).
 app.setName('CreativeTool');
-app.setPath('userData', path.join(app.getPath('appData'), 'CreativeTool'));
+// CT_USER_DATA: a separate setup (tests; a second copy side by side, e.g. a client next to a host).
+app.setPath('userData', process.env.CT_USER_DATA?.trim() || path.join(app.getPath('appData'), 'CreativeTool'));
 
 /** The app's code and tools: the project folder here, resources/app once packaged. */
 const resources = app.isPackaged ? path.join(process.resourcesPath, 'app') : path.resolve(__dirname, '..', '..');
@@ -45,7 +52,12 @@ const vendor = app.isPackaged ? path.join(process.resourcesPath, 'vendor') : pat
 // ---------------------------------------------------------------- data folder
 
 interface DesktopConfig {
+  mode?: 'host' | 'client';
   dataDir?: string;
+  /** Host: staff computers may connect (Next on every network, fixed port). */
+  lan?: boolean;
+  /** Client: the server's address. */
+  serverUrl?: string;
   trayHintShown?: boolean;
 }
 const configFile = () => path.join(app.getPath('userData'), 'desktop.json');
@@ -58,9 +70,16 @@ function readConfig(): DesktopConfig {
   }
 }
 
+function writeConfig(patch: Partial<DesktopConfig>) {
+  mkdirSync(path.dirname(configFile()), { recursive: true });
+  writeFileSync(configFile(), JSON.stringify({ ...readConfig(), ...patch }, null, 2));
+}
+
+const defaultDataDir = () => path.join(app.getPath('userData'), 'data');
+
 /** Videos, database, logins: CT_DATA_DIR, else the saved choice, else a folder next to the app's settings. */
 function dataDir(): string {
-  const dir = process.env.CT_DATA_DIR?.trim() || readConfig().dataDir || path.join(app.getPath('userData'), 'data');
+  const dir = process.env.CT_DATA_DIR?.trim() || readConfig().dataDir || defaultDataDir();
   mkdirSync(dir, { recursive: true });
   return dir;
 }
@@ -288,9 +307,147 @@ async function migrate() {
   if (code !== 0) throw new Error(`The database update failed (logs/migrate.log). Nothing was changed after the backup.`);
 }
 
-function startNext(port: number) {
+function startNext(port: number, host: string) {
   const nextBin = path.join(resources, 'node_modules', 'next', 'dist', 'bin', 'next');
-  run('next', [nextBin, DEV ? 'dev' : 'start', '-H', '127.0.0.1', '-p', String(port)]);
+  run('next', [nextBin, DEV ? 'dev' : 'start', '-H', host, '-p', String(port)]);
+}
+
+/** The import chosen in the setup window: the old web install's database, accounts and files. */
+interface ImportChoice {
+  dump?: string;
+  accounts?: string;
+  accountsPassword?: string;
+  generated?: string;
+}
+
+async function importOld(choice: ImportChoice) {
+  if (!choice.dump && !choice.accounts && !choice.generated) return;
+  step('Bringing in your data (this can take a while)');
+  const c = run('import', [path.join(dist, 'import.cjs')], {
+    env: {
+      IMPORT_DUMP: choice.dump ?? '',
+      IMPORT_ACCOUNTS: choice.accounts ?? '',
+      IMPORT_ACCOUNTS_PASSWORD: choice.accountsPassword ?? '',
+      IMPORT_GENERATED: choice.generated ?? '',
+    },
+  });
+  let errors = '';
+  c.proc.stderr?.on('data', (d) => (errors += String(d)));
+  if ((await c.exited) !== 0) {
+    const lines = errors
+      .split('\n')
+      .filter((l) => l.startsWith('import failed:'))
+      .map((l) => l.replace('import failed: ', '• '));
+    dialog.showMessageBoxSync({
+      type: 'warning',
+      title: 'CreativeTool',
+      message: 'Part of the data could not be brought in.',
+      detail: `${lines.join('\n') || 'See logs/import.log.'}\n\nThe app starts with what was brought in. Try again later from Settings › Backup (database) and Account › Backup (accounts).`,
+    });
+  }
+}
+
+/** This computer's addresses on the office network / Tailscale, for staff to type. */
+function lanAddresses(): string[] {
+  const out: string[] = [];
+  // Virtual adapters (WSL / Hyper-V, VirtualBox, VMware, Docker) are not reachable by staff; Tailscale is kept.
+  const virtual = /^(vEthernet|VirtualBox|VMware|docker|br-|veth|vboxnet|vmnet|utun|awdl|llw|bridge)/i;
+  for (const [name, list] of Object.entries(os.networkInterfaces())) {
+    if (virtual.test(name)) continue;
+    for (const a of list ?? []) if (a.family === 'IPv4' && !a.internal) out.push(a.address);
+  }
+  return out;
+}
+
+/** "192.168.1.20" → "http://192.168.1.20:3210"; a full address is kept as typed. */
+function normalizeServer(raw: string): string {
+  let s = raw.trim().replace(/\/+$/, '');
+  if (!s) return '';
+  if (!/^https?:\/\//i.test(s)) s = `http://${s}`;
+  const u = new URL(s);
+  if (!u.port && u.protocol === 'http:' && /^[\d.]+$/.test(u.hostname)) u.port = String(FIRST_PORT);
+  return u.origin;
+}
+
+async function testServer(raw: string): Promise<{ ok: boolean; url: string; error?: string }> {
+  let target = '';
+  try {
+    target = normalizeServer(raw);
+    if (!target) return { ok: false, url: '', error: 'Type the server address.' };
+    const r = await fetch(`${target}/api/health`, { signal: AbortSignal.timeout(6000) });
+    const j = (await r.json().catch(() => null)) as { ok?: boolean } | null;
+    if (r.ok && j?.ok) return { ok: true, url: target };
+    return { ok: false, url: target, error: j ? 'The server answered, but its database is down.' : 'That address is not a CreativeTool server.' };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return { ok: false, url: target, error: `No answer from ${target || raw}. Is the server on, and on the same network? (${msg})` };
+  }
+}
+
+function freeGB(dir: string): number | null {
+  let d = dir;
+  while (d && !existsSync(d)) {
+    const up = path.dirname(d);
+    if (up === d) return null;
+    d = up;
+  }
+  try {
+    const s = statfsSync(d);
+    return Math.round((s.bavail * s.bsize) / 1e9);
+  } catch {
+    return null;
+  }
+}
+
+type SetupChoice = { mode: 'host'; dataDir: string; lan: boolean; import?: ImportChoice } | { mode: 'client'; serverUrl: string };
+
+/** The setup window; resolves with what was chosen (closing it quits). */
+function runSetup(): Promise<SetupChoice> {
+  return new Promise((resolve) => {
+    const cfg = readConfig();
+    const w = new BrowserWindow({
+      width: 700,
+      height: 780,
+      icon: icon(),
+      title: 'Set up CreativeTool',
+      autoHideMenuBar: true,
+      webPreferences: { preload: path.join(dist, 'preload.cjs') },
+    });
+    let done = false;
+    const names = ['setup:info', 'setup:folder', 'setup:file', 'setup:test', 'setup:finish'];
+    ipcMain.handle('setup:info', (_e, dir?: string) => ({
+      mode: cfg.mode ?? null,
+      dataDir: cfg.dataDir ?? defaultDataDir(),
+      lan: cfg.lan ?? true,
+      serverUrl: cfg.serverUrl ?? '',
+      freeGB: freeGB(dir || cfg.dataDir || defaultDataDir()),
+    }));
+    ipcMain.handle('setup:folder', async (_e, current?: string) => {
+      const r = await dialog.showOpenDialog(w, { defaultPath: current || undefined, properties: ['openDirectory', 'createDirectory'] });
+      return r.canceled ? null : r.filePaths[0];
+    });
+    ipcMain.handle('setup:file', async (_e, kind: 'dump' | 'accounts') => {
+      const r = await dialog.showOpenDialog(w, {
+        properties: ['openFile'],
+        filters: kind === 'dump' ? [{ name: 'Database backup', extensions: ['dump'] }] : [{ name: 'Accounts backup', extensions: ['ctbackup', 'json'] }],
+      });
+      return r.canceled ? null : r.filePaths[0];
+    });
+    ipcMain.handle('setup:test', (_e, raw: string) => testServer(raw));
+    ipcMain.handle('setup:finish', (_e, choice: SetupChoice) => {
+      if (choice.mode === 'host' && !choice.dataDir) return { error: 'Choose a data folder.' };
+      if (choice.mode === 'client' && !choice.serverUrl) return { error: 'Test the address first.' };
+      done = true;
+      for (const n of names) ipcMain.removeHandler(n);
+      w.close();
+      resolve(choice);
+      return { ok: true };
+    });
+    w.on('closed', () => {
+      if (!done) app.exit(0);
+    });
+    void w.loadFile(path.join(resources, 'desktop', 'setup.html'));
+  });
 }
 
 /** The worker, started again when it stops on its own (at most 3 times a minute). */
@@ -338,11 +495,12 @@ function showWindow() {
     });
     win.on('close', (e) => {
       if (quitting) return;
+      if (!db) return void quit(); // a client keeps nothing running
       e.preventDefault();
       win?.hide();
       if (process.platform === 'win32' && !readConfig().trayHintShown) {
         tray?.displayBalloon({ title: 'CreativeTool is still running', content: 'Videos keep being made. Quit from this icon.' });
-        writeFileSync(configFile(), JSON.stringify({ ...readConfig(), trayHintShown: true }));
+        writeConfig({ trayHintShown: true });
       }
     });
     void win.loadURL(url);
@@ -353,46 +511,139 @@ function showWindow() {
   win.focus();
 }
 
-function buildTray() {
+/** Asks, then quits and opens the setup window again. */
+async function changeSetup() {
+  const { response } = await dialog.showMessageBox({
+    type: 'question',
+    title: 'CreativeTool',
+    message: 'Change how this computer is used?',
+    detail: 'The app closes and the setup window opens. Nothing is deleted: the data folder stays as it is.',
+    buttons: ['Change setup', 'Cancel'],
+    cancelId: 1,
+  });
+  if (response !== 0) return;
+  writeConfig({ mode: undefined });
+  relaunch = true;
+  await quit();
+}
+
+function buildTray(staff: string[]) {
   tray = new Tray(icon().resize({ width: 16, height: 16 }));
   tray.setToolTip('CreativeTool');
   tray.on('click', showWindow);
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      { label: 'Open CreativeTool', click: showWindow },
-      { label: 'Open in browser', click: () => void shell.openExternal(url) },
+  const items: Electron.MenuItemConstructorOptions[] = [
+    { label: 'Open CreativeTool', click: showWindow },
+    { label: 'Open in browser', click: () => void shell.openExternal(url) },
+  ];
+  if (db) {
+    if (staff.length) {
+      items.push({ label: `Copy address for staff (${staff[0]})`, click: () => clipboard.writeText(staff[0]) });
+      for (const other of staff.slice(1)) items.push({ label: `   or ${other}`, click: () => clipboard.writeText(other) });
+    }
+    items.push(
       { type: 'separator' },
       { label: 'Data folder', click: () => void shell.openPath(DATA) },
       { label: 'Logs', click: () => void shell.openPath(path.join(DATA, 'logs')) },
-      { type: 'separator' },
-      { label: 'Quit', click: () => void quit() },
-    ]),
-  );
+    );
+  }
+  items.push({ type: 'separator' }, { label: 'Change setup…', click: () => void changeSetup() }, { label: 'Quit', click: () => void quit() });
+  tray.setContextMenu(Menu.buildFromTemplate(items));
+}
+
+async function startHost(importChoice: ImportChoice = {}) {
+  const lan = readConfig().lan ?? false;
+  DATA = dataDir();
+  log('desktop', `start host ${app.getVersion()}${DEV ? ' (dev)' : ''}, data ${DATA}, code ${resources}, staff access ${lan ? 'on' : 'off'}`);
+  showSplash();
+  if (!DEV && !existsSync(path.join(resources, '.next', 'BUILD_ID'))) throw new Error('The app is not built: run `npm run build` first (or `npm run desktop:dev`).');
+  stopLeftovers();
+  log('desktop', `tools: pg_dump ${pgBin() ?? 'missing (no backups)'}; Real-ESRGAN ${upscaler().UPSCALER_DIR ?? 'not shipped'}`);
+  await startDb();
+  await importOld(importChoice);
+  await migrate();
+  step('Starting the app');
+  // Staff type the address, so with staff access the port never moves.
+  const port = await freePort(FIRST_PORT);
+  if (lan && port !== FIRST_PORT) {
+    throw new Error(`Port ${FIRST_PORT} is used by another program, and staff computers connect on it. Close that program, or turn off staff access in Change setup.`);
+  }
+  url = `http://127.0.0.1:${port}`;
+  startNext(port, lan ? '0.0.0.0' : '127.0.0.1');
+  startWorker();
+  await waitForApp(DEV ? 180_000 : 90_000);
+  const staff = lan ? lanAddresses().map((a) => `http://${a}:${port}`) : [];
+  if (staff.length) log('desktop', `staff address: ${staff.join(', ')}`);
+  buildTray(staff);
+  showWindow();
+}
+
+async function startClient() {
+  DATA = path.join(app.getPath('userData'), 'client');
+  mkdirSync(DATA, { recursive: true });
+  const server = readConfig().serverUrl ?? '';
+  log('desktop', `start client ${app.getVersion()}, server ${server}`);
+  showSplash();
+  for (;;) {
+    step(`Connecting to ${server}`);
+    const r = await testServer(server);
+    if (r.ok) break;
+    splash?.hide();
+    const { response } = await dialog.showMessageBox({
+      type: 'warning',
+      title: 'CreativeTool',
+      message: 'The team server does not answer.',
+      detail: r.error,
+      buttons: ['Try again', 'Change server', 'Quit'],
+      cancelId: 2,
+    });
+    if (response === 1) {
+      writeConfig({ mode: undefined });
+      relaunch = true;
+      return void quit();
+    }
+    if (response === 2) return app.exit(0);
+    splash?.show();
+  }
+  url = server;
+  buildTray([]);
+  showWindow();
 }
 
 async function start() {
-  DATA = dataDir();
-  log('desktop', `start ${app.getVersion()}${DEV ? ' (dev)' : ''}, data ${DATA}, code ${resources}`);
-  showSplash();
+  let cfg = readConfig();
+  let importChoice: ImportChoice = {};
+  const forced = process.env.CT_MODE?.trim();
+  if (forced === 'host' || forced === 'client') cfg = { ...cfg, mode: forced };
+  else if (!cfg.mode) {
+    const choice = await runSetup();
+    if (choice.mode === 'host') {
+      writeConfig({ mode: 'host', dataDir: choice.dataDir === defaultDataDir() ? undefined : choice.dataDir, lan: choice.lan });
+      importChoice = choice.import ?? {};
+    } else writeConfig({ mode: 'client', serverUrl: choice.serverUrl });
+    cfg = readConfig();
+  }
   try {
-    if (!DEV && !existsSync(path.join(resources, '.next', 'BUILD_ID'))) throw new Error('The app is not built: run `npm run build` first (or `npm run desktop:dev`).');
-    stopLeftovers();
-    log('desktop', `tools: pg_dump ${pgBin() ?? 'missing (no backups)'}; Real-ESRGAN ${upscaler().UPSCALER_DIR ?? 'not shipped'}`);
-    await startDb();
-    await migrate();
-    step('Starting the app');
-    const port = await freePort(FIRST_PORT);
-    url = `http://127.0.0.1:${port}`;
-    startNext(port);
-    startWorker();
-    await waitForApp(DEV ? 180_000 : 90_000);
-    buildTray();
-    showWindow();
+    if (cfg.mode === 'client') await startClient();
+    else await startHost(importChoice);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     log('desktop', `start failed: ${msg}`);
-    dialog.showErrorBox('CreativeTool could not start', `${msg}\n\nData: ${DATA}`);
+    splash?.close();
+    const { response } = await dialog.showMessageBox({
+      type: 'error',
+      title: 'CreativeTool',
+      message: 'CreativeTool could not start.',
+      detail: DATA ? `${msg}\n\nData: ${DATA}` : msg,
+      buttons: ['Quit', 'Change setup'],
+      cancelId: 0,
+    });
+    if (response === 1) {
+      writeConfig({ mode: undefined });
+      relaunch = true;
+    }
+    quitStarted = true;
     await stopAll();
+    if (relaunch) app.relaunch();
     app.exit(1);
   }
 }
@@ -440,6 +691,7 @@ async function stopAll(workerWaitMs = 15_000) {
 }
 
 let quitStarted = false;
+let relaunch = false;
 async function quit() {
   if (quitStarted) return;
   let workerWaitMs = 15_000;
@@ -466,6 +718,7 @@ async function quit() {
   quitStarted = true;
   tray?.setToolTip('CreativeTool: quitting');
   await stopAll(workerWaitMs);
+  if (relaunch) app.relaunch();
   app.exit(0);
 }
 

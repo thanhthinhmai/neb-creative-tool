@@ -1,7 +1,9 @@
 // Builds the desktop app's JavaScript into desktop/dist (npm run desktop:build):
 //   main.cjs     the Electron main process (desktop/main.ts)
 //   worker.cjs   scripts/worker.ts      ┐ run by Electron's own Node
-//   migrate.cjs  scripts/migrate.ts     ┘ (ELECTRON_RUN_AS_NODE), no tsx needed
+//   migrate.cjs  scripts/migrate.ts     │ (ELECTRON_RUN_AS_NODE), no tsx needed
+//   import.cjs   scripts/desktop-import.ts ┘
+//   preload.cjs  the setup window's bridge (desktop/preload.ts)
 // Packages stay in node_modules (external); only our code is bundled.
 import { build } from 'esbuild';
 import path from 'node:path';
@@ -24,5 +26,7 @@ await Promise.all([
   build({ ...common, entryPoints: ['desktop/main.ts'], outfile: 'desktop/dist/main.cjs', external: ['electron'] }),
   build({ ...common, entryPoints: ['scripts/worker.ts'], outfile: 'desktop/dist/worker.cjs' }),
   build({ ...common, entryPoints: ['scripts/migrate.ts'], outfile: 'desktop/dist/migrate.cjs' }),
+  build({ ...common, entryPoints: ['scripts/desktop-import.ts'], outfile: 'desktop/dist/import.cjs' }),
+  build({ ...common, entryPoints: ['desktop/preload.ts'], outfile: 'desktop/dist/preload.cjs', external: ['electron'] }),
 ]);
 console.log('desktop: built desktop/dist');

@@ -42,6 +42,9 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // The desktop app's bundles and downloaded tools.
+    "desktop/dist/**",
+    "desktop/vendor/**",
   ]),
 ]);
 
