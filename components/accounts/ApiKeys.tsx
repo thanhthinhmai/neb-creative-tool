@@ -10,6 +10,8 @@ export interface KeyRow {
   label: string | null;
   last4: string;
   source: 'saved' | 'env';
+  /** The key's own server (a proxy such as 9router), when it has one. */
+  baseUrl?: string | null;
   /** For the shared controls: health, on/off, proxy. */
   accountId: string;
 }
@@ -21,13 +23,24 @@ export interface KeyProvider {
   use: string;
   placeholder: string;
   link: string;
+  /** Keys of this service can belong to a proxy with its own server. */
+  baseUrl?: boolean;
   keys: KeyRow[];
 }
+
+const host = (url: string) => {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+};
 
 /** Paste a key (and a name for it), test it with the service, add it. */
 export function KeyForm({ provider, onSaved, onCancel }: { provider: KeyProvider; onSaved: (note: string) => void; onCancel: () => void }) {
   const [key, setKey] = useState('');
   const [label, setLabel] = useState('');
+  const [baseUrl, setBaseUrl] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [many, setMany] = useState(false);
@@ -43,7 +56,7 @@ export function KeyForm({ provider, onSaved, onCancel }: { provider: KeyProvider
     const res = await fetch('/api/keys', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ provider: provider.id, bulk: text }),
+      body: JSON.stringify({ provider: provider.id, bulk: text, baseUrl }),
     }).catch(() => null);
     const j = res ? await res.json().catch(() => ({})) : {};
     setBusy(false);
@@ -61,7 +74,7 @@ export function KeyForm({ provider, onSaved, onCancel }: { provider: KeyProvider
     const res = await fetch('/api/keys', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ provider: provider.id, key, label }),
+      body: JSON.stringify({ provider: provider.id, key, label, baseUrl }),
     }).catch(() => null);
     const j = res ? await res.json().catch(() => ({})) : {};
     setBusy(false);
@@ -91,6 +104,23 @@ export function KeyForm({ provider, onSaved, onCancel }: { provider: KeyProvider
         value={many ? 'many' : 'one'}
         onChange={(m) => setMany(m === 'many')}
       />
+      {provider.baseUrl && (
+        <div className="space-y-1">
+          <Input
+            value={baseUrl}
+            onChange={(e) => setBaseUrl(e.target.value)}
+            placeholder="Base URL (optional) — e.g. https://api.nexusmmo.store/v1"
+            aria-label="Base URL"
+            className="font-mono"
+            spellCheck={false}
+            autoComplete="off"
+          />
+          <p className="text-[13px] text-ink-3">
+            Empty for a key from OpenAI itself. For a key bought from a proxy (9router, nexusmmo…), its API address: the key is tested and used there.
+            {many && ' Applies to every key in the list.'}
+          </p>
+        </div>
+      )}
       {many ? (
         <>
           <Textarea
@@ -174,7 +204,7 @@ export function KeyForm({ provider, onSaved, onCancel }: { provider: KeyProvider
 }
 
 /** The API-key accounts: every key of every service, in the order calls try them. */
-export function ApiKeysSection({ version, onAdd }: { version: number; onAdd: (provider: KeyProvider) => void }) {
+export function ApiKeysSection({ version, onAdd, onNew }: { version: number; onAdd: (provider: KeyProvider) => void; onNew?: () => void }) {
   const [providers, setProviders] = useState<KeyProvider[] | null>(null);
 
   useEffect(() => {
@@ -215,13 +245,20 @@ export function ApiKeysSection({ version, onAdd }: { version: number; onAdd: (pr
   const set = (providers ?? []).filter((p) => p.keys.length);
   return (
     <div className="space-y-4">
-      <p className="text-secondary text-ink-3">
-        Services billed per use. A service can have several keys: calls use the first and move to the next when one is refused, out of credits or rate limited.
-      </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <p className="min-w-0 flex-1 basis-[320px] text-secondary text-ink-3">
+          Services billed per use. A service can have several keys: calls use the first and move to the next when one is refused, out of credits or rate limited.
+        </p>
+        {onNew && (
+          <Button size="sm" variant="primary" onClick={onNew}>
+            New API key
+          </Button>
+        )}
+      </div>
       {!providers ? (
         <p className="text-body text-ink-3">Reading…</p>
       ) : !set.length ? (
-        <Empty title="No API key yet">Add one with “New account”.</Empty>
+        <Empty title="No API key yet">Add one with “New API key”.</Empty>
       ) : (
         set.map((p) => (
           <ProviderCard
@@ -249,6 +286,7 @@ export function ApiKeysSection({ version, onAdd }: { version: number; onAdd: (pr
                   badges={
                     <>
                       {k.label && <span className="font-mono text-caption text-ink-3">••••{k.last4}</span>}
+                      {k.baseUrl && <Badge title={k.baseUrl}>{host(k.baseUrl)}</Badge>}
                       {k.source === 'env' && <Badge title="Set in the app's .env.local file on this computer: change or remove it there">Built-in</Badge>}
                       {i === p.keys.findIndex(free) && <Badge tone="success">In use</Badge>}
                     </>

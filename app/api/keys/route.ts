@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { addKey, API_KEY_PROVIDERS, editKey, keyRows, removeKey, testKey, wakeKey, type ApiKeyProvider } from '@/lib/keys';
+import { addKey, API_KEY_PROVIDERS, cleanBaseUrl, editKey, keyRows, removeKey, testKey, wakeKey, type ApiKeyProvider } from '@/lib/keys';
 
 /**
  * The API-key accounts (Accounts page). A provider can have several keys; they
@@ -7,8 +7,8 @@ import { addKey, API_KEY_PROVIDERS, editKey, keyRows, removeKey, testKey, wakeKe
  * from (added here / .env.local).
  *
  *   GET                                       every provider and its keys
- *   POST   { provider, key, label? }          test the key, then add it (a refused key is not added)
- *   POST   { provider, bulk }                 several, one per line ("label | key" or the key alone), each tested and
+ *   POST   { provider, key, label?, baseUrl? } test the key (on its own server when it has one), then add it
+ *   POST   { provider, bulk, baseUrl? }       several, one per line ("label | key" or the key alone), each tested and
  *                                             added; a result per line with the key's last 4 characters only
  *   PATCH  { provider, id, first?, label?, wake? }  try it first / rename / take it out of its rest
  *   DELETE { provider, id }                   remove an added key
@@ -18,8 +18,9 @@ const isProvider = (p: unknown): p is ApiKeyProvider => typeof p === 'string' &&
 
 function list() {
   return (Object.keys(API_KEY_PROVIDERS) as ApiKeyProvider[]).map((id) => {
-    const { env, name, use, placeholder, link } = API_KEY_PROVIDERS[id];
-    return { id, env, name, use, placeholder, link, keys: keyRows(id) };
+    const p = API_KEY_PROVIDERS[id];
+    const { env, name, use, placeholder, link } = p;
+    return { id, env, name, use, placeholder, link, baseUrl: 'baseUrl' in p && p.baseUrl, keys: keyRows(id) };
   });
 }
 
@@ -33,18 +34,24 @@ export async function POST(req: Request) {
   const body = await req.json().catch(() => ({}));
   const key = typeof body?.key === 'string' ? body.key.trim() : '';
   if (!isProvider(body?.provider)) return fail('unknown provider');
+  let baseUrl: string | null;
+  try {
+    baseUrl = 'baseUrl' in API_KEY_PROVIDERS[body.provider as ApiKeyProvider] ? cleanBaseUrl(body.baseUrl) : null;
+  } catch (err) {
+    return fail(err);
+  }
   if (typeof body?.bulk === 'string') {
     try {
-      return NextResponse.json({ results: await addMany(body.provider, body.bulk), providers: list() });
+      return NextResponse.json({ results: await addMany(body.provider, body.bulk, baseUrl), providers: list() });
     } catch (err) {
       return fail(err);
     }
   }
   if (key.length < 8 || /\s/.test(key)) return fail('That does not look like a key.');
-  const check = await testKey(body.provider, key);
+  const check = await testKey(body.provider, key, baseUrl);
   if (check.ok === false) return fail(check.detail);
   try {
-    addKey(body.provider, key, typeof body.label === 'string' ? body.label : null);
+    addKey(body.provider, key, typeof body.label === 'string' ? body.label : null, baseUrl);
   } catch (err) {
     return fail(err);
   }
@@ -79,7 +86,7 @@ interface BulkKey {
   detail: string;
 }
 
-async function addMany(provider: ApiKeyProvider, text: string): Promise<BulkKey[]> {
+async function addMany(provider: ApiKeyProvider, text: string, baseUrl: string | null): Promise<BulkKey[]> {
   const lines = text
     .split(/\r?\n/)
     .map((raw, i) => ({ raw: raw.trim(), line: i + 1 }))
@@ -95,13 +102,13 @@ async function addMany(provider: ApiKeyProvider, text: string): Promise<BulkKey[
       out.push({ line, label, last4: null, status: 'bad', detail: 'not a key' });
       continue;
     }
-    const check = await testKey(provider, key);
+    const check = await testKey(provider, key, baseUrl);
     if (check.ok === false) {
       out.push({ line, label, last4, status: 'refused', detail: check.detail });
       continue;
     }
     try {
-      addKey(provider, key, label);
+      addKey(provider, key, label, baseUrl);
       out.push({ line, label, last4, status: 'added', detail: check.detail });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

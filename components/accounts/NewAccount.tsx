@@ -44,17 +44,21 @@ function Tile({ name, note, detail, clamp, disabled, onClick }: { name: string; 
 export function NewAccountDialog({
   plans,
   initialKey,
+  only,
   onClose,
   onKeySaved,
 }: {
   plans: PlanChoice[];
   initialKey?: KeyProvider | null;
+  /** "New API key": only the services with a key. */
+  only?: 'keys' | null;
   onClose: () => void;
   onKeySaved: (note: string) => void;
 }) {
   const [providers, setProviders] = useState<KeyProvider[] | null>(null);
   const [picked, setPicked] = useState<KeyProvider | null>(initialKey ?? null);
   const [signedIn, setSignedIn] = useState<Record<string, number>>({});
+  const [full, setFull] = useState<Record<string, string>>({});
 
   useEffect(() => {
     let alive = true;
@@ -70,8 +74,11 @@ export function NewAccountDialog({
       void fetch(url, { cache: 'no-store' })
         .then((r) => (r.ok ? r.json() : null))
         .then((j) => {
-          const n = Array.isArray(j?.accounts) ? j.accounts.filter((a: { signedIn?: boolean }) => a.signedIn ?? true).length : j?.signedIn ? 1 : 0;
+          const list = Array.isArray(j?.accounts) ? j.accounts : [];
+          const n = list.length ? list.filter((a: { signedIn?: boolean }) => a.signedIn ?? true).length : j?.signedIn ? 1 : 0;
           if (alive && n) setSignedIn((s) => ({ ...s, [id]: n }));
+          const max = typeof j?.max === 'number' ? j.max : 5;
+          if (alive && list.length >= max) setFull((f) => ({ ...f, [id]: `${max} of ${max} added` }));
         })
         .catch(() => {});
     }
@@ -86,8 +93,14 @@ export function NewAccountDialog({
       open
       onClose={onClose}
       width={620}
-      title={picked ? `Add ${picked.name}` : 'New account'}
-      description={picked ? 'Paste the API key.' : 'Connect another AI account for the tool to generate with.'}
+      title={picked ? `Add ${picked.name}` : only === 'keys' ? 'New API key' : 'New account'}
+      description={
+        picked
+          ? 'Paste the API key.'
+          : only === 'keys'
+            ? 'Pick the service — one you already have a key for gets another key, and calls rotate over them.'
+            : 'Pick any service, also one already connected: another account or key is added and the work rotates over them.'
+      }
     >
       {picked ? (
         <KeyForm
@@ -100,10 +113,13 @@ export function NewAccountDialog({
         />
       ) : (
         <>
+          {only !== 'keys' && (
+            <>
           <p className={group}>Sign in with your plan</p>
           <div className="mb-5 grid gap-2 sm:grid-cols-2">
             {plans
-              .map((p) => (signedIn[p.id] && !p.badge ? { ...p, badge: `${signedIn[p.id]} connected · add another` } : p))
+              .map((p) => (full[p.id] && !p.status ? { ...p, status: full[p.id] } : p))
+              .map((p) => (signedIn[p.id] && !p.badge && !p.status ? { ...p, badge: `${signedIn[p.id]} connected · add another` } : p))
               .map((p) => (
                 <Tile
                   key={p.id}
@@ -118,6 +134,8 @@ export function NewAccountDialog({
                 />
               ))}
           </div>
+            </>
+          )}
 
           <p className={group}>API key · billed per use</p>
           {!providers ? (

@@ -121,7 +121,7 @@ function presentAccounts(): string[] {
   } catch {
     /* ditto */
   }
-  ['flow', 'chatgpt'].forEach((x) => ids.add(`browser:${x}`));
+  ['flow', 'chatgpt', 'meta'].forEach((x) => ids.add(`browser:${x}`));
   try {
     for (const n of readdirSync(root)) {
       const c = /^codex-auth(?:-(\d+))?\.json$/.exec(n);

@@ -49,7 +49,11 @@ const label = (slot: number) => (slot > 1 ? `Claude #${slot}` : 'Claude');
  * Social analysis and QC then run on the plans instead of the API key, each
  * call on the least used account; one at its limit hands the call on.
  */
-export function ClaudePlanAccount() {
+/**
+ * `addRequest`: "New account › Claude · plan" — each new value starts adding
+ * another account here (the first one signs in if none is yet).
+ */
+export function ClaudePlanAccount({ addRequest = 0 }: { addRequest?: number }) {
   const [status, setStatus] = useState<Status | null>(null);
   // The account a sign-in was started for, while it waits.
   const [signing, setSigning] = useState<number | null>(null);
@@ -167,6 +171,20 @@ export function ClaudePlanAccount() {
   const signedIn = accounts.filter((a) => a.signedIn && !a.sameAs);
   const several = accounts.length > 1;
   const canAdd = Boolean(status && accounts[0]?.signedIn && accounts.length < MAX && !adding);
+
+  // Asked from "New account": a new account is added here (or the list is full; or the first
+  // account is not signed in yet, which comes first) — handled while rendering, once per request.
+  const [handled, setHandled] = useState(0);
+  if (addRequest && addRequest !== handled && status) {
+    setHandled(addRequest);
+    const first = status.accounts[0];
+    if (first && !first.signedIn) setError('Sign in the first Claude account below first; then add more.');
+    else if (status.accounts.length >= MAX) setError(`${MAX} of ${MAX} Claude accounts already: remove one to add another.`);
+    else setAdding(true);
+  }
+  useEffect(() => {
+    if (addRequest) document.getElementById('account-claude-plan')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [addRequest]);
 
   return (
     <ProviderCard

@@ -29,7 +29,7 @@ interface Account {
 
 async function accounts(withKeys: boolean): Promise<Account[]> {
   const out: Account[] = [];
-  for (const service of ['flow', 'chatgpt'] as const) {
+  for (const service of ['flow', 'chatgpt', 'meta'] as const) {
     for (const a of await accountsOf(service)) {
       const id = `browser:${a}`;
       out.push({ id, label: accountLabel(id), kind: accountService(id) });

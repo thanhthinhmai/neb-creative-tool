@@ -22,7 +22,7 @@ export function accountLabel(id: string, keyLabel?: string | null): string {
   const rest = id.slice(id.indexOf(':') + 1);
   if (id.startsWith('browser:')) {
     const m = /^([a-z]+)(?:-(\d+))?$/.exec(rest);
-    const base = m?.[1] === 'flow' ? 'Google Flow' : m?.[1] === 'chatgpt' ? 'ChatGPT' : rest;
+    const base = m?.[1] === 'flow' ? 'Google Flow' : m?.[1] === 'chatgpt' ? 'ChatGPT' : m?.[1] === 'meta' ? 'Muse' : rest;
     return m?.[2] ? `${base} #${m[2]}` : base;
   }
   if (id.startsWith('codex:')) return `ChatGPT · direct #${rest}`;

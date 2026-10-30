@@ -37,6 +37,8 @@ export const API_KEY_PROVIDERS = {
     use: 'gpt-image images (pick it as a run’s image model). Billed per image.',
     placeholder: 'sk-…',
     link: 'https://platform.openai.com/api-keys',
+    /** A key can belong to an OpenAI-compatible proxy (9router, nexusmmo…): it keeps that server's address. */
+    baseUrl: true,
   },
   elevenlabs: {
     env: 'ELEVENLABS_API_KEY',
@@ -78,6 +80,8 @@ interface SavedKey {
   id: string;
   key: string;
   label: string | null;
+  /** The server this key belongs to (…/v1), when not the provider's default. */
+  baseUrl?: string | null;
   addedAt: number;
 }
 
@@ -108,6 +112,39 @@ function write(store: Store): void {
 }
 
 const print = (key: string) => createHash('sha256').update(key).digest('hex').slice(0, 16);
+
+/**
+ * An API root (…/v1). A proxy's dashboard shows the full endpoint
+ * (…/v1/images/generations), and pasting that doubled the path on every
+ * call; the endpoint part is cut off so either form works.
+ */
+export function apiRoot(url: string): string {
+  return url
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/(images\/(generations|edits)|videos\/generations|chat\/completions|models)$/, '');
+}
+
+/** The server for OpenAI keys added without a Base URL of their own. */
+export const defaultOpenAiBase = () => apiRoot(process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1');
+
+/** A Base URL typed on the Accounts page, checked and trimmed; null for none. */
+export function cleanBaseUrl(input: unknown): string | null {
+  if (typeof input !== 'string' || !input.trim()) return null;
+  let u: URL;
+  try {
+    u = new URL(input.trim());
+  } catch {
+    throw new Error('The Base URL is not a web address (e.g. https://api.example.com/v1).');
+  }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error('The Base URL must start with https:// or http://.');
+  return apiRoot(u.toString());
+}
+
+/** The server a saved key belongs to, or null for the provider's default. */
+export function keyBaseUrl(name: EnvName, key: string): string | null {
+  return read().keys[name]?.find((k) => k.key === key)?.baseUrl ?? null;
+}
 
 /** A key's account id for health and proxies (lib/accounts/health.ts, lib/proxy). Never the key itself. */
 export const keyAccountId = (key: string) => `key:${print(key)}`;
@@ -289,6 +326,8 @@ export interface KeyRow {
   label: string | null;
   last4: string;
   source: 'saved' | 'env';
+  /** The key's own server, when it has one. */
+  baseUrl: string | null;
 }
 
 /** A provider's keys for the page: last 4 characters only, never the key. */
@@ -301,21 +340,22 @@ export function keyRows(provider: ApiKeyProvider): KeyRow[] {
     label: k.label,
     last4: k.key.slice(-4),
     source: 'saved',
+    baseUrl: k.baseUrl ?? null,
   }));
   const fromEnv = process.env[env];
   if (fromEnv && !(store.keys[env] ?? []).some((k) => k.key === fromEnv)) {
-    rows.push({ id: 'env', accountId: keyAccountId(fromEnv), label: '.env.local', last4: fromEnv.slice(-4), source: 'env' });
+    rows.push({ id: 'env', accountId: keyAccountId(fromEnv), label: '.env.local', last4: fromEnv.slice(-4), source: 'env', baseUrl: null });
   }
   return rows;
 }
 
-export function addKey(provider: ApiKeyProvider, key: string, label: string | null): void {
+export function addKey(provider: ApiKeyProvider, key: string, label: string | null, baseUrl: string | null = null): void {
   const env = API_KEY_PROVIDERS[provider].env;
   const store = read();
   const list = store.keys[env] ?? [];
   if (list.some((k) => k.key === key) || process.env[env] === key) throw new Error('This key is already on the list.');
   if (list.length >= MAX_KEYS) throw new Error(`At most ${MAX_KEYS} keys per service.`);
-  list.push({ id: randomUUID(), key, label: label?.trim() || null, addedAt: Date.now() });
+  list.push({ id: randomUUID(), key, label: label?.trim() || null, ...(baseUrl ? { baseUrl } : {}), addedAt: Date.now() });
   store.keys[env] = list;
   write(store);
   // A key added (again) starts with a clean record, not a "cleared by hand" event.
@@ -335,14 +375,18 @@ export function removeKey(provider: ApiKeyProvider, id: string): void {
   }
 }
 
-/** Move a saved key to the top of its list (tried first), or rename it. */
-export function editKey(provider: ApiKeyProvider, id: string, change: { first?: boolean; label?: string | null }): void {
+/** Move a saved key to the top of its list (tried first), rename it, or change its server. */
+export function editKey(provider: ApiKeyProvider, id: string, change: { first?: boolean; label?: string | null; baseUrl?: string | null }): void {
   const env = API_KEY_PROVIDERS[provider].env;
   const store = read();
   const list = store.keys[env] ?? [];
   const k = list.find((x) => x.id === id);
   if (!k) throw new Error('No such key.');
   if (change.label !== undefined) k.label = change.label?.trim() || null;
+  if (change.baseUrl !== undefined) {
+    if (change.baseUrl) k.baseUrl = change.baseUrl;
+    else delete k.baseUrl;
+  }
   store.keys[env] = change.first ? [k, ...list.filter((x) => x !== k)] : list;
   write(store);
 }
@@ -358,7 +402,7 @@ export function wakeKey(provider: ApiKeyProvider, id: string): void {
  * Ask the provider whether the key works, with a call that costs nothing.
  * ok:null = this provider has no free check; the key is saved unchecked.
  */
-export async function testKey(provider: ApiKeyProvider, key: string): Promise<{ ok: boolean | null; detail: string }> {
+export async function testKey(provider: ApiKeyProvider, key: string, baseUrl: string | null = null): Promise<{ ok: boolean | null; detail: string }> {
   let lacks: string | null = null;
   const call = async (url: string, headers: Record<string, string>) => {
     const res = await fetch(url, { headers, signal: AbortSignal.timeout(15_000) });
@@ -373,7 +417,8 @@ export async function testKey(provider: ApiKeyProvider, key: string): Promise<{ 
         status = await call('https://api.anthropic.com/v1/models?limit=1', { 'x-api-key': key, 'anthropic-version': '2023-06-01' });
         break;
       case 'openai':
-        status = await call('https://api.openai.com/v1/models', { Authorization: `Bearer ${key}` });
+        // The server the images will go to: a proxy's keys are refused by api.openai.com.
+        status = await call(`${baseUrl ?? defaultOpenAiBase()}/models`, { Authorization: `Bearer ${key}` });
         break;
       case 'elevenlabs':
         // Voices: the one permission every key that speaks has (models_read and user_read are often off).
@@ -392,7 +437,11 @@ export async function testKey(provider: ApiKeyProvider, key: string): Promise<{ 
     return { ok: null, detail: `Saved, but the check could not reach the service (${err instanceof Error ? err.message : String(err)}).` };
   }
   if (lacks) return { ok: null, detail: `Saved. The key works but lacks ${lacks}; calls that need it will fail.` };
-  if (status === 401 || status === 403) return { ok: false, detail: `The service refused this key (${status}).` };
+  if (status === 401 || status === 403) {
+    if (provider !== 'openai') return { ok: false, detail: `The service refused this key (${status}).` };
+    const hint = baseUrl ? '' : ' A key from a proxy (9router, nexusmmo…) needs that proxy’s Base URL.';
+    return { ok: false, detail: `${new URL(baseUrl ?? defaultOpenAiBase()).host} refused this key (${status}).${hint}` };
+  }
   if (status >= 200 && status < 300) return { ok: true, detail: 'Key works.' };
   return { ok: null, detail: `Saved; the check answered ${status}.` };
 }

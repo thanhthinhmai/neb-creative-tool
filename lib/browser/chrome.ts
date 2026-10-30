@@ -29,6 +29,9 @@ import { pool } from '../db';
 export const BROWSER_SERVICES = {
   flow: { name: 'Google Flow', url: 'https://flow.google.com', port: 9341 },
   chatgpt: { name: 'ChatGPT', url: 'https://chatgpt.com', port: 9342 },
+  // Muse, Meta's AI agent (muse.ai — not the Meta AI app at meta.ai), on a Meta account.
+  // Sign-in only for now: no job uses it yet. The key stays "meta" (profiles and ports are named by it).
+  meta: { name: 'Muse', url: 'https://muse.ai', port: 9343 },
 } as const;
 export type BrowserService = keyof typeof BROWSER_SERVICES;
 

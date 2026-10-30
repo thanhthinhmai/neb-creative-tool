@@ -28,6 +28,7 @@ const KIND: Record<string, { label: string; tone: Tone }> = {
 function group(id: string): string {
   if (id.startsWith('browser:flow')) return 'Google Flow';
   if (id.startsWith('browser:chatgpt')) return 'ChatGPT · browser';
+  if (id.startsWith('browser:meta')) return 'Muse (Meta)';
   if (id.startsWith('codex')) return 'ChatGPT · direct';
   if (id.startsWith('claude')) return 'Claude · plan';
   if (id.startsWith('key')) return 'API keys';

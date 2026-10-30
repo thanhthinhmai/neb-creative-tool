@@ -41,7 +41,7 @@ interface Account {
 }
 
 /** Services whose jobs rotate over several accounts (lib/browser/flow.ts run): an account can be added. */
-const ROTATES = new Set(['flow', 'chatgpt']);
+const ROTATES = new Set(['flow', 'chatgpt', 'meta']);
 
 /** Each browser kind's card: name, what it is for, and the longer how-it-works text. */
 const KINDS: Record<string, { title: string; uses: string; signIn: string }> = {
@@ -54,6 +54,11 @@ const KINDS: Record<string, { title: string; uses: string; signIn: string }> = {
     title: 'ChatGPT · browser',
     uses: 'ChatGPT images in a Chrome window on your ChatGPT plan.',
     signIn: 'ChatGPT',
+  },
+  meta: {
+    title: 'Muse (Meta)',
+    uses: 'Muse, Meta’s AI agent at muse.ai, on your Meta account (phone number or email; a Facebook or Instagram login works). Signed in and kept ready: no job uses it yet.',
+    signIn: 'Meta',
   },
 };
 
@@ -81,7 +86,13 @@ export function AccountsPage({ initialTab = 'plans' }: { initialTab?: AccountsTa
   const [error, setError] = useState<string | null>(null);
   const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   // "New account": open, or opened straight on one API key (Replace).
-  const [adding, setAdding] = useState<{ key: KeyProvider | null } | null>(null);
+  const [adding, setAdding] = useState<{ key: KeyProvider | null; only?: 'keys' } | null>(null);
+  // "New account › ChatGPT · direct / Claude · plan": a new value asks that card to add an account.
+  const [addRequest, setAddRequest] = useState<{ codex: number; claude: number }>({ codex: 0, claude: 0 });
+  const requestAdd = (kind: 'codex' | 'claude') => {
+    pickTab('plans');
+    setAddRequest((r) => ({ ...r, [kind]: r[kind] + 1 }));
+  };
   const [keysVersion, setKeysVersion] = useState(0);
 
   useEffect(() => {
@@ -213,15 +224,6 @@ export function AccountsPage({ initialTab = 'plans' }: { initialTab?: AccountsTa
     timers.current[service] = setTimeout(tick, 5000);
   }
 
-  /** Bring a section into view and flash it, for the sign-ins that live in their own section. */
-  function goTo(id: string) {
-    const el = document.getElementById(id);
-    if (!el) return;
-    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    el.classList.add('ring-2', 'ring-violet-400');
-    setTimeout(() => el.classList.remove('ring-2', 'ring-violet-400'), 2200);
-  }
-
   /** A browser service in the picker: how many are connected, and the one not signed in yet (opened instead of adding another). */
   function browserState(kind: string) {
     const list = (accounts ?? []).filter((a) => a.kind === kind);
@@ -235,6 +237,7 @@ export function AccountsPage({ initialTab = 'plans' }: { initialTab?: AccountsTa
   }
   const flowState = browserState('flow');
   const chatgptState = browserState('chatgpt');
+  const metaState = browserState('meta');
 
   const plans: PlanChoice[] = [
     {
@@ -243,7 +246,11 @@ export function AccountsPage({ initialTab = 'plans' }: { initialTab?: AccountsTa
       detail: 'Veo video and Nano Banana images on your Google AI plan. Add several: jobs rotate over them.',
       status: flowState.status,
       badge: flowState.badge,
-      run: () => (flowState.unused ? void act(flowState.unused, 'connect') : void addAccount('flow')),
+      run: () => {
+        pickTab('plans');
+        if (flowState.unused) void act(flowState.unused, 'connect');
+        else void addAccount('flow');
+      },
     },
     {
       id: 'chatgpt',
@@ -251,19 +258,35 @@ export function AccountsPage({ initialTab = 'plans' }: { initialTab?: AccountsTa
       detail: 'ChatGPT images in a Chrome window on your ChatGPT plan. Add several: an account at its image limit passes the image on.',
       status: chatgptState.status,
       badge: chatgptState.badge,
-      run: () => (chatgptState.unused ? void act(chatgptState.unused, 'connect') : void addAccount('chatgpt')),
+      run: () => {
+        pickTab('plans');
+        if (chatgptState.unused) void act(chatgptState.unused, 'connect');
+        else void addAccount('chatgpt');
+      },
+    },
+    {
+      id: 'meta',
+      name: 'Muse (Meta)',
+      detail: 'Muse at muse.ai on your Meta account, in a Chrome window. Sign in now; generating with it comes next.',
+      status: metaState.status,
+      badge: metaState.badge,
+      run: () => {
+        pickTab('plans');
+        if (metaState.unused) void act(metaState.unused, 'connect');
+        else void addAccount('meta');
+      },
     },
     {
       id: 'codex',
       name: 'ChatGPT · direct',
-      detail: 'ChatGPT images without a browser, several at a time.',
-      run: () => goTo('account-codex'),
+      detail: 'ChatGPT images without a browser, several at a time. Add several: images go to the least used.',
+      run: () => requestAdd('codex'),
     },
     {
       id: 'claude',
       name: 'Claude · plan',
-      detail: 'Planner, analysis, QC and copy on your Claude Pro / Max plan.',
-      run: () => goTo('account-claude-plan'),
+      detail: 'Planner, analysis, QC and copy on your Claude Pro / Max plan. Add several: calls move on when one is at its limit.',
+      run: () => requestAdd('claude'),
     },
   ];
 
@@ -285,7 +308,7 @@ export function AccountsPage({ initialTab = 'plans' }: { initialTab?: AccountsTa
     { kind: 'chatgpt', list: chatgptShown },
     ...[...new Set(others.map((a) => a.kind))].map((kind) => ({ kind, list: others.filter((a) => a.kind === kind) })),
   ].filter((g) => g.list.length);
-  const AUTO_RULE: Record<string, string> = { flow: 'Auto: most credits left first', chatgpt: 'Auto: in the order they were added' };
+  const AUTO_RULE: Record<string, string> = { flow: 'Auto: most credits left first', chatgpt: 'Auto: in the order they were added', meta: 'Auto: in the order they were added' };
 
   function row(a: Account, ids: string[]) {
     const doing = busy[a.service];
@@ -349,8 +372,9 @@ export function AccountsPage({ initialTab = 'plans' }: { initialTab?: AccountsTa
         menu={[
           !a.signedIn && { label: doing === 'check' ? 'Checking…' : 'Check now', disabled: Boolean(doing), onSelect: () => void act(a.service, 'check') },
           a.running && { label: doing === 'close' ? 'Closing…' : 'Close browser', disabled: Boolean(doing), onSelect: () => void act(a.service, 'close') },
-          (a.signedIn || a.slot > 1) && (!a.signedIn || a.running) && 'divider',
-          a.signedIn && { label: doing === 'disconnect' ? 'Signing out…' : 'Sign out', danger: true, disabled: Boolean(doing), onSelect: () => void signOut(a) },
+          // Signed in with the window closed ("Window closed") can sign out too: the window opens for it and closes again.
+          (a.signedIn || a.remembered || a.slot > 1) && (!a.signedIn || a.running) && 'divider',
+          (a.signedIn || a.remembered) && { label: doing === 'disconnect' ? 'Signing out…' : 'Sign out', danger: true, disabled: Boolean(doing), onSelect: () => void signOut(a) },
           a.slot > 1 && { label: 'Remove', danger: true, disabled: Boolean(doing), onSelect: () => void removeAccount(a) },
         ]}
       >
@@ -460,15 +484,16 @@ export function AccountsPage({ initialTab = 'plans' }: { initialTab?: AccountsTa
               );
             })
           )}
-          <CodexAccount />
-          <ClaudePlanAccount />
+          <CodexAccount addRequest={addRequest.codex} />
+          <ClaudePlanAccount addRequest={addRequest.claude} />
         </div>
       )}
-      {tab === 'keys' && <ApiKeysSection version={keysVersion} onAdd={(p) => setAdding({ key: p })} />}
+      {tab === 'keys' && <ApiKeysSection version={keysVersion} onAdd={(p) => setAdding({ key: p })} onNew={() => setAdding({ key: null, only: 'keys' })} />}
       {adding && (
         <NewAccountDialog
           plans={plans}
           initialKey={adding.key}
+          only={adding.only ?? null}
           onClose={closeAdding}
           onKeySaved={(note) => {
             toast(note, { tone: 'success' });

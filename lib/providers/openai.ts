@@ -4,7 +4,9 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { save, localPath } from '../storage';
 import type { ImageProvider, ImageRequest, ImageResult } from './index';
-import { apiKey, keyedFetch } from '../keys';
+import { apiKey, apiRoot, defaultOpenAiBase, keyBaseUrl, keyedFetch } from '../keys';
+
+export { apiRoot };
 
 /**
  * Images from an OpenAI-compatible endpoint (the official API, or a proxy that
@@ -18,19 +20,8 @@ import { apiKey, keyedFetch } from '../keys';
  * keep the character's face.
  */
 
-/**
- * The API root (…/v1). A proxy's dashboard shows the full endpoint
- * (…/v1/images/generations), and pasting that here doubled the path on every
- * call; the endpoint part is cut off so either form works.
- */
-export function apiRoot(url: string): string {
-  return url
-    .trim()
-    .replace(/\/+$/, '')
-    .replace(/\/(images\/(generations|edits)|videos\/generations|chat\/completions)$/, '');
-}
-
-const BASE = apiRoot(process.env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1');
+/** The server for keys added without a Base URL of their own. */
+const BASE = defaultOpenAiBase();
 export const OPENAI_IMAGE_MODEL = process.env.OPENAI_IMAGE_MODEL ?? 'gpt-image-2.5-sunburst';
 /**
  * Tried when OPENAI_IMAGE_MODEL fails. A proxy can list a model it cannot yet
@@ -136,9 +127,10 @@ export class OpenAIImageProvider implements ImageProvider {
   private async draw(req: ImageRequest, model: string, size: string): Promise<ImageResult> {
     if (!apiKey('OPENAI_API_KEY')) throw new Error('OPENAI_API_KEY is not set. Add it on the Accounts page.');
     // The next key when one is refused or out of quota.
-    const openai = (url: string, init: RequestInit) =>
+    // Each key on its own server (Accounts → Base URL), else the default.
+    const openai = (endpoint: string, init: RequestInit) =>
       keyedFetch('OPENAI_API_KEY', (key, f) =>
-        f(url, { ...init, headers: { ...(init.headers as Record<string, string>), Authorization: `Bearer ${key}` } }),
+        f(`${keyBaseUrl('OPENAI_API_KEY', key) ?? BASE}${endpoint}`, { ...init, headers: { ...(init.headers as Record<string, string>), Authorization: `Bearer ${key}` } }),
       ).then((r) => r.res);
     const prompt = (req.negative ? `${req.prompt}. Avoid: ${req.negative}` : req.prompt) + orientationHint(req.aspectRatio);
 
@@ -152,7 +144,7 @@ export class OpenAIImageProvider implements ImageProvider {
       form.append('quality', QUALITY);
       form.append('n', '1');
       for (const [i, url] of refs.entries()) form.append('image[]', await toBlob(url), `ref-${i + 1}.png`);
-      const res = await openai(`${BASE}/images/edits`, {
+      const res = await openai('/images/edits', {
         method: 'POST',
         body: form,
         signal: requestSignal(TIMEOUT_MS),
@@ -163,7 +155,7 @@ export class OpenAIImageProvider implements ImageProvider {
         // The endpoint is not there (a proxy without edits). Draw from the
         // prompt alone rather than lose the shot.
         console.warn(
-          `[openai] ${BASE}/images/edits answered ${res.status}; drawing WITHOUT the ${refs.length} ` +
+          `[openai] /images/edits answered ${res.status}; drawing WITHOUT the ${refs.length} ` +
             `reference image(s). Packaging and faces will not match the references.`,
         );
       } else {
@@ -172,7 +164,7 @@ export class OpenAIImageProvider implements ImageProvider {
     }
 
     if (!data) {
-      const res = await openai(`${BASE}/images/generations`, {
+      const res = await openai('/images/generations', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ model, prompt, n: 1, size, quality: QUALITY }),

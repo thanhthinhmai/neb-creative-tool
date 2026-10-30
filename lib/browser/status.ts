@@ -55,6 +55,8 @@ export interface AccountStatus {
 const SIGN_IN_URL: Record<BrowserService, string> = {
   flow: 'https://accounts.google.com/ServiceLogin?continue=https://flow.google.com/',
   chatgpt: 'https://chatgpt.com/auth/login',
+  // muse.ai signs in on its own home page ("Log in or create an account": phone number or email of a Meta account).
+  meta: 'https://muse.ai/',
 };
 
 type Probe = (page: Page) => Promise<{ signedIn: boolean; email: string | null; plan?: string | null; credits?: Omit<Credits, 'at'> | null }>;
@@ -113,9 +115,40 @@ const probeChatGPT: Probe = async (page) => {
   };
 };
 
+/** A tab of the Muse sign-in: muse.ai itself, or Meta's own login and checks (meta.com, Facebook, Instagram). */
+const MUSE_TAB = /^https:\/\/([a-z0-9-]+\.)*(muse\.ai|meta\.com|facebook\.com|instagram\.com)\//i;
+const ON_MUSE = /^https:\/\/([a-z0-9-]+\.)*muse\.ai\//i;
+
+/**
+ * Muse (muse.ai): signed out, the home page is the sign-in — a "Log in"
+ * button and a "Mobile number or email" field (checked 2026-10-27); signed in,
+ * it is the agent. The account's name is not on the page in a stable place, so
+ * no email is read.
+ */
+const probeMeta: Probe = async (page) => {
+  // A muse.ai tab already open is read as it is (see accountStatus): loading muse.ai again
+  // starts a new login session and cancels the one being typed in ("Your login session expired").
+  if (!MUSE_TAB.test(page.url())) {
+    await page.goto(BROWSER_SERVICES.meta.url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    // The page decides who is there after load.
+    await page.waitForTimeout(4000);
+  }
+  const loginButtons = await page
+    .locator('a:visible, button:visible, input:visible')
+    .evaluateAll(
+      (els) =>
+        els.filter((e) => /^(log in|sign up)$/i.test((e.textContent ?? '').trim()) || /mobile number or email/i.test(e.getAttribute('placeholder') ?? '')).length,
+    )
+    .catch(() => 0);
+  // On Meta's login or a check (a code, a password): still signing in.
+  const onAuth = !ON_MUSE.test(page.url());
+  return { signedIn: !loginButtons && !onAuth, email: null };
+};
+
 const PROBE: Record<BrowserService, Probe> = {
   flow: probeFlow,
   chatgpt: probeChatGPT,
+  meta: probeMeta,
 };
 
 /** Another account of the same service signed in to this email, by name. */
@@ -155,7 +188,11 @@ export async function accountStatus(service: BrowserAccount): Promise<AccountSta
     service,
     async () => {
       const { browser, context } = await attach(service);
-      const page = await context.newPage();
+      // Muse: read the muse.ai tab that is open (the person may be signing in there) instead of
+      // loading the site in another tab, which would cancel that sign-in.
+      const reuse =
+        info.service === 'meta' ? (context.pages().find((p) => ON_MUSE.test(p.url())) ?? context.pages().find((p) => MUSE_TAB.test(p.url()))) : undefined;
+      const page = reuse ?? (await context.newPage());
       try {
         const { credits, ...found } = await PROBE[info.service](page);
         // Kept for when the browser is closed: the model picker reads it (known.ts).
@@ -177,7 +214,7 @@ export async function accountStatus(service: BrowserAccount): Promise<AccountSta
       } catch (err) {
         return { ...base, running: true, signedIn: false, email: null, url: null, error: err instanceof Error ? err.message : String(err) };
       } finally {
-        await page.close().catch(() => {});
+        if (!reuse) await page.close().catch(() => {});
         await browser.close().catch(() => {}); // detaches; Chrome stays open
       }
     },
@@ -223,9 +260,11 @@ export async function closeChrome(service: BrowserAccount): Promise<void> {
 
 /**
  * Sign out by clearing the service's cookies in its profile — the next
- * connect starts from a fresh sign-in.
+ * connect starts from a fresh sign-in. Works with the window closed too (it is
+ * opened for the moment, then closed again).
  */
 export async function disconnectAccount(service: BrowserAccount): Promise<void> {
+  const wasUp = await chromeIsUp(service);
   const { browser, context } = await attach(service);
   try {
     await context.clearCookies();
@@ -233,5 +272,6 @@ export async function disconnectAccount(service: BrowserAccount): Promise<void> 
     markNeedsLogin(`browser:${service}`, 'Signed out on the Accounts page.');
   } finally {
     await browser.close().catch(() => {});
+    if (!wasUp) await closeChromeNow(service).catch(() => {});
   }
 }

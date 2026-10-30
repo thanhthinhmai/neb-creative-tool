@@ -46,7 +46,11 @@ function windowName(seconds: number | null): string {
  * ChatGPT accounts can be signed in: each image goes to the least used one,
  * and moves on when one is at its limit or signed out.
  */
-export function CodexAccount() {
+/**
+ * `addRequest`: "New account › ChatGPT · direct" — each new value starts adding
+ * another account here (its proxy picker, then the sign-in).
+ */
+export function CodexAccount({ addRequest = 0 }: { addRequest?: number }) {
   const [status, setStatus] = useState<Status | null>(null);
   /** The sign-in waiting: 'new' for an added account, else the slot signed in again. */
   const [signing, setSigning] = useState<number | 'new' | null>(null);
@@ -135,6 +139,19 @@ export function CodexAccount() {
 
   // In the order images try them (Manual order on the Pacing API; Auto keeps the least-used rule).
   const accounts = useOrdered('codex', status?.accounts ?? [], (a) => `codex:${a.slot}`);
+
+  // Asked from "New account": open the add panel here (or say the list is full) — handled
+  // while rendering, once per request, as soon as the status is known.
+  const [handled, setHandled] = useState(0);
+  if (addRequest && addRequest !== handled && status) {
+    setHandled(addRequest);
+    const full = status.max ?? 5;
+    if ((status.accounts?.length ?? 0) >= full) setError(`${full} of ${full} ChatGPT · direct accounts already: remove one to add another.`);
+    else setAdding(true);
+  }
+  useEffect(() => {
+    if (addRequest) document.getElementById('account-codex')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [addRequest]);
   const ids = accounts.map((a) => `codex:${a.slot}`);
   const max = status?.max ?? 5;
 
