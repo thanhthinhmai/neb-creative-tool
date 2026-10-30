@@ -19,3 +19,14 @@ export async function currentBrand() {
     .limit(1);
   return brand ?? null;
 }
+
+/**
+ * Makes the brand when there is none: a new desktop install (the web install
+ * got its brand from `npm run seed`). An imported database brings its own.
+ * Returns the name of the brand made, or null when one was there.
+ */
+export async function ensureBrand(): Promise<string | null> {
+  if (await currentBrand()) return null;
+  const [made] = await db.insert(brands).values({ name: 'My brand', slug: 'my-brand' }).onConflictDoNothing().returning();
+  return made?.name ?? null;
+}

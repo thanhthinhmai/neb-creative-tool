@@ -253,7 +253,9 @@ export async function mirrorGitHub(repo: string, token: string, dir: string, log
   mkdirSync(dir, { recursive: true });
   for (const a of assets) {
     const to = path.join(dir, a.name);
-    if (existsSync(to) && statSync(to).size === a.size) continue;
+    // Installers carry the version in their name, so the same size means the same file.
+    // The yml files keep their names and often their size too: always fetched again.
+    if (!a.name.endsWith('.yml') && existsSync(to) && statSync(to).size === a.size) continue;
     log(`update: downloading ${a.name} from ${rel.tag_name}`);
     const part = `${to}.part`;
     const res = await fetch(a.url, { headers: { ...headers, accept: 'application/octet-stream' }, signal: AbortSignal.timeout(30 * 60_000) });

@@ -5,6 +5,7 @@
  *   --without-backup   go on when the dump fails
  */
 import { backupDb } from '../lib/backup/db';
+import { ensureBrand } from '../lib/db/brand';
 import { migrateDb } from '../lib/db/migrate';
 
 async function main() {
@@ -14,6 +15,8 @@ async function main() {
     log: (l) => console.log(`db: ${l}`),
   });
   console.log(r.applied.length ? `db: up to date (applied ${r.applied.length})` : 'db: already up to date');
+  const made = await ensureBrand();
+  if (made) console.log(`db: made the brand "${made}"`);
   process.exit(0);
 }
 
