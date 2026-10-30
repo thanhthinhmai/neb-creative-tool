@@ -35,6 +35,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseEnv } from 'node:util';
 import pg from 'pg';
+import { keychainGet, keychainSet } from '../lib/accounts/keychain';
 import { startEmbeddedDb, type EmbeddedDb } from '../lib/db/embedded';
 import { checkForUpdates, initUpdates, installUpdate, mirrorGitHub, onRestartForUpdate, updateReady } from './updates';
 
@@ -48,6 +49,11 @@ const UPDATE_EVERY_MS = 4 * 60 * 60_000;
 app.setName('CreativeTool');
 // CT_USER_DATA: a separate setup (tests; a second copy side by side, e.g. a client next to a host).
 app.setPath('userData', process.env.CT_USER_DATA?.trim() || path.join(app.getPath('appData'), 'CreativeTool'));
+// macOS: Chromium keeps the window's cookie key in the Keychain, trusted by the
+// app's signature. An ad-hoc signature changes with every version, so macOS
+// would ask for the Keychain password after each update. The window only holds
+// the app's sign-in cookie; the secrets go through lib/accounts/keychain.ts.
+if (process.platform === 'darwin') app.commandLine.appendSwitch('use-mock-keychain');
 
 /** The app's code and tools: the project folder here, resources/app once packaged. */
 const resources = app.isPackaged ? path.join(process.resourcesPath, 'app') : path.resolve(__dirname, '..', '..');
@@ -64,7 +70,7 @@ interface DesktopConfig {
   lan?: boolean;
   /** Client: the server's address. */
   serverUrl?: string;
-  /** Host: a GitHub token that can read the releases, encrypted with safeStorage (DPAPI / Keychain). */
+  /** Host: a GitHub token that can read the releases. Windows: encrypted with safeStorage (DPAPI); macOS: "keychain", the token is in the Keychain. */
   githubToken?: string;
   trayHintShown?: boolean;
 }
@@ -83,8 +89,17 @@ function writeConfig(patch: Partial<DesktopConfig>) {
   writeFileSync(configFile(), JSON.stringify({ ...readConfig(), ...patch }, null, 2));
 }
 
+const TOKEN_SERVICE = 'CreativeTool update token';
+
 function githubToken(): string | null {
   const enc = readConfig().githubToken;
+  if (enc === 'keychain') {
+    try {
+      return keychainGet(TOKEN_SERVICE, 'github');
+    } catch {
+      return null;
+    }
+  }
   if (!enc || !safeStorage.isEncryptionAvailable()) return null;
   try {
     return safeStorage.decryptString(Buffer.from(enc, 'base64'));
@@ -94,6 +109,10 @@ function githubToken(): string | null {
 }
 
 function saveGithubToken(token: string) {
+  if (process.platform === 'darwin') {
+    keychainSet(TOKEN_SERVICE, 'github', token);
+    return writeConfig({ githubToken: 'keychain' });
+  }
   if (!safeStorage.isEncryptionAvailable()) throw new Error('This computer cannot keep the token encrypted.');
   writeConfig({ githubToken: safeStorage.encryptString(token).toString('base64') });
 }
@@ -556,7 +575,12 @@ let trayStaff: string[] = [];
 function buildTray(staff: string[]) {
   trayStaff = staff;
   if (!tray) {
-    tray = new Tray(icon().resize({ width: 16, height: 16 }));
+    // macOS: a template image (black + transparent) that the menu bar tints for light and dark.
+    tray = new Tray(
+      process.platform === 'darwin'
+        ? nativeImage.createFromPath(path.join(resources, 'desktop', 'assets', 'trayTemplate.png'))
+        : icon().resize({ width: 16, height: 16 }),
+    );
     tray.setToolTip('CreativeTool');
     tray.on('click', showWindow);
   }

@@ -45,6 +45,13 @@ jobs:
         run: npm run desktop:pack -- ${{ matrix.args }}
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      # Nothing is released unless the packed app's tools run and it starts and
+      # quits cleanly as a team server (scripts/desktop-smoke.mjs).
+      - name: Check the packed app
+        run: node scripts/desktop-smoke.mjs
+      - name: Check the secrets vault (macOS Keychain)
+        if: runner.os == 'macOS'
+        run: npx tsx scripts/desktop-vault-check.ts
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ matrix.os }}

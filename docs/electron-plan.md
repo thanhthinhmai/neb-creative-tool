@@ -49,7 +49,7 @@ Dữ liệu (APP_DATA_DIR, người dùng chọn ổ):
 | 7 | **Riêng macOS:** khoá bí mật trong Keychain (`safeStorage`) thay DPAPI; đường dẫn Chrome; Real-ESRGAN trên Apple Silicon; quyền hệ thống | 3–4 ngày |
 | 8 | **Kiểm thử trên máy sạch** (Windows và mac): cài đặt; làm trọn một video Social; đăng nhập AI; tắt giữa job; cập nhật bản 1 → 2 còn dữ liệu; Client nối Host | 5 ngày |
 
-Tiến độ: giai đoạn 1 ✅ (f360672), 2 ✅ (609c6b5), 3 ✅ (d1ec834), 4 ✅ (e4bf79b; `npm run desktop:vendor` tải pg_dump + Real-ESRGAN cho OS đang chạy; yt-dlp app tự tải và tự cập nhật; Chrome tự tìm cả bản cài trong AppData), 5 ✅ (màn hình thiết lập Host/Client, nhập dữ liệu bản web, địa chỉ cho nhân sự ở icon khay; member vẫn do owner tạo ở Settings › Users), 6 ✅ (bộ cài Windows chưa ký + DMG mac ký ad-hoc, GitHub Actions, máy chủ phát bản mới cho máy trạm, Windows tự cập nhật — xem §6) — chạy thử: `npm run build` rồi `npm run desktop` (hoặc `npm run desktop:dev`). Dữ liệu mặc định ở `%APPDATA%/CreativeTool/data`; `CT_DATA_DIR` để chỉ thư mục khác; log ở `<data>/logs`.
+Tiến độ: giai đoạn 1 ✅ (f360672), 2 ✅ (609c6b5), 3 ✅ (d1ec834), 4 ✅ (e4bf79b; `npm run desktop:vendor` tải pg_dump + Real-ESRGAN cho OS đang chạy; yt-dlp app tự tải và tự cập nhật; Chrome tự tìm cả bản cài trong AppData), 5 ✅ (màn hình thiết lập Host/Client, nhập dữ liệu bản web, địa chỉ cho nhân sự ở icon khay; member vẫn do owner tạo ở Settings › Users), 6 ✅ (bộ cài Windows chưa ký + DMG mac ký ad-hoc, GitHub Actions, máy chủ phát bản mới cho máy trạm, Windows tự cập nhật — xem §6), 7 🧪 (đã viết, chờ chạy trên mac ở GitHub Actions — xem §7) — chạy thử: `npm run build` rồi `npm run desktop` (hoặc `npm run desktop:dev`). Dữ liệu mặc định ở `%APPDATA%/CreativeTool/data`; `CT_DATA_DIR` để chỉ thư mục khác; log ở `<data>/logs`.
 
 **Tổng cộng khoảng 5–6 tuần.** Phần bản quyền / bán (license key, Lemon Squeezy hoặc Paddle, ký số) để sau, khi nào quyết định bán thì thêm khoảng 2 tuần.
 
@@ -57,6 +57,7 @@ Tiến độ: giai đoạn 1 ✅ (f360672), 2 ✅ (609c6b5), 3 ✅ (d1ec834), 4 
 
 - **Windows:** lần đầu chạy bộ cài, Windows hiện "Windows protected your PC". Bấm **More info → Run anyway**. Nếu antivirus chặn thì thêm thư mục app vào danh sách cho phép.
 - **macOS:** mở app lần đầu sẽ bị chặn. Vào **System Settings → Privacy & Security**, bấm **Open Anyway**. Chỉ cần làm một lần.
+- **macOS 15 trở lên, máy trạm:** lần đầu mac hỏi "CreativeTool muốn tìm thiết bị trong mạng cục bộ". Bấm **Allow**, nếu không app không nối được máy chủ trong LAN. Lỡ bấm Don't Allow thì bật lại ở **System Settings → Privacy & Security → Local Network**.
 - **Cập nhật trên mac:** bản chưa ký không tự cập nhật được. App báo có bản mới, nhân sự tải DMG từ máy chủ rồi kéo đè bản cũ. Dữ liệu không mất.
 - **Nơi phát bộ cài:** máy chủ của team (trang `/desktop`), hoặc Google Drive nội bộ.
 
@@ -94,3 +95,19 @@ Ghi chú kỹ thuật:
 - Không dùng asar: Next, worker, Postgres, ffmpeg và Claude Code đều chạy từ file thật.
 - Turbopack tạo các link `.next/node_modules/<tên>-<mã>`. `desktop/after-pack.cjs` thay chúng bằng các gói nhỏ trỏ sang `node_modules` của app.
 - Bộ cài Windows nặng khoảng 440 MB; riêng Claude Code chiếm 249 MB.
+
+## 7. Riêng macOS
+
+- **Khoá bí mật:** khoá chính của kho bí mật (API key, proxy, đăng nhập ChatGPT · direct) nằm trong Keychain, mục *CreativeTool vault*; `vault.key` chỉ ghi tên mục đó. Token GitHub của máy chủ cũng nằm trong Keychain (mục *CreativeTool update token*).
+  - Ghi qua lệnh `security` của Apple, không qua `safeStorage` của Electron: bản chưa ký có chữ ký ad-hoc đổi theo từng phiên bản, nên với `safeStorage` mac sẽ hỏi mật khẩu Keychain sau mỗi lần cập nhật.
+  - Vì cùng lý do, cửa sổ app chạy với `use-mock-keychain`: cookie đăng nhập của cửa sổ không dùng Keychain.
+  - Bản cũ đã có `vault.key` dạng thường: lần đọc đầu tiên tự chuyển khoá vào Keychain.
+  - Keychain không trả lời (ví dụ chạy qua SSH khi Keychain đang khoá): khoá mới được giữ trong `vault.key`, chỉ chủ máy đọc được, như trên Linux.
+- **Icon thanh menu:** `desktop/assets/trayTemplate.png` (+ `@2x`), mac tự đổi màu theo nền sáng / tối.
+- **Mạng LAN:** `NSLocalNetworkUsageDescription` trong Info.plist (electron-builder `mac.extendInfo`).
+- **Công cụ trên chip Apple:** Real-ESRGAN cho mac là bản universal (x86_64 + arm64). electron-builder ký ad-hoc cả gói `.app`, gồm các công cụ kèm theo. Công cụ app tự tải lúc chạy (yt-dlp) được gỡ cờ quarantine và ký ad-hoc nếu chưa có chữ ký (`lib/tools/install.ts`).
+- **Kiểm thử trên GitHub Actions** (cả Windows và mac, chạy trước khi tạo Release):
+  - `scripts/desktop-smoke.mjs`: các công cụ trong bản đóng gói chạy được (ffmpeg, pg_dump, Real-ESRGAN, Claude Code, Postgres), chữ ký mac hợp lệ, app khởi động làm máy chủ trên thư mục dữ liệu trống và trả lời `/api/health`, `--quit` tắt sạch (cả Postgres).
+  - `scripts/desktop-vault-check.ts` (mac): một tiến trình tạo khoá trong Keychain và mã hoá, tiến trình khác mở được.
+  - Chạy thử trên máy: `node scripts/desktop-smoke.mjs` sau `npm run desktop:pack`.
+- **Chọn thư mục dữ liệu trong Documents, Desktop hoặc ổ ngoài:** mac sẽ hỏi quyền truy cập thư mục một lần. Thư mục mặc định (`~/Library/Application Support/CreativeTool/data`) không bị hỏi.

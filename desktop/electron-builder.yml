@@ -21,6 +21,7 @@ files:
   - desktop/dist/*.cjs
   - desktop/*.html
   - desktop/assets/icon.png
+  - desktop/assets/trayTemplate*.png # the macOS menu bar
   - .next/**
   - "!.next/cache{,/**}"
   - "!.next/dev{,/**}"
@@ -62,5 +63,9 @@ mac:
   category: public.app-category.productivity
   identity: "-" # ad-hoc: runs on Apple silicon; Gatekeeper still asks once
   hardenedRuntime: false
+  extendInfo:
+    # macOS 15+ asks before an app reaches other computers on the network (a
+    # staff computer reaching the team server); this is the reason it shows.
+    NSLocalNetworkUsageDescription: CreativeTool connects to your team's CreativeTool server on the local network.
 dmg:
   title: CreativeTool ${version}

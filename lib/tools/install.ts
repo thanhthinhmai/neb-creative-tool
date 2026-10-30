@@ -42,7 +42,20 @@ export async function unzip(zip: string, dir: string, entries: string[] = []): P
   }
 }
 
-/** Downloaded programs are not executable on macOS / Linux until marked so. */
+/**
+ * Downloaded programs are not executable on macOS / Linux until marked so.
+ * macOS on Apple silicon also runs nothing unsigned: a program without a valid
+ * signature gets an ad-hoc one (what the installer gives the tools it ships).
+ */
 export async function makeExecutable(file: string): Promise<void> {
-  if (process.platform !== 'win32') await chmod(file, 0o755);
+  if (process.platform === 'win32') return;
+  await chmod(file, 0o755);
+  if (process.platform !== 'darwin') return;
+  const run = promisify(execFile);
+  await run('xattr', ['-d', 'com.apple.quarantine', file]).catch(() => {});
+  const signed = await run('codesign', ['--verify', file]).then(
+    () => true,
+    () => false,
+  );
+  if (!signed) await run('codesign', ['--force', '--sign', '-', file]).catch(() => {});
 }

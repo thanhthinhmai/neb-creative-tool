@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { profileDir } from '../browser/chrome';
+import { keychainDelete, keychainGet, keychainSet } from './keychain';
 
 /**
  * Secrets at rest: the stores that hold keys, tokens and passwords (API keys,
@@ -13,6 +14,9 @@ import { profileDir } from '../browser/chrome';
  *   - Windows: kept in vault.key protected with DPAPI for the current Windows
  *     user — only this user on this computer can open it (the app and the
  *     worker run as that user; a copy of the folder elsewhere is unreadable);
+ *   - macOS: in the login Keychain (lib/accounts/keychain.ts); vault.key only
+ *     names the Keychain item. A key kept in the file by an older version is
+ *     moved into the Keychain the first time it is read;
  *   - elsewhere (a Linux VPS): VAULT_KEY (base64, 32 bytes) from the
  *     environment, else vault.key readable by its owner only.
  * Read once per process. The Claude · plan sign-in is kept by Claude Code
@@ -33,6 +37,15 @@ function powershell(script: string, input: string): string {
   }).trim();
 }
 
+const KEYCHAIN_SERVICE = 'CreativeTool vault';
+
+/** A fresh Keychain item for the key: each process its own name, so two starting at once never overwrite each other's. */
+function toKeychain(key: Buffer): string {
+  const account = `vault-${randomBytes(6).toString('hex')}`;
+  keychainSet(KEYCHAIN_SERVICE, account, key.toString('base64'));
+  return `keychain:${account}`;
+}
+
 const DPAPI = (fn: 'Protect' | 'Unprotect') =>
   `Add-Type -AssemblyName System.Security; $b=[Convert]::FromBase64String($env:VAULT_IN); [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::${fn}($b,$null,'CurrentUser'))`;
 
@@ -47,20 +60,55 @@ function masterKey(): Buffer {
   if (existsSync(file)) {
     const text = readFileSync(file, 'utf8').trim();
     const [kind, value] = text.includes(':') ? (text.split(':', 2) as [string, string]) : ['raw', text];
-    master = kind === 'dpapi' ? Buffer.from(powershell(DPAPI('Unprotect'), value), 'base64') : Buffer.from(value, 'base64');
-    if (master.length !== 32) throw new Error('vault.key does not hold a 32-byte key.');
-    return master;
+    let key: Buffer;
+    if (kind === 'dpapi') key = Buffer.from(powershell(DPAPI('Unprotect'), value), 'base64');
+    else if (kind === 'keychain') {
+      const kept = keychainGet(KEYCHAIN_SERVICE, value);
+      if (!kept) throw new Error(`The vault key is missing from the macOS Keychain (item "${KEYCHAIN_SERVICE}", account ${value}). Saved keys and passwords cannot be opened.`);
+      key = Buffer.from(kept, 'base64');
+    } else key = Buffer.from(value, 'base64');
+    if (key.length !== 32) throw new Error('vault.key does not hold a 32-byte key.');
+    if (kind === 'raw' && process.platform === 'darwin') moveToKeychain(file, key);
+    return (master = key);
   }
   const fresh = randomBytes(32);
   mkdirSync(root(), { recursive: true });
-  const stored = process.platform === 'win32' ? `dpapi:${powershell(DPAPI('Protect'), fresh.toString('base64'))}` : `raw:${fresh.toString('base64')}`;
+  const stored =
+    process.platform === 'win32'
+      ? `dpapi:${powershell(DPAPI('Protect'), fresh.toString('base64'))}`
+      : process.platform === 'darwin'
+        ? keychainOrFile(fresh)
+        : `raw:${fresh.toString('base64')}`;
   // wx: another process may be creating it at the same moment — then read theirs.
   try {
     writeFileSync(file, stored, { mode: 0o600, flag: 'wx' });
   } catch {
+    // Lost the race: use the key the other process kept, and drop ours.
+    if (stored.startsWith('keychain:')) keychainDelete(KEYCHAIN_SERVICE, stored.slice('keychain:'.length));
     return masterKey();
   }
   return (master = fresh);
+}
+
+/** The Keychain when it answers (it may not, over SSH with the Keychain locked); else the file, owner-only, as on Linux. */
+function keychainOrFile(key: Buffer): string {
+  try {
+    return toKeychain(key);
+  } catch (e) {
+    console.warn(`vault: the key is kept in vault.key, not the Keychain (${e instanceof Error ? e.message : e})`);
+    return `raw:${key.toString('base64')}`;
+  }
+}
+
+/** An older vault.key with the key in plain text: the key goes into the Keychain, the file keeps only its name. */
+function moveToKeychain(file: string, key: Buffer) {
+  try {
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, toKeychain(key), { mode: 0o600 });
+    renameSync(tmp, file);
+  } catch (e) {
+    console.warn(`vault: the key stays in vault.key (${e instanceof Error ? e.message : e})`);
+  }
 }
 
 export interface Sealed {
