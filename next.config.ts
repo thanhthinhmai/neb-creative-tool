@@ -17,6 +17,12 @@ const nextConfig: NextConfig = {
   // The Agent SDK spawns the Claude Code binary from its own package folder.
   serverExternalPackages: ["ffmpeg-static", "@anthropic-ai/claude-agent-sdk"],
 
+  // proxy.ts (sign-in) makes Next buffer every request body, and only up to
+  // 10 MB by default: a larger upload reached the route cut short and its form
+  // could not be read ("Send a multipart form with the video" for a 27 MB file).
+  // Videos are allowed up to 300 MB (Edit video) and 200 MB (Social reference).
+  experimental: { proxyClientMaxBodySize: "320mb" },
+
   // `next start` serves only the public/ files that existed at build time; the
   // images and videos the app makes later (public/generated) would be 404s.
   // When no built file matches, this route reads them from disk (with Range).

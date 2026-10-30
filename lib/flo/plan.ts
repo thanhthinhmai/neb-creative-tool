@@ -7,6 +7,7 @@ import { claudeFamily, claudeOrder, noteClaudeLimit, noteClaudeRateLimit } from 
 import { logSwitch } from '../accounts/events';
 import { FLO_TOOLS, type ToolContext } from './tools';
 import type { FloEvent } from './agent';
+import { asOutput, toMcpContent, type AgentKit } from './kit';
 
 /**
  * The AI Copywriter on the Claude plan (Pro/Max), through the Claude Agent SDK
@@ -51,9 +52,26 @@ const SHAPES: Record<string, Record<string, z.ZodType>> = {
   },
 };
 
-const toolName = (name: string) => `mcp__${SERVER}__${name}`;
+const serverName = (kit?: AgentKit) => kit?.server ?? SERVER;
+const toolName = (name: string, kit?: AgentKit) => `mcp__${serverName(kit)}__${name}`;
 
-function server(ctx: ToolContext) {
+function server(ctx: ToolContext, kit?: AgentKit) {
+  if (kit) {
+    return createSdkMcpServer({
+      name: kit.server,
+      version: '1.0.0',
+      alwaysLoad: true,
+      tools: Object.entries(kit.tools).map(([name, t]) =>
+        tool(name, t.description, t.shape, async (args) => {
+          try {
+            return { content: toMcpContent(asOutput(await t.run(args as Record<string, unknown>, ctx))) };
+          } catch (err) {
+            return { content: [{ type: 'text' as const, text: err instanceof Error ? err.message : String(err) }], isError: true };
+          }
+        }),
+      ),
+    });
+  }
   return createSdkMcpServer({
     name: SERVER,
     version: '1.0.0',
@@ -81,6 +99,7 @@ export async function* runFloOnPlan(args: {
   prompt: string;
   model: string;
   signal?: AbortSignal;
+  kit?: AgentKit;
 }): AsyncGenerator<FloEvent> {
   const family = claudeFamily(args.model);
   const ranked = applyPriority('claude', await claudeOrder(), claudeId);
@@ -139,13 +158,13 @@ async function* onSlot(args: Parameters<typeof runFloOnPlan>[0], slot: number): 
         systemPrompt: args.system,
         // Only this app's tools: no shell, files or web.
         tools: [],
-        mcpServers: { [SERVER]: server(ctx) },
-        allowedTools: Object.keys(FLO_TOOLS).map(toolName),
+        mcpServers: { [serverName(args.kit)]: server(ctx, args.kit) },
+        allowedTools: Object.keys(args.kit?.tools ?? FLO_TOOLS).map((n) => toolName(n, args.kit)),
         permissionMode: 'dontAsk',
         settingSources: [],
         persistSession: false,
         includePartialMessages: true,
-        maxTurns: MAX_TURNS,
+        maxTurns: args.kit?.maxIterations ?? MAX_TURNS,
         abortController: abort,
         // Without the API key Claude Code uses the plan; the slot's proxy, if any.
         env: await claudeEnv(slot),
@@ -172,10 +191,12 @@ async function* onSlot(args: Parameters<typeof runFloOnPlan>[0], slot: number): 
       if (m.type === 'assistant' && m.parent_tool_use_id === null) {
         for (const block of m.message.content) {
           if (block.type !== 'tool_use') continue;
-          const name = block.name.replace(`mcp__${SERVER}__`, '');
-          const spec = FLO_TOOLS[name];
-          if (!spec) continue;
-          const label = spec.label((block.input ?? {}) as Record<string, unknown>, ctx);
+          const name = block.name.replace(`mcp__${serverName(args.kit)}__`, '');
+          const input = (block.input ?? {}) as Record<string, unknown>;
+          const kitTool = args.kit?.tools[name];
+          const spec = args.kit ? null : FLO_TOOLS[name];
+          if (!kitTool && !spec) continue;
+          const label = kitTool ? kitTool.label(input) : spec!.label(input, ctx);
           activity.push({ label });
           yield { type: 'activity', label };
         }

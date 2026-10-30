@@ -24,6 +24,7 @@ import { keyChain } from '../keys';
 import { claudeStatus } from '../claudeCode/auth';
 import { getSetting } from '../settings/general';
 import { runFloOnPlan } from './plan';
+import { asOutput, kitDefinitions, toResultContent, type AgentKit } from './kit';
 
 /** Stop runaway loops. Every skill should finish well inside this. */
 const MAX_ITERATIONS = 12;
@@ -208,9 +209,17 @@ export async function* runFlo(args: {
   model?: string;
   hint?: { skill?: string | null; createMode?: string | null };
   signal?: AbortSignal;
+  /** Another agent on this engine (lib/flo/kit.ts): its own prompt and tools instead of the copywriter's. */
+  kit?: AgentKit;
 }): AsyncGenerator<FloEvent> {
   const backend = await floBackend();
   if (args.signal?.aborted) return;
+  const kit = args.kit;
+  if (backend === 'mock' && kit) {
+    yield { type: 'backend', backend };
+    yield { type: 'error', message: `${kit.noun} has no mock: remove FLO=mock to use it.` };
+    return;
+  }
   if (backend === 'mock') {
     yield { type: 'backend', backend };
     yield* mockFlo({ ctx: args.ctx, hint: args.hint });
@@ -227,10 +236,11 @@ export async function* runFlo(args: {
     try {
       yield* runFloOnPlan({
         ctx: args.ctx,
-        system: systemPrompt(args.ctx.brandName),
+        system: kit ? kit.system : systemPrompt(args.ctx.brandName),
         prompt: args.transcript,
         model,
         signal: args.signal,
+        kit,
       });
     } catch (err) {
       if (args.signal?.aborted) return;
@@ -245,7 +255,7 @@ export async function* runFlo(args: {
 
   try {
     for (let i = 0; ; i++) {
-      if (i >= MAX_ITERATIONS) {
+      if (i >= (kit?.maxIterations ?? MAX_ITERATIONS)) {
         // Ends on words, never on a tool call left without its result — that
         // shape is what made the next message in the thread fail.
         const note = '\n\n_Stopped after the step limit. Say "continue" to pick up where it left off._';
@@ -261,8 +271,8 @@ export async function* runFlo(args: {
           // The system prompt and tool list are byte-identical across every turn
           // of every conversation for a brand, so they sit in front of the cache
           // breakpoint and are read, not re-sent, on each iteration.
-          system: [{ type: 'text', text: systemPrompt(args.ctx.brandName), cache_control: { type: 'ephemeral', ttl: '1h' } }],
-          tools: TOOL_DEFINITIONS,
+          system: [{ type: 'text', text: kit ? kit.system : systemPrompt(args.ctx.brandName), cache_control: { type: 'ephemeral', ttl: '1h' } }],
+          tools: kit ? kitDefinitions(kit) : TOOL_DEFINITIONS,
           messages,
         },
         { signal: args.signal },
@@ -283,7 +293,7 @@ export async function* runFlo(args: {
       messages.push({ role: 'assistant', content: message.content });
 
       if (message.stop_reason === 'refusal') {
-        yield { type: 'error', message: 'The AI Copywriter declined that request. Rephrase it or ask for something else.' };
+        yield { type: 'error', message: `${kit?.noun ?? 'The AI Copywriter'} declined that request. Rephrase it or ask for something else.` };
         return;
       }
       if (message.stop_reason !== 'tool_use') break;
@@ -294,18 +304,20 @@ export async function* runFlo(args: {
       // quietly teaches the model to stop calling tools in parallel.
       const results: Anthropic.ToolResultBlockParam[] = [];
       for (const use of toolUses) {
-        const spec = FLO_TOOLS[use.name];
-        if (!spec) {
+        const input = (use.input ?? {}) as Record<string, unknown>;
+        const ctx: ToolContext = { ...args.ctx, signal: args.signal, onActivity: () => {} };
+        const kitTool = kit?.tools[use.name];
+        const spec = kit ? null : FLO_TOOLS[use.name];
+        if (!kitTool && !spec) {
           results.push({ type: 'tool_result', tool_use_id: use.id, content: `Unknown tool "${use.name}".`, is_error: true });
           continue;
         }
-        const input = (use.input ?? {}) as Record<string, unknown>;
-        const ctx: ToolContext = { ...args.ctx, signal: args.signal, onActivity: () => {} };
-        const label = spec.label(input, ctx);
+        const label = kitTool ? kitTool.label(input) : spec!.label(input, ctx);
         activity.push({ label });
         yield { type: 'activity', label };
         try {
-          results.push({ type: 'tool_result', tool_use_id: use.id, content: await spec.run(input, ctx) });
+          const content = kitTool ? toResultContent(asOutput(await kitTool.run(input, ctx))) : await spec!.run(input, ctx);
+          results.push({ type: 'tool_result', tool_use_id: use.id, content });
         } catch (err) {
           // Hand the failure back rather than aborting — the model can often recover.
           results.push({ type: 'tool_result', tool_use_id: use.id, content: err instanceof Error ? err.message : String(err), is_error: true });

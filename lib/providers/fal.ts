@@ -361,7 +361,8 @@ interface VideoEditOutput {
 export async function editVideo(req: {
   videoFile: string;
   prompt: string;
-  element: { frontalUrl: string; referenceUrls: string[] };
+  /** The product, when the edit puts one in; a plain edit ("make the table white") has none. */
+  element?: { frontalUrl: string; referenceUrls: string[] } | null;
   /** Close views of details, named @Image1, @Image2… in the prompt. With the element, at most 4 in all. */
   imageUrls?: string[];
   keepAudio?: boolean;
@@ -371,12 +372,16 @@ export async function editVideo(req: {
     video_url: await uploadToFal(req.videoFile, 'video/mp4'),
     keep_audio: req.keepAudio ?? false,
     ...(req.imageUrls?.length ? { image_urls: await Promise.all(req.imageUrls.slice(0, 3).map(reachable)) } : {}),
-    elements: [
-      {
-        frontal_image_url: await reachable(req.element.frontalUrl),
-        reference_image_urls: await Promise.all(req.element.referenceUrls.slice(0, 3).map(reachable)),
-      },
-    ],
+    ...(req.element
+      ? {
+          elements: [
+            {
+              frontal_image_url: await reachable(req.element.frontalUrl),
+              reference_image_urls: await Promise.all(req.element.referenceUrls.slice(0, 3).map(reachable)),
+            },
+          ],
+        }
+      : {}),
   };
   const out = await runOnQueue<VideoEditOutput>(FAL_VIDEO_EDIT_MODEL, input);
   const url = out?.video?.url;

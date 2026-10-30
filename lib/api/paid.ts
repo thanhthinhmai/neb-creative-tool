@@ -39,6 +39,8 @@ export const PAID_OPERATIONS: { method: 'POST' | 'PATCH' | 'PUT' | 'DELETE'; pat
   { method: 'POST', path: '/api/static/clone' },
   { method: 'POST', path: '/api/templates/fit' },
   { method: 'POST', path: '/api/templates/save' },
+  { method: 'POST', path: '/api/video-edit' },
+  { method: 'POST', path: '/api/video-edit/{id}/chat' },
 ];
 
 const MATCHERS = PAID_OPERATIONS.map((op) => ({

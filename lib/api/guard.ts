@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { eq } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import { currentBrand } from '@/lib/db/brand';
-import { conversations, runs, segments, socialProjects, socialTemplates, staticAds, videoBatches } from '@/lib/db/schema';
+import { conversations, editProjects, runs, segments, socialProjects, socialTemplates, staticAds, videoBatches } from '@/lib/db/schema';
 
 /**
  * Shared checks for routes that act on one row by id: the id must be a UUID
@@ -69,5 +69,12 @@ export async function batchInBrand(id: string) {
 export async function conversationInBrand(id: string) {
   if (!isUuid(id)) return null;
   const [[row], brand] = await Promise.all([db.select().from(conversations).where(eq(conversations.id, id)), brandId()]);
+  return row && row.brandId === brand ? row : null;
+}
+
+/** An uploaded video being edited by chat (Edit video), of the current brand. */
+export async function editInBrand(id: string) {
+  if (!isUuid(id)) return null;
+  const [[row], brand] = await Promise.all([db.select().from(editProjects).where(eq(editProjects.id, id)), brandId()]);
   return row && row.brandId === brand ? row : null;
 }

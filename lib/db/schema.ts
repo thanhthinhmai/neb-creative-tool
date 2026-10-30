@@ -13,6 +13,7 @@ import {
 import type { OverlayStyle } from '../domain/captions';
 import type { ClipQc, ClipVersion, FrameQc, FrameVersion, QcRounds } from '../social/clipQcTypes';
 import type { ClipPost, TemplateShot } from '../social/templateTypes';
+import type { EditHistoryEntry, EditState } from '../videoEdit/types';
 
 /**
  * One row per brand/workspace — the switcher in the top-left of the sidebar.
@@ -1042,4 +1043,36 @@ export const webhookDeliveries = pgTable(
     at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('webhook_deliveries_endpoint_idx').on(t.endpointId, t.at)],
+);
+
+/**
+ * An uploaded video edited by chat (Edit video page). The source file stays
+ * as uploaded; `state` is the edit (lib/videoEdit/types.ts) and `history`
+ * the states before each change, for undo. The run holds what the editor and
+ * the render read (segments, audio, words), rebuilt from `state` after each
+ * change (lib/videoEdit/build.ts); the conversation is the chat with the agent.
+ */
+export const editProjects = pgTable(
+  'edit_projects',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    brandId: uuid('brand_id')
+      .notNull()
+      .references(() => brands.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    runId: uuid('run_id').references(() => runs.id, { onDelete: 'set null' }),
+    conversationId: uuid('conversation_id').references(() => conversations.id, { onDelete: 'set null' }),
+    /** processing (upload being analysed) | ready | failed */
+    status: text('status').notNull().default('processing'),
+    error: text('error'),
+    state: jsonb('state').$type<EditState | null>(),
+    history: jsonb('history').$type<EditHistoryEntry[]>().notNull().default([]),
+    /** The latest render of the current state (a preview, not an export version). */
+    previewUrl: text('preview_url'),
+    previewAt: timestamp('preview_at', { withTimezone: true }),
+    createdBy: uuid('created_by'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('edit_projects_brand_idx').on(t.brandId, t.updatedAt)],
 );

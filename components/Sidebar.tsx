@@ -7,6 +7,14 @@ import { Avatar, LogoMark, Menu } from '@/components/ui';
 
 /** Line icons, 24-unit grid, drawn with the current colour. */
 const ICONS: Record<string, React.ReactNode> = {
+  // Scissors: cutting a video.
+  scissors: (
+    <>
+      <circle cx="6" cy="6" r="3" />
+      <circle cx="6" cy="18" r="3" />
+      <path d="M20 4 8.12 15.88M14.47 14.48 20 20M8.12 8.12 12 12" />
+    </>
+  ),
   flo: (
     <path d="M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.14-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.14a.5.5 0 0 1 .96 0L14.06 8.5a2 2 0 0 0 1.44 1.44l6.14 1.58a.5.5 0 0 1 0 .96L15.5 14.06a2 2 0 0 0-1.44 1.44l-1.58 6.14a.5.5 0 0 1-.96 0z" />
   ),
@@ -112,6 +120,7 @@ const CREATE: Item[] = [
   { href: '/copywriter', label: 'AI Copywriter', icon: 'copy', also: ['/flo'] },
   { href: '/create', label: 'Video Ads', icon: 'create' },
   { href: '/static', label: 'Static Ads', icon: 'static' },
+  { href: '/edit-video', label: 'Edit video', icon: 'scissors' },
 ];
 const LIBRARY: Item[] = [
   { href: '/videos', label: 'Videos', icon: 'videos', also: ['/runs', '/editor', '/social'] },

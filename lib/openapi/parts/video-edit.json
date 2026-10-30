@@ -1,0 +1,788 @@
+{
+  "tags": [
+    {
+      "name": "Edit video",
+      "description": "Upload any video and edit it by chatting with the video editor agent (the AI Copywriter's engine with video tools): cut, reorder, trim, split, speed, hide burned-in text, on-screen text, captions, sound, AI edits of what is in a shot (Kling O1 on fal, paid), undo, render and send to Telegram. The uploaded file never changes; the edit is a list of shots rebuilt into a run (segments, audio, words) after each change."
+    }
+  ],
+  "paths": {
+    "/api/video-edit": {
+      "get": {
+        "tags": [
+          "Edit video"
+        ],
+        "summary": "List the brand's video edits",
+        "operationId": "EditVideo_list",
+        "description": "The active brand's edits, most recently changed first (at most 60). Edits left \"processing\" for more than 5 minutes with nothing working on them (an app restart during analysis) are marked failed first.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The edits",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditVideoListResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Edit video"
+        ],
+        "summary": "Upload a video to edit",
+        "operationId": "EditVideo_create",
+        "description": "multipart/form-data. The video (field \"video\": a file, or an http(s) URL downloaded with the same limits; MP4, MOV, WebM or MKV, at most 300 MB) is stored as uploaded, then analysed in the background: its size, length and sound are read, it is cut into shots where the picture cuts (at most 24), its speech is written down by ElevenLabs Scribe (paid, when it has sound; a failure leaves it without words), a run (status ready, never claimed by the worker) and a chat are made, and a first preview is rendered. Answers 202 with the id at once; poll GET /api/video-edit/{id} until status is ready or failed (about a minute).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/EditVideoCreateFormDto"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Stored; analysing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditVideoCreatedResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No brand, no video, an unreadable type, too large, or a URL that cannot be fetched",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/video-edit/{id}": {
+      "get": {
+        "tags": [
+          "Edit video"
+        ],
+        "summary": "Get one edit: status, preview, shots and chat",
+        "operationId": "EditVideo_get",
+        "description": "The edit's status and preview (the latest render of the current state, not an export version), its length now and the source's, whether speech was found, what Undo would undo, the latest export, the shots as last built (one per segment of its run: start, end, first frame, on-screen text) and the chat with the agent, oldest first.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The edit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditVideoDetailResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such edit in this brand. Message: \"Edit not found.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Edit id. Must belong to the active brand.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "84cbc2b1-35ad-4c50-b57f-271874706b0d"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "Edit video"
+        ],
+        "summary": "Rename an edit",
+        "operationId": "EditVideo_rename",
+        "description": "Body { name } (at most 120 characters).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditVideoRenameRequestDto"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Renamed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "name is required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such edit in this brand.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Edit id. Must belong to the active brand.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "84cbc2b1-35ad-4c50-b57f-271874706b0d"
+            }
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Edit video"
+        ],
+        "summary": "Delete an edit",
+        "operationId": "EditVideo_delete",
+        "description": "Deletes the edit, its run (segments, exports) and its chat. The uploaded file and rendered files stay in storage. Refused while the video is still being analysed.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such edit in this brand.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Still being analysed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Edit id. Must belong to the active brand.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "84cbc2b1-35ad-4c50-b57f-271874706b0d"
+            }
+          }
+        ]
+      }
+    },
+    "/api/video-edit/{id}/chat": {
+      "post": {
+        "tags": [
+          "Edit video"
+        ],
+        "summary": "Send a message to the video editor agent and stream its reply",
+        "operationId": "EditVideo_chat",
+        "description": "Stores the user message on the edit's chat and streams the reply as Server-Sent Events (\"data: <JSON>\\n\\n\"): \"turn\", \"backend\", then \"text\" and \"activity\" interleaved, then \"done\" or \"error\"; when the turn changed the edit, then \"building\" and \"preview\" { url } once the new preview is rendered. Up to 800 s.\n\nBackend as the AI Copywriter's: the Claude · plan through the Agent SDK when signed in, else the Anthropic API key (paid per turn). Tools (no shell, files or web): show_timeline, look_at_shots (frame strips of the shots as they now look), delete_shots, move_shot, trim_shot, split_shot, set_speed, hide_burned_text (zoom that pushes a band of burned-in text out of the frame), set_text, set_captions, set_sound, ai_edit_shot, undo_ai_edit, undo, export_video, send_to_telegram. All are local ffmpeg and free except ai_edit_shot: Kling O1 video edit on fal for 3–10 s of the shot's source, charged FAL_VIDEO_EDIT_USD (default 0.168) × price-sheet markup per second in brand credits, refunded when the vendor call fails; the agent is told to state the price and wait for a yes. Every change keeps the state before it (30 steps) for undo.\n\nStop: POST /api/flo/chat/stop with the edit's conversationId, or drop the request; words already streamed are stored with \"_(stopped)_\" appended, and changes already made are kept and shown.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditVideoChatRequestDto"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The reply stream. Failures after the stream started arrive as an \"error\" event with status 200.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string",
+                  "description": "Lines \"data: <JSON event>\" separated by blank lines."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "message is required, or no brand",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such edit in this brand.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The video is not ready to edit yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Edit id. Must belong to the active brand.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/video-edit/{id}/actions": {
+      "post": {
+        "tags": [
+          "Edit video"
+        ],
+        "summary": "Undo, render the final video, or render the preview again",
+        "operationId": "EditVideo_action",
+        "description": "Body { action }: \"undo\" puts back the state before the last change and renders the preview again → { undone, url }; \"export\" rebuilds the run and renders the final MP4 as an export version → { url, durationS }; \"preview\" renders the preview again → { url }. Local ffmpeg, free. Up to 600 s.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditVideoActionRequestDto"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditVideoActionResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "unknown action",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such edit in this brand.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not ready yet, or nothing to undo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The build or render failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Edit id. Must belong to the active brand.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "schemas": {
+    "EditVideoSummaryDto": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "processing",
+            "ready",
+            "failed"
+          ]
+        },
+        "error": {
+          "type": "string",
+          "nullable": true
+        },
+        "previewUrl": {
+          "type": "string",
+          "nullable": true,
+          "example": "/generated/7497c9129f8a8f35a1c97513.mp4"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "EditVideoListResponseDto": {
+      "type": "object",
+      "properties": {
+        "edits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/EditVideoSummaryDto"
+          }
+        }
+      }
+    },
+    "EditVideoCreateFormDto": {
+      "type": "object",
+      "required": [
+        "video"
+      ],
+      "properties": {
+        "video": {
+          "type": "string",
+          "format": "binary",
+          "description": "The video file, or an http(s) URL to one."
+        },
+        "name": {
+          "type": "string",
+          "description": "Optional; the file name otherwise."
+        }
+      }
+    },
+    "EditVideoCreatedResponseDto": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    },
+    "EditVideoShotDto": {
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "integer",
+          "description": "0-based; the UI and the agent show #index+1."
+        },
+        "startS": {
+          "type": "number"
+        },
+        "endS": {
+          "type": "number"
+        },
+        "frameUrl": {
+          "type": "string",
+          "nullable": true
+        },
+        "videoUrl": {
+          "type": "string",
+          "nullable": true
+        },
+        "overlayText": {
+          "type": "string",
+          "nullable": true
+        }
+      }
+    },
+    "EditVideoMessageDto": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "user",
+            "assistant"
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "activity": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "EditVideoDetailResponseDto": {
+      "type": "object",
+      "properties": {
+        "edit": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "name": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "processing",
+                "ready",
+                "failed"
+              ]
+            },
+            "error": {
+              "type": "string",
+              "nullable": true
+            },
+            "runId": {
+              "type": "string",
+              "format": "uuid",
+              "nullable": true
+            },
+            "conversationId": {
+              "type": "string",
+              "format": "uuid",
+              "nullable": true
+            },
+            "previewUrl": {
+              "type": "string",
+              "nullable": true
+            },
+            "previewAt": {
+              "type": "string",
+              "format": "date-time",
+              "nullable": true
+            },
+            "sourceUrl": {
+              "type": "string",
+              "nullable": true
+            },
+            "aspectRatio": {
+              "type": "string",
+              "nullable": true,
+              "enum": [
+                "9:16",
+                "1:1",
+                "16:9"
+              ]
+            },
+            "durationS": {
+              "type": "number",
+              "nullable": true
+            },
+            "sourceDurationS": {
+              "type": "number",
+              "nullable": true
+            },
+            "hasSpeech": {
+              "type": "boolean"
+            },
+            "undo": {
+              "type": "string",
+              "nullable": true,
+              "description": "What Undo would undo; null when nothing."
+            },
+            "exportUrl": {
+              "type": "string",
+              "nullable": true
+            },
+            "exportedAt": {
+              "type": "string",
+              "format": "date-time",
+              "nullable": true
+            }
+          }
+        },
+        "shots": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/EditVideoShotDto"
+          }
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/EditVideoMessageDto"
+          }
+        }
+      }
+    },
+    "EditVideoRenameRequestDto": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 120
+        }
+      }
+    },
+    "EditVideoChatRequestDto": {
+      "type": "object",
+      "required": [
+        "message"
+      ],
+      "properties": {
+        "message": {
+          "type": "string",
+          "example": "Bỏ cảnh cuối, ẩn chữ có sẵn và thêm chữ \"Sale 50%\" vào cảnh đầu."
+        },
+        "model": {
+          "type": "string",
+          "description": "A Claude model id (the AI Copywriter's list); its default otherwise."
+        }
+      }
+    },
+    "EditVideoActionRequestDto": {
+      "type": "object",
+      "required": [
+        "action"
+      ],
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "undo",
+            "export",
+            "preview"
+          ]
+        }
+      }
+    },
+    "EditVideoActionResponseDto": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string"
+        },
+        "undone": {
+          "type": "string",
+          "description": "undo only: what was undone."
+        },
+        "durationS": {
+          "type": "number",
+          "description": "export only."
+        }
+      }
+    }
+  }
+}
