@@ -72,6 +72,13 @@
           <div class="row"><div class="path empty" id="generated">None</div><button class="x" data-clear="generated" title="Remove">×</button><button class="btn" id="pickGenerated">Choose…</button></div>
         </details>
 
+        <details id="updates">
+          <summary>Updates from GitHub (optional)</summary>
+          <p class="hint">With a GitHub token that can read the app's repository (fine-grained, "Contents: read-only"), this computer gets each new version by itself and hands it to staff computers. Without one, copy a release's files into the releases folder (tray icon › Updates). The token is kept encrypted on this computer.</p>
+          <div class="row"><input type="password" id="githubToken" placeholder="github_pat_…" spellcheck="false" autocomplete="off" /></div>
+          <div class="hint" id="tokenHint"></div>
+        </details>
+
         <div class="status bad" id="hostStatus"></div>
         <div class="actions"><button class="btn" data-go="mode">Back</button><button class="btn primary" id="startHost">Start</button></div>
       </section>
@@ -111,6 +118,7 @@
         $('lan').checked = info.lan;
         $('server').value = info.serverUrl || '';
         $('free').textContent = info.freeGB == null ? '' : `${info.freeGB} GB free on this drive.`;
+        if (info.hasToken) $('tokenHint').textContent = 'A token is kept. Leave this empty to keep it, or paste a new one.';
         if (info.mode) show(info.mode);
       })();
 
@@ -135,6 +143,7 @@
           mode: 'host',
           dataDir: state.dataDir,
           lan: $('lan').checked,
+          githubToken: $('githubToken').value,
           import: { dump: state.dump, accounts: state.accounts, accountsPassword: $('accountsPassword').value, generated: state.generated },
         });
         if (r && r.error) { $('hostStatus').textContent = r.error; $('startHost').disabled = false; }

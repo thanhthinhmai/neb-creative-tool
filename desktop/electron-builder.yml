@@ -1,0 +1,66 @@
+# The desktop installers (npm run desktop:pack; GitHub Actions: .github/workflows/desktop.yml).
+# Before packing: npm run build, npm run desktop:vendor, npm run desktop:build.
+#
+# Not signed (docs/electron-plan.md §3): Windows says "Windows protected your PC"
+# the first time; macOS needs "Open Anyway" in Privacy & Security.
+#
+# No asar: Next, the worker, Postgres, ffmpeg and Claude Code run as separate
+# programs from real files, so the app ships as plain folders under resources/app.
+appId: com.neb.creativetool
+productName: CreativeTool
+copyright: Internal tool, not for distribution
+directories:
+  output: release-build
+  buildResources: desktop/assets
+asar: false
+extraMetadata:
+  main: desktop/dist/main.cjs
+files:
+  - package.json
+  - next.config.ts
+  - desktop/dist/*.cjs
+  - desktop/*.html
+  - desktop/assets/icon.png
+  - .next/**
+  - "!.next/cache{,/**}"
+  - "!.next/dev{,/**}"
+  - "!.next/trace*"
+  - "!.next/diagnostics{,/**}"
+  - "!.next/types{,/**}"
+  - "!.next/node_modules{,/**}" # links into this checkout; after-pack.cjs puts small packages there instead
+  - public/**
+  - "!public/generated{,/**}"
+  - drizzle/**
+  - scripts/proxy-forwarder.mjs
+  - lib/openapi/parts/**
+  # Packages come from dependencies (not devDependencies); electron-builder adds them.
+extraResources:
+  # pg_dump and Real-ESRGAN for this OS (npm run desktop:vendor)
+  - from: desktop/vendor/${platform}-${arch}
+    to: vendor
+afterPack: desktop/after-pack.cjs
+artifactName: CreativeTool-${version}-${os}-${arch}.${ext}
+# Turns on latest.yml for the Windows updater. The address is set at run time
+# (desktop/updates.ts: the team server, or the Host's own releases folder).
+publish:
+  provider: generic
+  url: http://127.0.0.1/api/desktop/updates/
+win:
+  target:
+    - target: nsis
+      arch: x64
+  icon: desktop/assets/icon-1024.png
+nsis:
+  oneClick: true
+  perMachine: false # into the user's AppData: no administrator, updates without a prompt
+  deleteAppDataOnUninstall: false # the data folder (videos, database) stays
+  shortcutName: CreativeTool
+mac:
+  target:
+    - target: dmg
+  icon: desktop/assets/icon-1024.png
+  category: public.app-category.productivity
+  identity: "-" # ad-hoc: runs on Apple silicon; Gatekeeper still asks once
+  hardenedRuntime: false
+dmg:
+  title: CreativeTool ${version}

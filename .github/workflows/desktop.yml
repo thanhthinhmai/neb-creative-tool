@@ -1,0 +1,75 @@
+# Builds the desktop installers (not signed) and puts them on a GitHub release.
+#
+#   git tag desktop-v0.2.0 && git push origin desktop-v0.2.0
+#
+# The tag's number becomes the app's version. Each team server (Host) with an
+# update token copies the release into its releases folder within 4 hours (or
+# at once: tray › Updates › Check for updates); staff computers follow from there.
+# "Run workflow" by hand builds the installers as artifacts only, without a release.
+name: Desktop installers
+
+on:
+  push:
+    tags: ['desktop-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            args: --win --x64
+          - os: macos-latest
+            args: --mac --arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Version from the tag
+        if: startsWith(github.ref, 'refs/tags/desktop-v')
+        shell: bash
+        run: npm version "${GITHUB_REF_NAME#desktop-v}" --no-git-tag-version --allow-same-version
+      - run: npm run build
+      - name: pg_dump and Real-ESRGAN for this system
+        run: npm run desktop:vendor
+      - name: Installer
+        run: npm run desktop:pack -- ${{ matrix.args }}
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.os }}
+          path: |
+            release-build/CreativeTool-*.exe
+            release-build/CreativeTool-*.dmg
+            release-build/latest*.yml
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/desktop-v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la dist
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "CreativeTool ${GITHUB_REF_NAME#desktop-v}" \
+            --notes "Desktop app installers (not signed). Team servers with an update token pick this up by themselves."

@@ -49,7 +49,7 @@ Dữ liệu (APP_DATA_DIR, người dùng chọn ổ):
 | 7 | **Riêng macOS:** khoá bí mật trong Keychain (`safeStorage`) thay DPAPI; đường dẫn Chrome; Real-ESRGAN trên Apple Silicon; quyền hệ thống | 3–4 ngày |
 | 8 | **Kiểm thử trên máy sạch** (Windows và mac): cài đặt; làm trọn một video Social; đăng nhập AI; tắt giữa job; cập nhật bản 1 → 2 còn dữ liệu; Client nối Host | 5 ngày |
 
-Tiến độ: giai đoạn 1 ✅ (f360672), 2 ✅ (609c6b5), 3 ✅ (d1ec834), 4 ✅ (e4bf79b; `npm run desktop:vendor` tải pg_dump + Real-ESRGAN cho OS đang chạy; yt-dlp app tự tải và tự cập nhật; Chrome tự tìm cả bản cài trong AppData), 5 ✅ (màn hình thiết lập Host/Client, nhập dữ liệu bản web, địa chỉ cho nhân sự ở icon khay; member vẫn do owner tạo ở Settings › Users) — chạy thử: `npm run build` rồi `npm run desktop` (hoặc `npm run desktop:dev`). Dữ liệu mặc định ở `%APPDATA%/CreativeTool/data`; `CT_DATA_DIR` để chỉ thư mục khác; log ở `<data>/logs`.
+Tiến độ: giai đoạn 1 ✅ (f360672), 2 ✅ (609c6b5), 3 ✅ (d1ec834), 4 ✅ (e4bf79b; `npm run desktop:vendor` tải pg_dump + Real-ESRGAN cho OS đang chạy; yt-dlp app tự tải và tự cập nhật; Chrome tự tìm cả bản cài trong AppData), 5 ✅ (màn hình thiết lập Host/Client, nhập dữ liệu bản web, địa chỉ cho nhân sự ở icon khay; member vẫn do owner tạo ở Settings › Users), 6 ✅ (bộ cài Windows chưa ký + DMG mac ký ad-hoc, GitHub Actions, máy chủ phát bản mới cho máy trạm, Windows tự cập nhật — xem §6) — chạy thử: `npm run build` rồi `npm run desktop` (hoặc `npm run desktop:dev`). Dữ liệu mặc định ở `%APPDATA%/CreativeTool/data`; `CT_DATA_DIR` để chỉ thư mục khác; log ở `<data>/logs`.
 
 **Tổng cộng khoảng 5–6 tuần.** Phần bản quyền / bán (license key, Lemon Squeezy hoặc Paddle, ký số) để sau, khi nào quyết định bán thì thêm khoảng 2 tuần.
 
@@ -71,3 +71,26 @@ Tiến độ: giai đoạn 1 ✅ (f360672), 2 ✅ (609c6b5), 3 ✅ (d1ec834), 4 
 
 - Mỗi giai đoạn làm trên nhánh `electron`. Bản web/VPS hiện tại phải chạy y nguyên sau mỗi bước.
 - Không thêm logic riêng cho desktop vào giữa code nghiệp vụ. Khác biệt chỉ nằm ở biến môi trường và thư mục `desktop/`.
+
+## 6. Phát hành bản mới
+
+1. **Tạo bản:** chạy `git tag desktop-v0.2.0` rồi `git push origin desktop-v0.2.0`.
+   - GitHub Actions (`.github/workflows/desktop.yml`) build bộ cài Windows (`.exe` + `latest.yml`) và mac Apple silicon (`.dmg`), rồi đưa lên một GitHub Release.
+   - Số trong tag thành số phiên bản của app.
+2. **Máy chủ nhận bản mới:**
+   - Có GitHub token: máy chủ tự chép bản mới nhất vào `<data>/releases`, 4 giờ một lần, hoặc ngay khi bấm icon khay › Updates › Check for updates.
+     - Token nhập ở màn hình thiết lập, mục *Updates from GitHub*.
+     - Dùng loại fine-grained, chỉ cấp quyền *Contents: read-only* trên repo này.
+   - Không có token: tải các file của Release về rồi chép vào thư mục đó (icon khay › Updates › Releases folder). Với Windows phải chép cả `latest.yml`.
+3. **Cập nhật:**
+   - Máy chủ và máy trạm Windows tự tải bản mới qua máy chủ, rồi cài khi thoát app hoặc khi bấm *Restart to update*. Nếu đang có job tốn tiền, app vẫn hỏi trước khi thoát.
+   - Mac: app báo có bản mới và tải DMG. Nhân sự kéo bản mới đè lên bản cũ; dữ liệu giữ nguyên.
+4. **Cài lần đầu cho nhân sự:** mở `http://<máy chủ>:3210/desktop` trong trình duyệt và đăng nhập. Icon khay của máy chủ có mục *Copy download page for staff*.
+5. **Build thử trên máy:** chạy `npm run build`, rồi `npm run desktop:vendor`, rồi `npm run desktop:pack`.
+   - Bộ cài nằm trong `release-build/`.
+   - Windows cài vào `%LOCALAPPDATA%\Programs\creative-tool`. Gỡ cài đặt không xoá dữ liệu.
+
+Ghi chú kỹ thuật:
+- Không dùng asar: Next, worker, Postgres, ffmpeg và Claude Code đều chạy từ file thật.
+- Turbopack tạo các link `.next/node_modules/<tên>-<mã>`. `desktop/after-pack.cjs` thay chúng bằng các gói nhỏ trỏ sang `node_modules` của app.
+- Bộ cài Windows nặng khoảng 440 MB; riêng Claude Code chiếm 249 MB.

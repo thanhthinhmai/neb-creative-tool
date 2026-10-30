@@ -21,11 +21,13 @@
  * be making a video. "Quit" in the tray asks first when the worker is busy, then
  * stops the worker, Next and Postgres.
  *
+ * New versions: desktop/updates.ts (GitHub Releases → the Host's releases folder → staff).
+ *
  * Only the start-up lives here; the app is the same code as the web/VPS install.
  * Everything that differs is environment: DATABASE_URL, APP_DATA_DIR,
  * APP_RESOURCES_DIR, APP_ENV_FILE, PG_BIN, BACKUP_DIR (lib/paths.ts).
  */
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, safeStorage, shell, Tray } from 'electron';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, statfsSync, statSync, writeFileSync, type WriteStream } from 'node:fs';
 import net from 'node:net';
@@ -34,9 +36,13 @@ import path from 'node:path';
 import { parseEnv } from 'node:util';
 import pg from 'pg';
 import { startEmbeddedDb, type EmbeddedDb } from '../lib/db/embedded';
+import { checkForUpdates, initUpdates, installUpdate, mirrorGitHub, onRestartForUpdate, updateReady } from './updates';
 
 const DEV = process.argv.includes('--dev');
 const FIRST_PORT = 3210;
+/** Where GitHub Actions puts the installers (desktop/updates.ts). */
+const RELEASES_REPO = process.env.CT_RELEASES_REPO?.trim() || 'thanhthinhmai/neb-creative-tool';
+const UPDATE_EVERY_MS = 4 * 60 * 60_000;
 
 // Before anything reads it: the folder name of the app's own settings (window, cookies).
 app.setName('CreativeTool');
@@ -58,6 +64,8 @@ interface DesktopConfig {
   lan?: boolean;
   /** Client: the server's address. */
   serverUrl?: string;
+  /** Host: a GitHub token that can read the releases, encrypted with safeStorage (DPAPI / Keychain). */
+  githubToken?: string;
   trayHintShown?: boolean;
 }
 const configFile = () => path.join(app.getPath('userData'), 'desktop.json');
@@ -73,6 +81,21 @@ function readConfig(): DesktopConfig {
 function writeConfig(patch: Partial<DesktopConfig>) {
   mkdirSync(path.dirname(configFile()), { recursive: true });
   writeFileSync(configFile(), JSON.stringify({ ...readConfig(), ...patch }, null, 2));
+}
+
+function githubToken(): string | null {
+  const enc = readConfig().githubToken;
+  if (!enc || !safeStorage.isEncryptionAvailable()) return null;
+  try {
+    return safeStorage.decryptString(Buffer.from(enc, 'base64'));
+  } catch {
+    return null;
+  }
+}
+
+function saveGithubToken(token: string) {
+  if (!safeStorage.isEncryptionAvailable()) throw new Error('This computer cannot keep the token encrypted.');
+  writeConfig({ githubToken: safeStorage.encryptString(token).toString('base64') });
 }
 
 const defaultDataDir = () => path.join(app.getPath('userData'), 'data');
@@ -399,7 +422,7 @@ function freeGB(dir: string): number | null {
   }
 }
 
-type SetupChoice = { mode: 'host'; dataDir: string; lan: boolean; import?: ImportChoice } | { mode: 'client'; serverUrl: string };
+type SetupChoice = { mode: 'host'; dataDir: string; lan: boolean; githubToken?: string; import?: ImportChoice } | { mode: 'client'; serverUrl: string };
 
 /** The setup window; resolves with what was chosen (closing it quits). */
 function runSetup(): Promise<SetupChoice> {
@@ -420,6 +443,7 @@ function runSetup(): Promise<SetupChoice> {
       dataDir: cfg.dataDir ?? defaultDataDir(),
       lan: cfg.lan ?? true,
       serverUrl: cfg.serverUrl ?? '',
+      hasToken: Boolean(cfg.githubToken),
       freeGB: freeGB(dir || cfg.dataDir || defaultDataDir()),
     }));
     ipcMain.handle('setup:folder', async (_e, current?: string) => {
@@ -527,18 +551,23 @@ async function changeSetup() {
   await quit();
 }
 
+let trayStaff: string[] = [];
+
 function buildTray(staff: string[]) {
-  tray = new Tray(icon().resize({ width: 16, height: 16 }));
-  tray.setToolTip('CreativeTool');
-  tray.on('click', showWindow);
-  const items: Electron.MenuItemConstructorOptions[] = [
-    { label: 'Open CreativeTool', click: showWindow },
-    { label: 'Open in browser', click: () => void shell.openExternal(url) },
-  ];
+  trayStaff = staff;
+  if (!tray) {
+    tray = new Tray(icon().resize({ width: 16, height: 16 }));
+    tray.setToolTip('CreativeTool');
+    tray.on('click', showWindow);
+  }
+  const items: Electron.MenuItemConstructorOptions[] = [];
+  const next = updateReady();
+  if (next) items.push({ label: `Restart to update to ${next}`, click: () => restartToUpdate() }, { type: 'separator' });
+  items.push({ label: 'Open CreativeTool', click: showWindow }, { label: 'Open in browser', click: () => void shell.openExternal(url) });
   if (db) {
-    if (staff.length) {
-      items.push({ label: `Copy address for staff (${staff[0]})`, click: () => clipboard.writeText(staff[0]) });
-      for (const other of staff.slice(1)) items.push({ label: `   or ${other}`, click: () => clipboard.writeText(other) });
+    if (trayStaff.length) {
+      items.push({ label: `Copy address for staff (${trayStaff[0]})`, click: () => clipboard.writeText(trayStaff[0]) });
+      for (const other of trayStaff.slice(1)) items.push({ label: `   or ${other}`, click: () => clipboard.writeText(other) });
     }
     items.push(
       { type: 'separator' },
@@ -546,8 +575,59 @@ function buildTray(staff: string[]) {
       { label: 'Logs', click: () => void shell.openPath(path.join(DATA, 'logs')) },
     );
   }
+  const updates: Electron.MenuItemConstructorOptions[] = [
+    { label: `Version ${app.getVersion()}`, enabled: false },
+    { label: 'Check for updates', click: () => void updateNow(true) },
+  ];
+  if (db) {
+    updates.push({ label: 'Releases folder', click: () => void shell.openPath(releasesFolder()) });
+    if (trayStaff.length) updates.push({ label: 'Copy download page for staff', click: () => clipboard.writeText(`${trayStaff[0]}/desktop`) });
+  }
+  items.push({ type: 'separator' }, { label: 'Updates', submenu: updates });
   items.push({ type: 'separator' }, { label: 'Change setup…', click: () => void changeSetup() }, { label: 'Quit', click: () => void quit() });
   tray.setContextMenu(Menu.buildFromTemplate(items));
+}
+
+const releasesFolder = () => {
+  const dir = path.join(DATA, 'releases');
+  mkdirSync(dir, { recursive: true });
+  return dir;
+};
+
+function restartToUpdate() {
+  restartForUpdate = true;
+  void quit().finally(() => {
+    restartForUpdate = false; // "Cancel" at the busy question
+  });
+}
+
+let updateTimer: NodeJS.Timeout | null = null;
+let mirrorError = '';
+
+/** The Host first copies the newest GitHub release into its folder, then every app checks its source. */
+async function updateNow(manual: boolean) {
+  const token = db ? githubToken() : null;
+  if (token) {
+    try {
+      const tag = await mirrorGitHub(RELEASES_REPO, token, releasesFolder(), (l) => log('desktop', l));
+      log('desktop', `update: releases folder has ${tag}`);
+      mirrorError = '';
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg !== mirrorError) log('desktop', `update: GitHub copy failed: ${msg}`);
+      mirrorError = msg;
+      if (manual) void dialog.showMessageBox({ type: 'warning', title: 'CreativeTool', message: 'Could not get the new version from GitHub.', detail: msg });
+    }
+  }
+  await checkForUpdates(manual);
+}
+
+function startUpdates(source: Parameters<typeof initUpdates>[0]['source']) {
+  initUpdates({ source, log: (l) => log('desktop', l), window: () => win, changed: () => buildTray(trayStaff) });
+  onRestartForUpdate(restartToUpdate);
+  if (updateTimer) return;
+  setTimeout(() => void updateNow(false), 30_000);
+  updateTimer = setInterval(() => void updateNow(false), UPDATE_EVERY_MS);
 }
 
 async function startHost(importChoice: ImportChoice = {}) {
@@ -575,6 +655,7 @@ async function startHost(importChoice: ImportChoice = {}) {
   if (staff.length) log('desktop', `staff address: ${staff.join(', ')}`);
   buildTray(staff);
   showWindow();
+  startUpdates({ kind: 'host', dir: path.join(DATA, 'releases') });
 }
 
 async function startClient() {
@@ -607,6 +688,7 @@ async function startClient() {
   url = server;
   buildTray([]);
   showWindow();
+  startUpdates({ kind: 'client', server });
 }
 
 async function start() {
@@ -618,6 +700,13 @@ async function start() {
     const choice = await runSetup();
     if (choice.mode === 'host') {
       writeConfig({ mode: 'host', dataDir: choice.dataDir === defaultDataDir() ? undefined : choice.dataDir, lan: choice.lan });
+      if (choice.githubToken?.trim()) {
+        try {
+          saveGithubToken(choice.githubToken.trim());
+        } catch (e) {
+          log('desktop', `update token not kept: ${e instanceof Error ? e.message : e}`);
+        }
+      }
       importChoice = choice.import ?? {};
     } else writeConfig({ mode: 'client', serverUrl: choice.serverUrl });
     cfg = readConfig();
@@ -692,6 +781,7 @@ async function stopAll(workerWaitMs = 15_000) {
 
 let quitStarted = false;
 let relaunch = false;
+let restartForUpdate = false;
 async function quit() {
   if (quitStarted) return;
   let workerWaitMs = 15_000;
@@ -718,6 +808,7 @@ async function quit() {
   quitStarted = true;
   tray?.setToolTip('CreativeTool: quitting');
   await stopAll(workerWaitMs);
+  if (installUpdate(relaunch || restartForUpdate)) return;
   if (relaunch) app.relaunch();
   app.exit(0);
 }

@@ -69,3 +69,9 @@ export function toolsDir(): string {
   if (data) return path.join(data, 'tools');
   return path.join(path.dirname(profilesRoot()), 'tools');
 }
+
+/** Desktop installers this server hands out to staff (/desktop, /api/desktop/updates): <data>/releases, else <project>/releases. */
+export function releasesDir(): string {
+  const data = dataDir();
+  return data ? path.join(data, 'releases') : path.join(process.cwd(), 'releases');
+}

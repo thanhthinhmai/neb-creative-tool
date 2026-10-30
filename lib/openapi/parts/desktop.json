@@ -1,0 +1,83 @@
+{
+  "tags": [
+    {
+      "name": "Desktop",
+      "description": "The desktop app's installers this server hands out (the releases folder: <APP_DATA_DIR>/releases, else <project>/releases). The /desktop page lists them; the Windows app's auto-updater reads latest.yml and the installer here with the signed-in user's session."
+    }
+  ],
+  "paths": {
+    "/api/desktop/updates": {
+      "get": {
+        "summary": "The newest desktop installer per system",
+        "operationId": "Desktop_releases",
+        "tags": ["Desktop"],
+        "security": [{ "session": [] }, { "token": [] }],
+        "description": "One entry per system and processor (win-x64, mac-arm64, …), newest version first. Empty when the folder holds no installer.",
+        "responses": {
+          "200": {
+            "description": "The installers.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DesktopReleasesDto" } } }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponseDto" } } }
+          }
+        }
+      }
+    },
+    "/api/desktop/updates/{file}": {
+      "get": {
+        "summary": "Download an installer or the updater's latest.yml",
+        "operationId": "Desktop_releaseFile",
+        "tags": ["Desktop"],
+        "security": [{ "session": [] }, { "token": [] }],
+        "description": "latest.yml, latest-mac.yml, or a CreativeTool-<version>-<os>-<arch>.exe / .dmg / .zip / .blockmap from the releases folder. HEAD works too.",
+        "parameters": [
+          {
+            "name": "file",
+            "in": "path",
+            "required": true,
+            "description": "A file name, e.g. CreativeTool-0.2.0-win-x64.exe or latest.yml.",
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file.",
+            "content": {
+              "application/octet-stream": { "schema": { "type": "string", "format": "binary" } },
+              "text/yaml": { "schema": { "type": "string" } }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponseDto" } } }
+          },
+          "404": { "description": "No such file (or a name the route never serves)." }
+        }
+      }
+    }
+  },
+  "schemas": {
+    "DesktopReleasesDto": {
+      "type": "object",
+      "required": ["releases"],
+      "properties": {
+        "releases": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "version", "os", "arch", "size"],
+            "properties": {
+              "name": { "type": "string", "example": "CreativeTool-0.2.0-win-x64.exe" },
+              "version": { "type": "string", "example": "0.2.0" },
+              "os": { "type": "string", "enum": ["win", "mac"] },
+              "arch": { "type": "string", "example": "x64" },
+              "size": { "type": "integer", "description": "Bytes." }
+            }
+          }
+        }
+      }
+    }
+  }
+}
