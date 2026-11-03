@@ -295,7 +295,13 @@ export function Menu({
   const [open, setOpen] = useState(false);
   const [focus, setFocus] = useState(-1);
   const box = useRef<HTMLDivElement>(null);
-  const list = items.filter(Boolean) as (MenuItem | 'divider')[];
+  // A divider only between items: none first, last, or twice in a row.
+  const list: (MenuItem | 'divider')[] = [];
+  for (const it of items.filter(Boolean) as (MenuItem | 'divider')[]) {
+    if (it === 'divider' && (!list.length || list[list.length - 1] === 'divider')) continue;
+    list.push(it);
+  }
+  if (list[list.length - 1] === 'divider') list.pop();
   const actionable = list.map((it, i) => (it !== 'divider' && !it.disabled ? i : -1)).filter((i) => i >= 0);
 
   useEffect(() => {

@@ -592,7 +592,7 @@
     "/api/accounts/{service}": {
       "post": {
         "summary": "Connect, check, close, sign out, add or remove a browser account",
-        "description": "One action on one browser account. connect: opens its Chrome (launched if needed, through its proxy when it has one) on the sign-in page — Google sign-in for Flow, chatgpt.com/auth/login for ChatGPT — and brings it to the front. check: re-reads its status only. close: closes its Chrome (the login stays in the profile) and waits 0.8 s for the port to be freed. disconnect: clears every cookie of its Chrome profile, records it as signed out in accounts.json and flags it \"needs sign-in\" (\"Signed out on the Accounts page.\"). add: takes the next free slot (2–5) of the path's service, records it in accounts.json as not signed in, and opens it on the sign-in page; the status returned is the new account's. remove: takes an added account off accounts.json and deletes its health record and proxy assignment; its Chrome profile stays on disk. Except for remove, the answer is the account's status after the action (same check as GET /api/accounts). Owner only.",
+        "description": "One action on one browser account. connect: opens its Chrome (launched if needed, through its proxy when it has one) on the sign-in page — Google sign-in for Flow, chatgpt.com/auth/login for ChatGPT — and brings it to the front. check: re-reads its status only. close: closes its Chrome (the login stays in the profile) and waits 0.8 s for the port to be freed. disconnect: clears every cookie of its Chrome profile, records it as signed out in accounts.json and flags it \"needs sign-in\" (\"Signed out on the Accounts page.\"). add: takes the first slot back when it was removed, else the next free slot (2–5) of the path's service; records it in accounts.json as not signed in, and opens it on the sign-in page; the status returned is the new account's. remove: takes the account off the list and deletes its health record and proxy assignment; its Chrome profile stays on disk. An added account is deleted from accounts.json; the first one is kept there marked removed, so the list leaves it out until the next add. Refused while its Chrome is open (close it first). Except for remove, the answer is the account's status after the action (same check as GET /api/accounts). Owner only.",
         "operationId": "Accounts_action",
         "tags": [
           "Accounts"
@@ -679,7 +679,7 @@
             }
           },
           "500": {
-            "description": "The action threw, with its message — e.g. add when 5 accounts exist (\"At most 5 accounts per service.\"), remove on the first account (\"The first account of a service cannot be removed; sign out instead.\"), Chrome failing to start, or disconnect on a closed Chrome.",
+            "description": "The action threw, with its message — e.g. add when 5 accounts exist (\"At most 5 accounts per service.\"), remove while its Chrome is open (\"Close its browser first.\"), Chrome failing to start, or disconnect on a closed Chrome.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2706,7 +2706,7 @@
       "properties": {
         "action": {
           "type": "string",
-          "description": "connect: open its Chrome on the service's sign-in page and bring it to the front; check: re-read whether it is signed in; close: close its Chrome (the login stays in the profile); disconnect: clear its cookies (signs it out) and flag it as needing sign-in; add: add the next free account of this service and open it to sign in; remove: take an added account off the list (its profile stays on disk)",
+          "description": "connect: open its Chrome on the service's sign-in page and bring it to the front; check: re-read whether it is signed in; close: close its Chrome (the login stays in the profile); disconnect: clear its cookies (signs it out) and flag it as needing sign-in; add: add the next free account of this service and open it to sign in; remove: take the account off the list (its profile stays on disk; refused while its Chrome is open)",
           "example": "check",
           "enum": [
             "connect",

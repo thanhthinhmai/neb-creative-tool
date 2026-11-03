@@ -43,6 +43,8 @@ interface Known {
   checkedAt: number;
   credits?: Credits | null;
   blocked?: Blocked | null;
+  /** The first account taken off the list (added ones are deleted instead). */
+  removed?: boolean;
 }
 
 const file = () => path.join(path.dirname(profileDir('flow')), 'accounts.json');
@@ -103,15 +105,16 @@ export async function knownSignedIn(account: BrowserAccount): Promise<boolean | 
   return (await readAll())[account]?.signedIn ?? null;
 }
 
-/** A service's accounts, the first one first: "flow", then every "flow-N" added. */
+/** A service's accounts, the first one first: "flow" (unless removed), then every "flow-N" added. */
 export async function accountsOf(service: BrowserService): Promise<BrowserAccount[]> {
   const all = await readAll();
+  const first = all[service]?.removed ? [] : [service];
   const extra = (Object.keys(all) as BrowserAccount[])
     .map((k) => ({ k, p: parseAccount(k) }))
     .filter((x) => x.p?.service === service && x.p.slot > 1)
     .sort((a, b) => a.p!.slot - b.p!.slot)
     .map((x) => x.k);
-  return [service, ...extra];
+  return [...first, ...extra];
 }
 
 /** Every account of every service, as known. */
@@ -120,8 +123,12 @@ export async function knownAccounts(service: BrowserService): Promise<{ account:
   return (await accountsOf(service)).map((account) => ({ account, known: all[account] ?? null }));
 }
 
-/** Add another account to a service: the next free slot, not signed in yet. */
+/** Add another account to a service: the first slot when it was removed, else the next free one; not signed in yet. */
 export async function addAccount(service: BrowserService): Promise<BrowserAccount> {
+  if ((await readAll())[service]?.removed) {
+    await update(service, () => ({ signedIn: false, email: null, checkedAt: Date.now() }));
+    return service;
+  }
   const taken = new Set((await accountsOf(service)).map((a) => parseAccount(a)!.slot));
   let slot = 2;
   while (taken.has(slot)) slot++;
@@ -131,11 +138,16 @@ export async function addAccount(service: BrowserService): Promise<BrowserAccoun
   return account;
 }
 
-/** Take an added account off the list. Its profile stays on disk (adding it again finds the login). */
+/**
+ * Take an account off the list. Its profile stays on disk (adding it again
+ * finds the login). The first one ("flow") is kept as removed: the list leaves
+ * it out and the next "Add account" takes that slot again.
+ */
 export async function removeAccount(account: BrowserAccount): Promise<void> {
-  if ((parseAccount(account)?.slot ?? 1) <= 1) throw new Error('The first account of a service cannot be removed; sign out instead.');
+  if (await chromeIsUp(account)) throw new Error('Close its browser first.');
   const all = await readAll();
-  delete all[account];
+  if ((parseAccount(account)?.slot ?? 1) <= 1) all[account] = { signedIn: false, email: null, checkedAt: Date.now(), removed: true };
+  else delete all[account];
   await writeAll(all);
 }
 

@@ -12,7 +12,7 @@ import { accountStatus, closeChrome, connectAccount, disconnectAccount } from '@
  *   close       close its Chrome (the login is kept)
  *   disconnect  sign out: clear its cookies
  *   add         another account of this service ("flow" → "flow-2"…), opened to sign in
- *   remove      take an added account off the list (its profile stays on disk)
+ *   remove      take the account off the list (its profile stays on disk; the first one is marked removed)
  * Each answers with the account's status afterwards (add: the new account's).
  */
 export async function POST(req: Request, ctx: { params: Promise<{ service: string }> }) {

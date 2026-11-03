@@ -373,9 +373,10 @@ export function AccountsPage({ initialTab = 'plans' }: { initialTab?: AccountsTa
           !a.signedIn && { label: doing === 'check' ? 'Checking…' : 'Check now', disabled: Boolean(doing), onSelect: () => void act(a.service, 'check') },
           a.running && { label: doing === 'close' ? 'Closing…' : 'Close browser', disabled: Boolean(doing), onSelect: () => void act(a.service, 'close') },
           // Signed in with the window closed ("Window closed") can sign out too: the window opens for it and closes again.
-          (a.signedIn || a.remembered || a.slot > 1) && (!a.signedIn || a.running) && 'divider',
+          'divider',
           (a.signedIn || a.remembered) && { label: doing === 'disconnect' ? 'Signing out…' : 'Sign out', danger: true, disabled: Boolean(doing), onSelect: () => void signOut(a) },
-          a.slot > 1 && { label: 'Remove', danger: true, disabled: Boolean(doing), onSelect: () => void removeAccount(a) },
+          // Added accounts can always go; the first one once it holds no sign-in (Sign out first).
+          (a.slot > 1 || (!a.signedIn && !a.remembered)) && { label: 'Remove', danger: true, disabled: Boolean(doing), onSelect: () => void removeAccount(a) },
         ]}
       >
         {isWaiting && <Waiting>Waiting for you to sign in in the Chrome window that just opened…</Waiting>}
