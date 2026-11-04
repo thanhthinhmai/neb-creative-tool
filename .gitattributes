@@ -1,0 +1,2 @@
+# Shell scripts run on Linux (deploy/license/install.sh): never CRLF.
+*.sh text eol=lf

@@ -37,7 +37,21 @@ import { parseEnv } from 'node:util';
 import pg from 'pg';
 import { keychainGet, keychainSet } from '../lib/accounts/keychain';
 import { startEmbeddedDb, type EmbeddedDb } from '../lib/db/embedded';
-import { checkForUpdates, initUpdates, installUpdate, mirrorGitHub, onRestartForUpdate, updateReady } from './updates';
+import { checkForUpdates, initUpdates, installUpdate, mirrorGitHub, mirrorLicensed, onRestartForUpdate, updateReady } from './updates';
+import {
+  activate,
+  currentLease,
+  deviceId,
+  graceDaysLeft,
+  initLicense,
+  keepRenewing,
+  LEASE_DAYS_OFFLINE,
+  licenseRequired,
+  licenseServer,
+  licenseState,
+  renew,
+  type LicenseStore,
+} from './license';
 
 const DEV = process.argv.includes('--dev');
 const FIRST_PORT = 3210;
@@ -63,7 +77,9 @@ const vendor = app.isPackaged ? path.join(process.resourcesPath, 'vendor') : pat
 
 // ---------------------------------------------------------------- data folder
 
-interface DesktopConfig {
+interface DesktopConfig extends LicenseStore {
+  /** The license key (desktop/license.ts), kept like githubToken. */
+  licenseKey?: string;
   mode?: 'host' | 'client';
   dataDir?: string;
   /** Host: staff computers may connect (Next on every network, fixed port). */
@@ -90,12 +106,14 @@ function writeConfig(patch: Partial<DesktopConfig>) {
 }
 
 const TOKEN_SERVICE = 'CreativeTool update token';
+const LICENSE_SERVICE = 'CreativeTool license';
 
-function githubToken(): string | null {
-  const enc = readConfig().githubToken;
+/** A secret in desktop.json: encrypted with safeStorage (Windows DPAPI), or "keychain" (macOS Keychain). */
+function readSecret(field: 'githubToken' | 'licenseKey', service: string, account: string): string | null {
+  const enc = readConfig()[field];
   if (enc === 'keychain') {
     try {
-      return keychainGet(TOKEN_SERVICE, 'github');
+      return keychainGet(service, account);
     } catch {
       return null;
     }
@@ -108,14 +126,17 @@ function githubToken(): string | null {
   }
 }
 
-function saveGithubToken(token: string) {
+function saveSecret(field: 'githubToken' | 'licenseKey', service: string, account: string, value: string) {
   if (process.platform === 'darwin') {
-    keychainSet(TOKEN_SERVICE, 'github', token);
-    return writeConfig({ githubToken: 'keychain' });
+    keychainSet(service, account, value);
+    return writeConfig({ [field]: 'keychain' });
   }
-  if (!safeStorage.isEncryptionAvailable()) throw new Error('This computer cannot keep the token encrypted.');
-  writeConfig({ githubToken: safeStorage.encryptString(token).toString('base64') });
+  if (!safeStorage.isEncryptionAvailable()) throw new Error('This computer cannot keep it encrypted.');
+  writeConfig({ [field]: safeStorage.encryptString(value).toString('base64') });
 }
+
+const githubToken = () => readSecret('githubToken', TOKEN_SERVICE, 'github');
+const saveGithubToken = (token: string) => saveSecret('githubToken', TOKEN_SERVICE, 'github', token);
 
 const defaultDataDir = () => path.join(app.getPath('userData'), 'data');
 
@@ -130,20 +151,23 @@ function dataDir(): string {
 
 const logs = new Map<string, WriteStream>();
 
-/** <data>/logs/<name>.log, renamed to .1 at start when over 10 MB. */
+/**
+ * <data>/logs/<name>.log, renamed to .1 at start when over 10 MB. Before the
+ * data folder is known (the license check, the setup): <userData>/logs.
+ */
 function logTo(name: string): WriteStream {
-  let s = logs.get(name);
-  if (s) return s;
-  const dir = path.join(DATA, 'logs');
-  mkdirSync(dir, { recursive: true });
+  const dir = path.join(DATA || app.getPath('userData'), 'logs');
   const file = path.join(dir, `${name}.log`);
+  let s = logs.get(file);
+  if (s) return s;
+  mkdirSync(dir, { recursive: true });
   try {
     if (statSync(file).size > 10 * 1024 * 1024) renameSync(file, `${file}.1`);
   } catch {
     /* no log yet */
   }
   s = createWriteStream(file, { flags: 'a' });
-  logs.set(name, s);
+  logs.set(file, s);
   return s;
 }
 
@@ -200,6 +224,8 @@ function childEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
     BACKUP_DIR: path.join(DATA, 'backup'),
     ...(bin ? { PG_BIN: bin } : {}),
     ...upscaler(),
+    // Next checks the license too (lib/license/gate.ts).
+    ...(licenseRequired() ? { CT_LICENSE_GATE: gateFile() } : {}),
     ...extra,
   };
 }
@@ -314,9 +340,18 @@ function freePort(from: number): Promise<number> {
       if (p > from + 50) return reject(new Error(`No free port from ${from}.`));
       const srv = net.createServer();
       srv.once('error', () => tryPort(p + 1));
-      srv.once('listening', () => srv.close(() => resolve(p)));
+      srv.once('listening', () => srv.close(() => free(p, '0.0.0.0').then((ok) => (ok ? resolve(p) : tryPort(p + 1)))));
       srv.listen(p, '127.0.0.1');
     };
+    // Windows lets 127.0.0.1:<port> be taken while another program listens on 0.0.0.0:<port>
+    // (another CreativeTool with staff access): that one would get the requests.
+    const free = (p: number, host: string) =>
+      new Promise<boolean>((done) => {
+        const srv = net.createServer();
+        srv.once('error', () => done(false));
+        srv.once('listening', () => srv.close(() => done(true)));
+        srv.listen(p, host);
+      });
     tryPort(from);
   });
 }
@@ -463,6 +498,7 @@ function runSetup(): Promise<SetupChoice> {
       lan: cfg.lan ?? true,
       serverUrl: cfg.serverUrl ?? '',
       hasToken: Boolean(cfg.githubToken),
+      licensed: licenseRequired(),
       freeGB: freeGB(dir || cfg.dataDir || defaultDataDir()),
     }));
     ipcMain.handle('setup:folder', async (_e, current?: string) => {
@@ -497,7 +533,7 @@ function runSetup(): Promise<SetupChoice> {
 function startWorker() {
   const c = run('worker', [path.join(dist, 'worker.cjs')], { ipc: true });
   void c.exited.then((code) => {
-    if (quitting) return;
+    if (quitting || locked) return;
     const now = Date.now();
     restarts = [...restarts.filter((t) => now - t < 60_000), now];
     if (restarts.length > 3) {
@@ -523,6 +559,7 @@ async function waitForApp(timeoutMs: number) {
 }
 
 function showWindow() {
+  if (locked) return showLockWindow(licenseState().reason ?? 'The license stopped.');
   if (!win) {
     win = new BrowserWindow({ width: 1440, height: 900, minWidth: 1024, minHeight: 640, show: false, icon: icon(), title: 'CreativeTool', autoHideMenuBar: true });
     win.once('ready-to-show', () => {
@@ -587,6 +624,10 @@ function buildTray(staff: string[]) {
   const items: Electron.MenuItemConstructorOptions[] = [];
   const next = updateReady();
   if (next) items.push({ label: `Restart to update to ${next}`, click: () => restartToUpdate() }, { type: 'separator' });
+  if (licenseRequired()) {
+    const s = licenseState();
+    items.push({ label: locked ? 'Locked: enter a license key…' : s.ok ? `License: ${s.label}…` : 'License…', click: () => void manageLicense() }, { type: 'separator' });
+  }
   items.push({ label: 'Open CreativeTool', click: showWindow }, { label: 'Open in browser', click: () => void shell.openExternal(url) });
   if (db) {
     if (trayStaff.length) {
@@ -632,25 +673,31 @@ let mirrorError = '';
 /** The copy from GitHub under way: one at a time (two would write the same files). */
 let mirroring: Promise<void> | null = null;
 
-async function mirror(token: string) {
+async function mirror(source: { lease: string } | { token: string }) {
   try {
-    const tag = await mirrorGitHub(RELEASES_REPO, token, releasesFolder(), (l) => log('desktop', l));
+    const say = (l: string) => log('desktop', l);
+    const tag =
+      'lease' in source ? await mirrorLicensed(licenseServer(), source.lease, releasesFolder(), say) : await mirrorGitHub(RELEASES_REPO, source.token, releasesFolder(), say);
     log('desktop', `update: releases folder has ${tag}`);
     mirrorError = '';
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    if (msg !== mirrorError) log('desktop', `update: GitHub copy failed: ${msg}`);
+    if (msg !== mirrorError) log('desktop', `update: copy of the new version failed: ${msg}`);
     mirrorError = msg;
   }
 }
 
 async function updateNow(manual: boolean) {
-  const token = db ? githubToken() : null;
-  if (token) {
-    if (manual && mirroring) info('Getting the new version from GitHub.', 'It is already downloading. You are told when it is ready to install.');
-    mirroring ??= mirror(token).finally(() => (mirroring = null));
+  // Licensed builds: new versions through the license server, with the lease; else GitHub with the owner's token.
+  const lease = db && licenseRequired() && !locked ? currentLease() : null;
+  const token = db && !licenseRequired() ? githubToken() : null;
+  const source = lease ? { lease } : token ? { token } : null;
+  if (source) {
+    const from = lease ? 'the license server' : 'GitHub';
+    if (manual && mirroring) info(`Getting the new version from ${from}.`, 'It is already downloading. You are told when it is ready to install.');
+    mirroring ??= mirror(source).finally(() => (mirroring = null));
     await mirroring;
-    if (manual && mirrorError) void dialog.showMessageBox({ type: 'warning', title: 'CreativeTool', message: 'Could not get the new version from GitHub.', detail: mirrorError });
+    if (manual && mirrorError) void dialog.showMessageBox({ type: 'warning', title: 'CreativeTool', message: `Could not get the new version from ${from}.`, detail: mirrorError });
   }
   await checkForUpdates(manual);
 }
@@ -665,6 +712,186 @@ function startUpdates(source: Parameters<typeof initUpdates>[0]['source']) {
   updateTimer = setInterval(() => void updateNow(false), UPDATE_EVERY_MS);
 }
 
+// ---------------------------------------------------------------- license
+
+const gateFile = () => path.join(DATA, 'license-gate.json');
+/** The license stopped while the app ran: the window is hidden, nothing new starts. */
+let locked = false;
+let licenseWin: BrowserWindow | null = null;
+type LicenseMode = 'needed' | 'grace' | 'locked' | 'manage';
+type LicenseOutcome = 'activated' | 'later' | 'closed';
+let licenseAsk: { mode: LicenseMode; reason?: string; working: boolean; resolve: (o: LicenseOutcome) => void } | null = null;
+
+function setupLicense() {
+  initLicense({
+    read: () => readConfig(),
+    write: (patch) => writeConfig(patch),
+    getKey: () => readSecret('licenseKey', LICENSE_SERVICE, 'key'),
+    setKey: (key) => (key ? saveSecret('licenseKey', LICENSE_SERVICE, 'key', key) : writeConfig({ licenseKey: undefined })),
+    version: app.getVersion(),
+    log: (l) => log('desktop', l),
+    testing: !app.isPackaged,
+  });
+  const finish = (o: LicenseOutcome) => {
+    const ask = licenseAsk;
+    licenseAsk = null;
+    const w = licenseWin;
+    licenseWin = null;
+    if (w && !w.isDestroyed()) w.close();
+    ask?.resolve(o);
+  };
+  ipcMain.handle('license:info', () => ({
+    mode: licenseAsk?.mode ?? 'needed',
+    reason: licenseAsk?.reason ?? null,
+    canLater: licenseAsk?.mode === 'grace' || licenseAsk?.mode === 'manage',
+    working: licenseAsk?.working ?? false,
+    offlineDays: LEASE_DAYS_OFFLINE,
+  }));
+  ipcMain.handle('license:activate', async (_e, key: unknown) => {
+    const r = await activate(String(key ?? ''));
+    if (r.ok) {
+      writeGate();
+      setTimeout(() => finish('activated'), 600); // "Key accepted" shows for a moment
+    }
+    return r;
+  });
+  ipcMain.handle('license:later', () => finish('later'));
+  ipcMain.handle('license:quit', () => finish('closed'));
+  licenseClosed = () => finish('closed');
+}
+let licenseClosed: () => void = () => {};
+
+/** The license window; resolves with what was done in it. */
+function licenseWindow(mode: LicenseMode, reason?: string, working = false): Promise<LicenseOutcome> {
+  if (licenseAsk) licenseClosed(); // one at a time: the newest question wins
+  return new Promise((resolve) => {
+    licenseAsk = { mode, reason, working, resolve };
+    const w = new BrowserWindow({
+      width: 560,
+      height: 480,
+      resizable: false,
+      icon: icon(),
+      title: 'CreativeTool license',
+      autoHideMenuBar: true,
+      webPreferences: { preload: path.join(dist, 'preload.cjs') },
+    });
+    licenseWin = w;
+    w.on('closed', () => {
+      if (licenseWin === w) licenseClosed();
+    });
+    void w.loadFile(path.join(resources, 'desktop', 'license.html'));
+  });
+}
+
+/** What Next's own check reads (lib/license/gate.ts). */
+function writeGate() {
+  if (!licenseRequired() || !DATA) return;
+  const c = readConfig();
+  try {
+    writeFileSync(
+      gateFile(),
+      JSON.stringify({
+        deviceId: deviceId(),
+        lease: c.lease ?? null,
+        clock: c.licenseClock ?? 0,
+        refused: c.licenseRefused ?? null,
+        graceUntil: c.licenseKey ? null : (c.licenseGraceUntil ?? null),
+      }),
+    );
+  } catch (e) {
+    log('desktop', `license: gate not written: ${e instanceof Error ? e.message : e}`);
+  }
+}
+
+/**
+ * Before anything starts: a valid license, else the license window until one
+ * is entered (closing it quits). `existing`: an install from before licensing,
+ * which may run without a key for GRACE_DAYS.
+ */
+async function checkLicenseAtStart(existing: boolean) {
+  if (!licenseRequired()) return;
+  // Installs without anyone at the screen (CI's smoke test, a mass roll-out): the key from the environment.
+  // It is checked with the server like a typed one, so it opens nothing a key would not.
+  const fromEnv = process.env.CT_LICENSE_KEY?.trim();
+  if (fromEnv && !readSecret('licenseKey', LICENSE_SERVICE, 'key')) {
+    const r = await activate(fromEnv);
+    log('desktop', `license: key from CT_LICENSE_KEY ${r.ok ? 'accepted' : `refused: ${r.error}`}`);
+  }
+  if (readSecret('licenseKey', LICENSE_SERVICE, 'key')) {
+    const r = await renew(); // offline is fine while the stored lease holds
+    log('desktop', `license: at start ${r}`);
+  }
+  for (;;) {
+    const s = licenseState();
+    if (s.ok) return void log('desktop', `license: ok, key for ${s.label}`);
+    const grace = graceDaysLeft(existing);
+    if (grace != null) {
+      log('desktop', `license: no key yet, ${grace} days left`);
+      await licenseWindow(
+        'grace',
+        `This computer can run without a key for ${grace} more day${grace === 1 ? '' : 's'}. Enter it now, or later from the tray icon (License…).`,
+      );
+      return;
+    }
+    const o = await licenseWindow('needed', s.hasKey ? s.reason : undefined);
+    if (o !== 'activated') {
+      app.exit(0);
+      return new Promise<never>(() => {});
+    }
+  }
+}
+
+/** The license stopped while running: hide the app, let started work finish, stop the rest. */
+async function lock(reason: string) {
+  writeGate();
+  if (locked) return;
+  locked = true;
+  log('desktop', `license: locked: ${reason}`);
+  win?.hide();
+  if (tray) buildTray(trayStaff);
+  tray?.setToolTip('CreativeTool: locked (license)');
+  showLockWindow(reason, (await busyWork()).length > 0);
+  if (!db) return;
+  // A paid generation cut short is lost: the worker finishes what it started, takes nothing new.
+  await stopWorker(6 * 60 * 60_000);
+  const next = children.get('next');
+  if (next?.proc.pid) killTree(next.proc.pid);
+}
+
+/** While locked: the license window, the only way on (a valid key restarts the app) or out. */
+function showLockWindow(reason: string, working = false) {
+  if (licenseWin) return licenseWin.focus();
+  void licenseWindow('locked', reason, working).then((o) => {
+    if (o === 'activated') relaunch = true;
+    void quit();
+  });
+}
+
+function startLicenseRenewal() {
+  if (!licenseRequired()) return;
+  writeGate();
+  keepRenewing({
+    onChecked: () => {
+      writeGate();
+      if (tray) buildTray(trayStaff);
+    },
+    onLocked: (reason) => void lock(reason),
+    inGrace: () => graceDaysLeft(true) != null,
+  });
+}
+
+/** Tray › License…: see the key, or enter another one. */
+async function manageLicense() {
+  if (locked && licenseWin) return licenseWin.focus();
+  const s = licenseState();
+  const ends = s.keyEnds ? `, ends ${new Date(s.keyEnds).toLocaleDateString()}` : '';
+  const o = await licenseWindow('manage', s.ok ? `Active: key for ${s.label}${ends}.` : s.reason);
+  if (o !== 'activated') return;
+  writeGate();
+  buildTray(trayStaff);
+  info('License key accepted.', `Key for ${licenseState().label ?? '?'}.`);
+}
+
 async function startHost(importChoice: ImportChoice = {}) {
   const lan = readConfig().lan ?? false;
   DATA = dataDir();
@@ -672,6 +899,7 @@ async function startHost(importChoice: ImportChoice = {}) {
   showSplash();
   if (!DEV && !existsSync(path.join(resources, '.next', 'BUILD_ID'))) throw new Error('The app is not built: run `npm run build` first (or `npm run desktop:dev`).');
   stopLeftovers();
+  writeGate();
   log('desktop', `tools: pg_dump ${pgBin() ?? 'missing (no backups)'}; Real-ESRGAN ${upscaler().UPSCALER_DIR ?? 'not shipped'}`);
   await startDb();
   await importOld(importChoice);
@@ -727,8 +955,11 @@ async function startClient() {
 }
 
 async function start() {
+  setupLicense();
   let cfg = readConfig();
   let importChoice: ImportChoice = {};
+  // The key first: a new install asks for it before the setup; an older one gets GRACE_DAYS.
+  await checkLicenseAtStart(Boolean(cfg.mode));
   const forced = process.env.CT_MODE?.trim();
   if (forced === 'host' || forced === 'client') cfg = { ...cfg, mode: forced };
   else if (!cfg.mode) {
@@ -749,6 +980,7 @@ async function start() {
   try {
     if (cfg.mode === 'client') await startClient();
     else await startHost(importChoice);
+    startLicenseRenewal();
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     log('desktop', `start failed: ${msg}`);

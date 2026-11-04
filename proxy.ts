@@ -3,6 +3,11 @@ import { isApi, isOwnerOnly, isPublic, SESSION_COOKIE } from './lib/auth/access'
 import { hasUsers, userForToken } from './lib/auth/session';
 import { bearerToken, userForApiToken } from './lib/auth/tokens';
 import { checkTokenRequest } from './lib/auth/tokenPolicy';
+import { licenseLock } from './lib/license/gate';
+
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+const lockedPage = (why: string) =>
+  `<!doctype html><meta charset="utf-8"><title>CreativeTool is locked</title><body style="font:15px/1.5 system-ui,sans-serif;max-width:520px;margin:80px auto;padding:0 20px;color:#1f1d1a"><h1 style="font-size:20px">CreativeTool is locked</h1><p>${esc(why)}</p><p style="color:#6b665e">Enter a valid license key in the app's license window (tray icon › License…). Nothing on this computer was deleted.</p></body>`;
 
 /**
  * Every request needs a signed-in user (lib/auth), except sign-in itself,
@@ -22,6 +27,14 @@ import { checkTokenRequest } from './lib/auth/tokenPolicy';
  */
 export async function proxy(req: NextRequest) {
   const path = req.nextUrl.pathname;
+  // A licensed desktop install whose license stopped (lib/license/gate.ts): nothing but the health check.
+  if (path !== '/api/health') {
+    const locked = licenseLock();
+    if (locked) {
+      if (isApi(path)) return NextResponse.json({ error: `CreativeTool is locked: ${locked}` }, { status: 423 });
+      return new NextResponse(lockedPage(locked), { status: 423, headers: { 'content-type': 'text/html; charset=utf-8' } });
+    }
+  }
   if (isPublic(path)) return NextResponse.next();
 
   // Scripts and agents send an API token (Settings › API tokens) instead of the cookie.

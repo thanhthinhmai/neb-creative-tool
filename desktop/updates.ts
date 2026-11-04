@@ -230,24 +230,62 @@ function serveFolder(dir: string): Promise<string> {
   });
 }
 
-interface GhAsset {
+interface Asset {
   name: string;
   size: number;
-  url: string;
 }
 
+/** Where a release comes from: its files, and how to fetch one. */
+interface ReleaseSource {
+  what: string;
+  latest: () => Promise<{ tag: string; assets: Asset[] }>;
+  fetchFile: (name: string) => Promise<Response>;
+}
+
+/** The newest release of the repo, read with the owner's GitHub token. */
+function gitHubSource(repo: string, token: string): ReleaseSource {
+  const headers = { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'user-agent': 'CreativeTool', 'x-github-api-version': '2022-11-28' };
+  const urls = new Map<string, string>();
+  return {
+    what: 'GitHub',
+    latest: async () => {
+      const r = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, { headers, signal: AbortSignal.timeout(20_000) });
+      if (r.status === 401) throw new Error('GitHub refused the update token (wrong or expired).');
+      if (r.status === 404) throw new Error(`No release on ${repo} yet, or the token cannot read that repository.`);
+      if (!r.ok) throw new Error(`GitHub answered ${r.status}.`);
+      const rel = (await r.json()) as { tag_name: string; assets: (Asset & { url: string })[] };
+      for (const a of rel.assets) urls.set(a.name, a.url);
+      return { tag: rel.tag_name, assets: rel.assets };
+    },
+    fetchFile: (name) => fetch(urls.get(name)!, { headers: { ...headers, accept: 'application/octet-stream' }, signal: AbortSignal.timeout(30 * 60_000) }),
+  };
+}
+
+/** The newest release through the license server (lib/license/releases.ts), with this computer's lease. */
+function licenseSource(server: string, lease: string): ReleaseSource {
+  const headers = { 'x-ct-lease': lease, 'user-agent': 'CreativeTool' };
+  return {
+    what: 'the license server',
+    latest: async () => {
+      const r = await fetch(`${server}/api/license/releases`, { headers, signal: AbortSignal.timeout(20_000) });
+      const j = (await r.json().catch(() => null)) as { tag?: string; assets?: Asset[]; error?: string } | null;
+      if (!r.ok || !j?.tag || !j.assets) throw new Error(j?.error ?? `The license server answered ${r.status}.`);
+      return { tag: j.tag, assets: j.assets };
+    },
+    fetchFile: (name) => fetch(`${server}/api/license/releases/${encodeURIComponent(name)}`, { headers, signal: AbortSignal.timeout(30 * 60_000) }),
+  };
+}
+
+export const mirrorGitHub = (repo: string, token: string, dir: string, log: (l: string) => void) => mirror(gitHubSource(repo, token), dir, log);
+export const mirrorLicensed = (server: string, lease: string, dir: string, log: (l: string) => void) => mirror(licenseSource(server, lease), dir, log);
+
 /**
- * Copies the newest GitHub release's installers into the folder. Installers
+ * Copies the newest release's installers into the folder. Installers
  * first, the yml files last (an updater never sees a version whose file is not
  * there yet); then older installers are removed. Returns the release's tag.
  */
-export async function mirrorGitHub(repo: string, token: string, dir: string, log: (l: string) => void): Promise<string> {
-  const headers = { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'user-agent': 'CreativeTool', 'x-github-api-version': '2022-11-28' };
-  const r = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, { headers, signal: AbortSignal.timeout(20_000) });
-  if (r.status === 401) throw new Error('GitHub refused the update token (wrong or expired).');
-  if (r.status === 404) throw new Error(`No release on ${repo} yet, or the token cannot read that repository.`);
-  if (!r.ok) throw new Error(`GitHub answered ${r.status}.`);
-  const rel = (await r.json()) as { tag_name: string; assets: GhAsset[] };
+async function mirror(source: ReleaseSource, dir: string, log: (l: string) => void): Promise<string> {
+  const rel = await source.latest();
   const assets = rel.assets.filter((a) => SERVABLE.test(a.name) && !a.name.endsWith('.blockmap'));
   assets.sort((a, b) => Number(a.name.endsWith('.yml')) - Number(b.name.endsWith('.yml')));
   mkdirSync(dir, { recursive: true });
@@ -256,10 +294,10 @@ export async function mirrorGitHub(repo: string, token: string, dir: string, log
     // Installers carry the version in their name, so the same size means the same file.
     // The yml files keep their names and often their size too: always fetched again.
     if (!a.name.endsWith('.yml') && existsSync(to) && statSync(to).size === a.size) continue;
-    log(`update: downloading ${a.name} from ${rel.tag_name}`);
+    log(`update: downloading ${a.name} from ${rel.tag}`);
     const part = `${to}.part`;
-    const res = await fetch(a.url, { headers: { ...headers, accept: 'application/octet-stream' }, signal: AbortSignal.timeout(30 * 60_000) });
-    if (!res.ok || !res.body) throw new Error(`Downloading ${a.name}: GitHub answered ${res.status}.`);
+    const res = await source.fetchFile(a.name);
+    if (!res.ok || !res.body) throw new Error(`Downloading ${a.name}: ${source.what} answered ${res.status}.`);
     await pipeline(Readable.fromWeb(res.body as import('node:stream/web').ReadableStream), createWriteStream(part));
     if (statSync(part).size !== a.size) throw new Error(`Downloading ${a.name}: the file came out short.`);
     renameSync(part, to);
@@ -269,5 +307,5 @@ export async function mirrorGitHub(repo: string, token: string, dir: string, log
     if (keep.has(f) || !/^CreativeTool-.+\.(exe|dmg|zip|blockmap|part)$/.test(f)) continue;
     rmSync(path.join(dir, f), { force: true });
   }
-  return rel.tag_name;
+  return rel.tag;
 }

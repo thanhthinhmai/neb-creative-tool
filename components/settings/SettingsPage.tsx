@@ -15,6 +15,7 @@ import { UsersSection } from './Users';
 import { ApiTokensSection } from './ApiTokens';
 import { AutoFixSection } from './AutoFix';
 import { WebhooksSection } from './Webhooks';
+import { LicensesSection } from './Licenses';
 import { SETTINGS_TABS, type SettingsTab } from './tabs';
 
 /**
@@ -22,7 +23,7 @@ import { SETTINGS_TABS, type SettingsTab } from './tabs';
  * backup — apart from the accounts themselves (the Account page). Each tab has
  * its own address (/settings?tab=proxies) so banners and cards can link to it.
  */
-export function SettingsPage({ initialTab }: { initialTab: SettingsTab }) {
+export function SettingsPage({ initialTab, licenses = false }: { initialTab: SettingsTab; licenses?: boolean }) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
 
   function pick(id: SettingsTab) {
@@ -45,7 +46,7 @@ export function SettingsPage({ initialTab }: { initialTab: SettingsTab }) {
           </>
         }
       />
-      <PageTabs className="mb-6" tabs={SETTINGS_TABS.map((t) => ({ id: t.id, label: t.label }))} value={tab} onChange={pick} />
+      <PageTabs className="mb-6" tabs={SETTINGS_TABS.filter((t) => licenses || t.id !== 'licenses').map((t) => ({ id: t.id, label: t.label }))} value={tab} onChange={pick} />
 
       {tab === 'general' && <GeneralSection />}
       {tab === 'proxies' && <ProxiesSection />}
@@ -59,6 +60,7 @@ export function SettingsPage({ initialTab }: { initialTab: SettingsTab }) {
       {tab === 'tokens' && <ApiTokensSection />}
       {tab === 'webhooks' && <WebhooksSection />}
       {tab === 'backup' && <BackupSection />}
+      {tab === 'licenses' && licenses && <LicensesSection />}
     </PageShell>
   );
 }

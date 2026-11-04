@@ -12,6 +12,8 @@ export function isPublic(path: string): boolean {
   if (/^\/api\/auth\/(state|setup|login|logout)$/.test(path)) return true;
   // Uptime monitors and the deploy script: up or not, nothing more.
   if (path === '/api/health') return true;
+  // The desktop app renewing its license key and fetching new versions: the key / lease is the credential.
+  if (path.startsWith('/api/license/')) return true;
   // Review links sent to people outside: the page, its verdict API, and the images it shows.
   if (path.startsWith('/share/') || path.startsWith('/api/share/')) return true;
   // Files from /public: the exports a share page shows live in /generated under random
@@ -24,7 +26,7 @@ export function isPublic(path: string): boolean {
 /** The owner only: accounts, proxies, keys, settings, users. */
 export function isOwnerOnly(path: string): boolean {
   if (path === '/accounts' || path.startsWith('/accounts/') || path === '/settings' || path.startsWith('/settings/')) return true;
-  return /^\/api\/(accounts|proxies|keys|notify|settings|codex|claude-plan|auth\/users)(\/|$)/.test(path);
+  return /^\/api\/(accounts|proxies|keys|notify|settings|codex|claude-plan|auth\/users|licenses)(\/|$)/.test(path);
 }
 
 export function isApi(path: string): boolean {

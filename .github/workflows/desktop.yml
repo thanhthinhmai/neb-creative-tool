@@ -6,6 +6,12 @@
 # update token copies the release into its releases folder within 4 hours (or
 # at once: tray › Updates › Check for updates); staff computers follow from there.
 # "Run workflow" by hand builds the installers as artifacts only, without a release.
+#
+# License keys (desktop/license.ts): set the repository variable CT_LICENSE_SERVER
+# (Settings › Secrets and variables › Actions › Variables, e.g. https://app.example.com)
+# and the installers ask for a key there; empty = no key needed. A licensed build
+# also needs the secret CT_SMOKE_LICENSE_KEY: a key from Settings › Licenses for
+# the check below (each run is a new computer: give that key enough computers).
 name: Desktop installers
 
 on:
@@ -45,10 +51,13 @@ jobs:
         run: npm run desktop:pack -- ${{ matrix.args }}
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          CT_LICENSE_SERVER: ${{ vars.CT_LICENSE_SERVER }}
       # Nothing is released unless the packed app's tools run and it starts and
       # quits cleanly as a team server (scripts/desktop-smoke.mjs).
       - name: Check the packed app
         run: node scripts/desktop-smoke.mjs
+        env:
+          CT_LICENSE_KEY: ${{ secrets.CT_SMOKE_LICENSE_KEY }}
       - name: Check the secrets vault (macOS Keychain)
         if: runner.os == 'macOS'
         run: npx tsx scripts/desktop-vault-check.ts

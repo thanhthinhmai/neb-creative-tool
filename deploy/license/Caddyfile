@@ -1,0 +1,37 @@
+# HTTPS for the license server (docker-compose.yml). The certificate is free and
+# renews itself: ports 80 and 443 open, the domain's A record pointing at this VPS.
+# Only the license routes go through; everything else answers 404.
+
+# Let's Encrypt e-mail (optional, for expiry notices): add a global block
+#   {
+#   	email you@example.com
+#   }
+
+{$DOMAIN} {
+	@license path /api/license/* /admin/*
+	handle @license {
+		request_body {
+			max_size 64KB
+		}
+		reverse_proxy license:3300 {
+			# The real caller, never what the caller sent (the wrong-key limits).
+			header_up X-Forwarded-For {remote_host}
+			header_up X-Real-IP {remote_host}
+			# Installers (400-500 MB) pass through to the apps.
+			transport http {
+				read_timeout 30m
+				write_timeout 30m
+			}
+		}
+	}
+
+	handle {
+		respond 404
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		-Server
+	}
+}

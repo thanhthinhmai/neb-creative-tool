@@ -1,0 +1,84 @@
+# The license server on a small Linux VPS (deploy/license/README.md):
+#   db       Postgres with the keys and the computers that use them
+#   license  the license server (dist/license-server.cjs, built by `npm run license:bundle`)
+#   caddy    HTTPS for $DOMAIN; only /api/license/* and /admin/* reach the license server
+#   backup   a dump of the database every day, the last 30 kept in ./backup
+# Settings: ./.env (copy .env.example).
+#   docker compose up -d          start / apply changes
+#   docker compose logs -f license
+#   docker compose restart license   after copying a new dist/license-server.cjs
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: license
+      POSTGRES_USER: license
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U license -d license']
+      interval: 10s
+      retries: 10
+
+  license:
+    image: node:24-alpine
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    working_dir: /app
+    command: ['node', 'license-server.cjs']
+    environment:
+      NODE_ENV: production
+      LICENSE_HOST: 0.0.0.0
+      LICENSE_PORT: '3300'
+      DATABASE_URL: postgres://license:${POSTGRES_PASSWORD}@db:5432/license
+      LICENSE_SIGNING_KEY: ${LICENSE_SIGNING_KEY:?set LICENSE_SIGNING_KEY in .env}
+      LICENSE_ADMIN_TOKEN: ${LICENSE_ADMIN_TOKEN:?set LICENSE_ADMIN_TOKEN in .env}
+      GITHUB_RELEASES_TOKEN: ${GITHUB_RELEASES_TOKEN:-}
+      CT_RELEASES_REPO: ${CT_RELEASES_REPO:-thanhthinhmai/neb-creative-tool}
+    volumes:
+      - ./dist:/app:ro
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [license]
+    ports:
+      - '80:80'
+      - '443:443'
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ./backup:/backup
+    entrypoint:
+      - sh
+      - -c
+      - |
+        while true; do
+          f=/backup/license-$$(date +%Y-%m-%d).dump
+          pg_dump -h db -U license -d license -Fc -f "$$f.part" && mv "$$f.part" "$$f" && echo "backup: $$f"
+          ls -1t /backup/license-*.dump 2>/dev/null | tail -n +31 | xargs -r rm -f
+          sleep 86400
+        done
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

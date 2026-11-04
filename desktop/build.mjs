@@ -3,7 +3,8 @@
 //   worker.cjs   scripts/worker.ts      ┐ run by Electron's own Node
 //   migrate.cjs  scripts/migrate.ts     │ (ELECTRON_RUN_AS_NODE), no tsx needed
 //   import.cjs   scripts/desktop-import.ts ┘
-//   preload.cjs  the setup window's bridge (desktop/preload.ts)
+//   preload.cjs  the setup and license windows' bridge (desktop/preload.ts)
+// CT_LICENSE_SERVER (e.g. https://app.example.com): the build asks for a license key there.
 // Packages stay in node_modules (external); only our code is bundled.
 import { build } from 'esbuild';
 import path from 'node:path';
@@ -23,7 +24,14 @@ const common = {
 };
 
 await Promise.all([
-  build({ ...common, entryPoints: ['desktop/main.ts'], outfile: 'desktop/dist/main.cjs', external: ['electron'] }),
+  build({
+    ...common,
+    entryPoints: ['desktop/main.ts'],
+    outfile: 'desktop/dist/main.cjs',
+    external: ['electron'],
+    // The license server this build checks keys with (desktop/license.ts); empty = no license needed.
+    define: { __LICENSE_SERVER__: JSON.stringify(process.env.CT_LICENSE_SERVER?.trim() ?? '') },
+  }),
   build({ ...common, entryPoints: ['scripts/worker.ts'], outfile: 'desktop/dist/worker.cjs' }),
   build({ ...common, entryPoints: ['scripts/migrate.ts'], outfile: 'desktop/dist/migrate.cjs' }),
   build({ ...common, entryPoints: ['scripts/desktop-import.ts'], outfile: 'desktop/dist/import.cjs' }),

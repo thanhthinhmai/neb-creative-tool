@@ -1076,3 +1076,51 @@ export const editProjects = pgTable(
   },
   (t) => [index('edit_projects_brand_idx').on(t.brandId, t.updatedAt)],
 );
+
+/**
+ * License keys for the desktop app (lib/license/*). Only the install that
+ * issues them (the VPS, with LICENSE_SIGNING_KEY set) fills these tables; on
+ * every other install they stay empty. One key per person: a computer
+ * activates it, renews a signed lease every 15 minutes, and stops working
+ * when the key is revoked or expires.
+ */
+export const licenses = pgTable('licenses', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  /** sha256 of the key; the key itself is shown once, when it is made. */
+  keyHash: text('key_hash').notNull().unique(),
+  /** The last characters ("…7F3K"), so a key can be recognised. */
+  keyLast4: text('key_last4').notNull(),
+  /** Who it is for ("An — design team"). */
+  label: text('label').notNull(),
+  note: text('note'),
+  /** How many computers may use it at once. */
+  maxDevices: integer('max_devices').notNull().default(1),
+  /** null = never ends. */
+  expiresAt: timestamp('expires_at', { withTimezone: true }),
+  /** Set = revoked: the next renewal is refused and the app locks. */
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  createdBy: uuid('created_by'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** A computer that activated a key. Removed computers free their seat and are refused. */
+export const licenseDevices = pgTable(
+  'license_devices',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    licenseId: uuid('license_id')
+      .notNull()
+      .references(() => licenses.id, { onDelete: 'cascade' }),
+    /** sha256 of the computer's own id (MachineGuid / IOPlatformUUID), sent by the app. */
+    deviceId: text('device_id').notNull(),
+    deviceName: text('device_name'),
+    os: text('os'),
+    appVersion: text('app_version'),
+    lastIp: text('last_ip'),
+    firstSeenAt: timestamp('first_seen_at', { withTimezone: true }).notNull().defaultNow(),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+    /** Set = taken off the key ("Remove computer"): its seat is free and it is refused. */
+    removedAt: timestamp('removed_at', { withTimezone: true }),
+  },
+  (t) => [uniqueIndex('license_devices_license_device_idx').on(t.licenseId, t.deviceId)],
+);

@@ -1,0 +1,899 @@
+{
+  "tags": [
+    {
+      "name": "Licenses",
+      "description": "License keys for the desktop app (lib/license). Only the install with LICENSE_SIGNING_KEY set (the VPS) issues them; elsewhere every route here answers 404. One key per person: their app activates it once, then renews a signed Ed25519 lease every 15 minutes. A lease lasts 3 days (never past the key's end), so a revoked key stops a computer within 15 minutes online and within 3 days offline. Keys are kept as sha256 only. New versions reach licensed apps through this server (GITHUB_RELEASES_TOKEN), so no computer needs a GitHub token. Settings › Licenses can also manage the keys of another server: with LICENSE_ADMIN_URL and LICENSE_ADMIN_TOKEN set, /api/licenses forwards each call to that server's /admin routes (scripts/license-server.ts, the license VPS in deploy/license) and returns its answer; the owner check stays here and the token never reaches the browser. A license server that does not answer: 502."
+    }
+  ],
+  "paths": {
+    "/api/license/lease": {
+      "post": {
+        "summary": "Activate or renew a license key (the desktop app)",
+        "operationId": "License_lease",
+        "tags": [
+          "Licenses"
+        ],
+        "security": [],
+        "description": "Public: the key is the credential. Activating and renewing are the same call. A computer not yet on the key takes a free seat (device_limit when none is free); a computer removed from the key is refused (device_removed). Records the computer's name, OS, app version, address and time. Returns a lease signed with LICENSE_SIGNING_KEY: base64url(JSON {v, lid, did, label, iat, exp, keyExp}) + '.' + base64url(signature); apps check it with the public key in lib/license/publicKey.ts. Ten wrong keys from one address in 10 minutes: 429 for the rest of that window.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LicenseLeaseRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A new lease.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LicenseLeaseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused; code says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LicenseRefusalDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "This install does not issue license keys.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong keys from this address.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/license/releases": {
+      "get": {
+        "summary": "The newest desktop release, for a licensed app",
+        "operationId": "License_releases",
+        "tags": [
+          "Licenses"
+        ],
+        "security": [],
+        "description": "Reads the newest GitHub release of CT_RELEASES_REPO with GITHUB_RELEASES_TOKEN (kept 2 minutes) and lists the files an app may fetch: installers (.exe, .dmg, .zip) and latest.yml / latest-mac.yml. The lease must be signed, not run out, and its key and computer still in good standing now.",
+        "parameters": [
+          {
+            "name": "X-CT-Lease",
+            "in": "header",
+            "required": true,
+            "description": "The app's current lease (from POST /api/license/lease).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The release.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LicenseReleaseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No valid license.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "This install does not issue license keys.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "GitHub could not be read, or GITHUB_RELEASES_TOKEN is not set.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/license/releases/{name}": {
+      "get": {
+        "summary": "Download a file of the newest desktop release, for a licensed app",
+        "operationId": "License_releaseFile",
+        "tags": [
+          "Licenses"
+        ],
+        "security": [],
+        "description": "Streams the file from GitHub. Same lease check as the list.",
+        "parameters": [
+          {
+            "name": "X-CT-Lease",
+            "in": "header",
+            "required": true,
+            "description": "The app's current lease (from POST /api/license/lease).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "description": "e.g. CreativeTool-0.2.5-win-x64.exe or latest.yml.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "text/yaml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No valid license.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a file of the newest release, or this install does not issue keys.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "GitHub could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/licenses": {
+      "get": {
+        "summary": "List license keys",
+        "operationId": "Licenses_list",
+        "tags": [
+          "Licenses"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "description": "Every key, newest first, with its status (active, revoked, expired), its computers and when one was last seen. Never the key itself: only its last 4 characters. Owner only.",
+        "responses": {
+          "200": {
+            "description": "The keys.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LicenseListDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not the owner.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "This install does not issue license keys (no LICENSE_SIGNING_KEY), or no such key / computer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "LICENSE_ADMIN_URL is set and the license server does not answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Make a license key",
+        "operationId": "Licenses_create",
+        "tags": [
+          "Licenses"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "description": "Makes a key 'CT-XXXX-XXXX-XXXX-XXXX' (80 random bits, no 0/O/1/I/L). The answer carries the key, the only time it is shown; only its sha256 is kept. Owner only.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LicenseFieldsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Made.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LicenseCreatedDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A field is wrong (label missing, maxDevices out of 1-20, bad date).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not the owner.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "This install does not issue license keys (no LICENSE_SIGNING_KEY), or no such key / computer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "LICENSE_ADMIN_URL is set and the license server does not answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/licenses/{id}": {
+      "patch": {
+        "summary": "Change or revoke a license key",
+        "operationId": "Licenses_update",
+        "tags": [
+          "Licenses"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "description": "Changes the fields given. revoked: true refuses its next renewal everywhere, so its apps stop within 15 minutes online, 3 days offline; revoked: false turns it back on. Lowering maxDevices does not drop computers already on it. Owner only.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The license key's id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LicenseChangeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LicenseListDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A field is wrong.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not the owner.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "This install does not issue license keys (no LICENSE_SIGNING_KEY), or no such key / computer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete a license key",
+        "operationId": "Licenses_delete",
+        "tags": [
+          "Licenses"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "description": "Deletes the key and its computers. Its apps stop as when it is revoked. Owner only.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The license key's id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LicenseListDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not the owner.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "This install does not issue license keys (no LICENSE_SIGNING_KEY), or no such key / computer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/licenses/{id}/devices/{deviceId}": {
+      "delete": {
+        "summary": "Remove a computer from a license key",
+        "operationId": "Licenses_removeDevice",
+        "tags": [
+          "Licenses"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "description": "Frees the computer's seat and refuses it from its next renewal (device_removed). Removing a computer already removed deletes it, so it may activate the key again. Owner only.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The license key's id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "deviceId",
+            "in": "path",
+            "required": true,
+            "description": "The computer's id in the list (devices[].id).",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LicenseListDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not the owner.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "This install does not issue license keys (no LICENSE_SIGNING_KEY), or no such key / computer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "schemas": {
+    "LicenseLeaseRequestDto": {
+      "type": "object",
+      "required": [
+        "key",
+        "deviceId"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "example": "CT-7F3K-PQ2M-XW9A-HB4T",
+          "description": "As typed: case, spaces and dashes do not matter."
+        },
+        "deviceId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "sha256 of the computer's own id (desktop/license.ts)."
+        },
+        "deviceName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "os": {
+          "type": "string",
+          "example": "win32"
+        },
+        "version": {
+          "type": "string",
+          "example": "0.2.5"
+        }
+      }
+    },
+    "LicenseLeaseDto": {
+      "type": "object",
+      "required": [
+        "lease",
+        "label",
+        "serverTime"
+      ],
+      "properties": {
+        "lease": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true
+        },
+        "serverTime": {
+          "type": "integer",
+          "description": "ms"
+        }
+      }
+    },
+    "LicenseRefusalDto": {
+      "type": "object",
+      "required": [
+        "error",
+        "code"
+      ],
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string",
+          "enum": [
+            "unknown",
+            "revoked",
+            "expired",
+            "device_limit",
+            "device_removed"
+          ]
+        }
+      }
+    },
+    "LicenseReleaseDto": {
+      "type": "object",
+      "required": [
+        "tag",
+        "assets"
+      ],
+      "properties": {
+        "tag": {
+          "type": "string",
+          "example": "desktop-v0.2.5"
+        },
+        "assets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "size": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      }
+    },
+    "LicenseFieldsDto": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Who the key is for. Required when making one."
+        },
+        "note": {
+          "type": "string",
+          "nullable": true,
+          "maxLength": 500
+        },
+        "maxDevices": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20,
+          "description": "Computers that may use it at once. Default 1."
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true,
+          "description": "When the key ends; null = never."
+        }
+      }
+    },
+    "LicenseChangeDto": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Who the key is for. Required when making one."
+        },
+        "note": {
+          "type": "string",
+          "nullable": true,
+          "maxLength": 500
+        },
+        "maxDevices": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20,
+          "description": "Computers that may use it at once. Default 1."
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true,
+          "description": "When the key ends; null = never."
+        },
+        "revoked": {
+          "type": "boolean",
+          "description": "true = revoke, false = turn back on."
+        }
+      }
+    },
+    "LicenseDeviceDto": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "nullable": true
+        },
+        "os": {
+          "type": "string",
+          "nullable": true
+        },
+        "appVersion": {
+          "type": "string",
+          "nullable": true
+        },
+        "lastIp": {
+          "type": "string",
+          "nullable": true
+        },
+        "firstSeenAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "removedAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true
+        }
+      }
+    },
+    "LicenseDto": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "label": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string",
+          "nullable": true
+        },
+        "keyLast4": {
+          "type": "string"
+        },
+        "maxDevices": {
+          "type": "integer"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true
+        },
+        "revokedAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "revoked",
+            "expired"
+          ]
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true
+        },
+        "devices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/LicenseDeviceDto"
+          }
+        }
+      }
+    },
+    "LicenseListDto": {
+      "type": "object",
+      "required": [
+        "licenses"
+      ],
+      "properties": {
+        "licenses": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/LicenseDto"
+          }
+        }
+      }
+    },
+    "LicenseCreatedDto": {
+      "type": "object",
+      "required": [
+        "key",
+        "id",
+        "licenses"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "Shown only this once."
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "licenses": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/LicenseDto"
+          }
+        }
+      }
+    }
+  }
+}

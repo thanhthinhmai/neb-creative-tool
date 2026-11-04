@@ -96,6 +96,29 @@ Ghi chú kỹ thuật:
 - Turbopack tạo các link `.next/node_modules/<tên>-<mã>`. `desktop/after-pack.cjs` thay chúng bằng các gói nhỏ trỏ sang `node_modules` của app.
 - Bộ cài Windows nặng khoảng 440 MB; riêng Claude Code chiếm 249 MB.
 
+## 6b. License key (mỗi người một key)
+
+Mỗi người cài app tự chạy một mình (chế độ Máy chủ, tắt staff access) và nhập key riêng. Thu hồi key của ai thì app trên máy người đó khoá.
+
+- **Nơi cấp key:** một VPS Linux nhỏ, chạy bằng Docker (`deploy/license/`, hướng dẫn trong README).
+  - Server license `scripts/license-server.ts` được đóng gói thành một file bằng `npm run license:bundle`.
+  - Postgres chỉ chứa key; Caddy lo HTTPS và chỉ mở `/api/license/*` và `/admin/*`; có sao lưu mỗi ngày.
+  - Quản lý key ở trang Settings › Licenses của app trên máy owner, gọi lên VPS bằng `LICENSE_ADMIN_URL` và `LICENSE_ADMIN_TOKEN` (`lib/license/remote.ts`).
+  - Bản web nào có `LICENSE_SIGNING_KEY` cũng tự cấp key được.
+- **App:** lần đầu mở, cửa sổ license hỏi key. Sau đó cứ 15 phút app gia hạn giấy phép tạm, loại có chữ ký Ed25519 và hạn 3 ngày.
+  - Thu hồi: app khoá trong 15 phút nếu online, tối đa 3 ngày nếu offline.
+  - Khi khoá, job đang chạy được chạy xong rồi worker và web dừng, nhưng dữ liệu không bị xoá. Nhập key hợp lệ thì app khởi động lại.
+  - `proxy.ts` cũng tự kiểm tra (`lib/license/gate.ts`): trang và API trả về 423.
+- **Máy đã cài từ trước:** được 14 ngày để nhập key, có nút *Later*.
+- **Bản cập nhật:** đi qua server license bằng giấy phép tạm, nên không máy nào cần GitHub token. Key bị thu hồi thì không nhận bản mới.
+- **Cài không người ngồi máy:** đặt biến `CT_LICENSE_KEY`. Key này vẫn được kiểm tra với server như key gõ tay.
+- **Bật cho bản cài:**
+  1. Dựng VPS theo `deploy/license/README.md`. Khóa ký `LICENSE_SIGNING_KEY` phải giống bản dev.
+  2. Trên GitHub đặt biến `CT_LICENSE_SERVER` (địa chỉ VPS) và secret `CT_SMOKE_LICENSE_KEY` (key cho bước kiểm tra trong CI, cho nhiều máy).
+  3. Gắn tag bản mới.
+  - Chưa đặt `CT_LICENSE_SERVER` thì bản cài không đòi key.
+- **Giới hạn:** code app nằm trên máy người dùng, người rành kỹ thuật vẫn sửa được để bỏ kiểm tra. License chặn người dùng bình thường, không chặn tuyệt đối.
+
 ## 7. Riêng macOS
 
 - **Khoá bí mật:** khoá chính của kho bí mật (API key, proxy, đăng nhập ChatGPT · direct) nằm trong Keychain, mục *CreativeTool vault*; `vault.key` chỉ ghi tên mục đó. Token GitHub của máy chủ cũng nằm trong Keychain (mục *CreativeTool update token*).

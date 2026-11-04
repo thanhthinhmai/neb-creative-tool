@@ -119,6 +119,8 @@
         $('server').value = info.serverUrl || '';
         $('free').textContent = info.freeGB == null ? '' : `${info.freeGB} GB free on this drive.`;
         if (info.hasToken) $('tokenHint').textContent = 'A token is kept. Leave this empty to keep it, or paste a new one.';
+        // Licensed builds get new versions through the license server: no GitHub token.
+        if (info.licensed) $('updates').style.display = 'none';
         if (info.mode) show(info.mode);
       })();
 
