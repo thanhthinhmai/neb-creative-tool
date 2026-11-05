@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { addKey, API_KEY_PROVIDERS, cleanBaseUrl, editKey, keyRows, removeKey, testKey, wakeKey, type ApiKeyProvider } from '@/lib/keys';
+import { addKey, API_KEY_PROVIDERS, cleanBaseUrl, editKey, keyRows, removeKey, takesBaseUrl, testKey, wakeKey, type ApiKeyProvider } from '@/lib/keys';
 
 /**
  * The API-key accounts (Accounts page). A provider can have several keys; they
@@ -20,7 +20,7 @@ function list() {
   return (Object.keys(API_KEY_PROVIDERS) as ApiKeyProvider[]).map((id) => {
     const p = API_KEY_PROVIDERS[id];
     const { env, name, use, placeholder, link } = p;
-    return { id, env, name, use, placeholder, link, baseUrl: 'baseUrl' in p && p.baseUrl, keys: keyRows(id) };
+    return { id, env, name, use, placeholder, link, baseUrl: 'baseUrl' in p ? p.baseUrl : null, keys: keyRows(id) };
   });
 }
 
@@ -36,7 +36,7 @@ export async function POST(req: Request) {
   if (!isProvider(body?.provider)) return fail('unknown provider');
   let baseUrl: string | null;
   try {
-    baseUrl = 'baseUrl' in API_KEY_PROVIDERS[body.provider as ApiKeyProvider] ? cleanBaseUrl(body.baseUrl) : null;
+    baseUrl = takesBaseUrl(body.provider) ? cleanBaseUrl(body.baseUrl, body.provider) : null;
   } catch (err) {
     return fail(err);
   }

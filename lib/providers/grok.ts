@@ -1,8 +1,7 @@
-import { apiRoot } from './openai';
 import { readAsDataUri } from '../storage';
 import { activeSignal, Cancelled, requestSignal, throwIfCancelled } from './cancel';
 import type { VideoProvider, VideoRequest, VideoResult } from './index';
-import { apiKey, keyedFetch } from '../keys';
+import { allKeys, apiKey, defaultGrokBase, defaultOpenAiBase, keyBaseUrl, keyedFetch } from '../keys';
 
 /**
  * Video from xAI's Grok Imagine, through an OpenAI-style proxy (9router:
@@ -23,8 +22,26 @@ import { apiKey, keyedFetch } from '../keys';
  * the run's own soundtrack at render, as every other provider's are.
  */
 
-const BASE = apiRoot(process.env.GROK_VIDEO_BASE_URL || process.env.OPENAI_BASE_URL || 'https://api.x.ai/v1');
+/**
+ * The server a key's calls go to: the Base URL it was added with (a proxy's),
+ * else xAI (GROK_VIDEO_BASE_URL overrides). An OpenAI key used for Grok is a
+ * proxy's key, so it goes to its own server, else OPENAI_BASE_URL.
+ */
+function serverOf(key: string): string {
+  return keyBaseUrl('GROK_VIDEO_API_KEY', key) ?? (isGrokKey(key) ? defaultGrokBase() : (keyBaseUrl('OPENAI_API_KEY', key) ?? defaultOpenAiBase()));
+}
+
+const isGrokKey = (key: string) => allKeys('GROK_VIDEO_API_KEY').includes(key);
+
+/** The model shown in the provider's name: GROK_VIDEO_MODEL, else the proxies' name for it. */
 export const GROK_VIDEO_MODEL = process.env.GROK_VIDEO_MODEL || 'xai/grok-imagine-video';
+
+/** The model name the server knows: xAI's own API names it without the "xai/" of the proxies. */
+function modelFor(server: string): string {
+  if (process.env.GROK_VIDEO_MODEL) return process.env.GROK_VIDEO_MODEL;
+  return /(^|\.)x\.ai$/i.test(new URL(server).hostname) ? GROK_VIDEO_MODEL.replace(/^xai\//, '') : GROK_VIDEO_MODEL;
+}
+
 export const GROK_VIDEO_RESOLUTION = process.env.GROK_VIDEO_RESOLUTION || '720p';
 const TIMEOUT_MS = Number(process.env.GROK_TIMEOUT_MS ?? 10 * 60 * 1000);
 // Polls count against the same 2-per-second limit as submissions.
@@ -58,7 +75,8 @@ type Answer = {
  */
 const RATE_RETRIES = 8;
 
-async function call(url: string, init?: RequestInit, pin?: { key?: string }): Promise<Answer> {
+/** `path` on the key's own server (serverOf); `body` built for that server (the model name differs). */
+async function call(path: string, init?: Omit<RequestInit, 'body'> & { body?: (server: string) => string }, pin?: { key?: string }): Promise<Answer> {
   key();
   let res: Response;
   for (let attempt = 0; ; attempt++) {
@@ -66,8 +84,9 @@ async function call(url: string, init?: RequestInit, pin?: { key?: string }): Pr
     const sent = await keyedFetch(
       ['GROK_VIDEO_API_KEY', 'OPENAI_API_KEY'],
       (k, f) =>
-        f(url, {
+        f(`${serverOf(k)}${path}`, {
           ...init,
+          body: init?.body?.(serverOf(k)),
           headers: { Authorization: `Bearer ${k}`, 'content-type': 'application/json', ...(init?.headers ?? {}) },
           signal: requestSignal(TIMEOUT_MS),
         }),
@@ -121,11 +140,12 @@ export class GrokVideoProvider implements VideoProvider {
 
     const pin: { key?: string } = {};
     let answer = await call(
-      `${BASE}/videos/generations`,
+      '/videos/generations',
       {
         method: 'POST',
-        body: JSON.stringify({
-          model: GROK_VIDEO_MODEL,
+        body: (server) =>
+          JSON.stringify({
+          model: modelFor(server),
           prompt,
           // xAI reads the starter frame from `image: { url }`. A top-level
           // `image_url` is silently ignored: the clip came back text-to-video,
@@ -149,7 +169,7 @@ export class GrokVideoProvider implements VideoProvider {
       if (answer.status && /done|complete|succeed/i.test(answer.status)) break; // finished, but with no url we can read
 
       await new Promise((r) => setTimeout(r, POLL_MS));
-      answer = await call(`${BASE}/videos/${id}`, undefined, pin);
+      answer = await call(`/videos/${id}`, undefined, pin);
     }
 
     const url = urlOf(answer);

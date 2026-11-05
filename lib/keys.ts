@@ -30,6 +30,8 @@ export const API_KEY_PROVIDERS = {
     use: 'The AI Copywriter; the planner, Social analysis, QC and copy when the Claude plan is not signed in. Billed per token.',
     placeholder: 'sk-ant-…',
     link: 'https://console.anthropic.com/settings/keys',
+    /** A key can belong to a Claude-compatible proxy (9router…): it keeps that server's address. */
+    baseUrl: { vendor: 'Anthropic', example: 'https://api.example.com' },
   },
   openai: {
     env: 'OPENAI_API_KEY',
@@ -38,7 +40,7 @@ export const API_KEY_PROVIDERS = {
     placeholder: 'sk-…',
     link: 'https://platform.openai.com/api-keys',
     /** A key can belong to an OpenAI-compatible proxy (9router, nexusmmo…): it keeps that server's address. */
-    baseUrl: true,
+    baseUrl: { vendor: 'OpenAI', example: 'https://api.nexusmmo.store/v1' },
   },
   elevenlabs: {
     env: 'ELEVENLABS_API_KEY',
@@ -60,6 +62,8 @@ export const API_KEY_PROVIDERS = {
     use: 'Grok Imagine video clips.',
     placeholder: 'xai-…',
     link: 'https://console.x.ai',
+    /** A key can belong to an OpenAI-style proxy that serves Grok (9router…): it keeps that server's address. */
+    baseUrl: { vendor: 'xAI', example: 'https://api.example.com/v1' },
   },
   etsy: {
     env: 'ETSY_API_KEY',
@@ -72,6 +76,9 @@ export const API_KEY_PROVIDERS = {
 
 export type ApiKeyProvider = keyof typeof API_KEY_PROVIDERS;
 export type EnvName = (typeof API_KEY_PROVIDERS)[ApiKeyProvider]['env'];
+
+/** Can a key of this provider have a server of its own (a proxy's)? */
+export const takesBaseUrl = (provider: ApiKeyProvider): boolean => 'baseUrl' in API_KEY_PROVIDERS[provider];
 
 /** Keys per provider. */
 export const MAX_KEYS = 10;
@@ -128,8 +135,25 @@ export function apiRoot(url: string): string {
 /** The server for OpenAI keys added without a Base URL of their own. */
 export const defaultOpenAiBase = () => apiRoot(process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1');
 
+/** The server for Grok keys added without a Base URL of their own: xAI. */
+export const defaultGrokBase = () => apiRoot(process.env.GROK_VIDEO_BASE_URL || 'https://api.x.ai/v1');
+
+/**
+ * A Claude server's root, without /v1: the SDK adds /v1/messages itself. A
+ * proxy's page often shows …/v1 or …/v1/messages; either form works.
+ */
+export function anthropicRoot(url: string): string {
+  return url
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/v1(\/(messages|models))?$/, '');
+}
+
+/** The server for Claude keys added without a Base URL of their own. */
+export const defaultAnthropicBase = () => anthropicRoot(process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com');
+
 /** A Base URL typed on the Accounts page, checked and trimmed; null for none. */
-export function cleanBaseUrl(input: unknown): string | null {
+export function cleanBaseUrl(input: unknown, provider?: ApiKeyProvider): string | null {
   if (typeof input !== 'string' || !input.trim()) return null;
   let u: URL;
   try {
@@ -138,7 +162,7 @@ export function cleanBaseUrl(input: unknown): string | null {
     throw new Error('The Base URL is not a web address (e.g. https://api.example.com/v1).');
   }
   if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error('The Base URL must start with https:// or http://.');
-  return apiRoot(u.toString());
+  return provider === 'anthropic' ? anthropicRoot(u.toString()) : apiRoot(u.toString());
 }
 
 /** The server a saved key belongs to, or null for the provider's default. */
@@ -414,7 +438,12 @@ export async function testKey(provider: ApiKeyProvider, key: string, baseUrl: st
   try {
     switch (provider) {
       case 'anthropic':
-        status = await call('https://api.anthropic.com/v1/models?limit=1', { 'x-api-key': key, 'anthropic-version': '2023-06-01' });
+        // A proxy may read the key from either header (as Claude Code sends it).
+        status = await call(`${baseUrl ?? defaultAnthropicBase()}/v1/models?limit=1`, {
+          'x-api-key': key,
+          'anthropic-version': '2023-06-01',
+          ...(baseUrl ? { Authorization: `Bearer ${key}` } : {}),
+        });
         break;
       case 'openai':
         // The server the images will go to: a proxy's keys are refused by api.openai.com.
@@ -425,7 +454,7 @@ export async function testKey(provider: ApiKeyProvider, key: string, baseUrl: st
         status = await call('https://api.elevenlabs.io/v1/voices?page_size=1', { 'xi-api-key': key });
         break;
       case 'grok':
-        status = await call('https://api.x.ai/v1/models', { Authorization: `Bearer ${key}` });
+        status = await call(`${baseUrl ?? defaultGrokBase()}/models`, { Authorization: `Bearer ${key}` });
         break;
       case 'etsy':
         status = await call('https://openapi.etsy.com/v3/application/openapi-ping', { 'x-api-key': key });
@@ -438,9 +467,10 @@ export async function testKey(provider: ApiKeyProvider, key: string, baseUrl: st
   }
   if (lacks) return { ok: null, detail: `Saved. The key works but lacks ${lacks}; calls that need it will fail.` };
   if (status === 401 || status === 403) {
-    if (provider !== 'openai') return { ok: false, detail: `The service refused this key (${status}).` };
+    if (!takesBaseUrl(provider)) return { ok: false, detail: `The service refused this key (${status}).` };
+    const server = baseUrl ?? (provider === 'anthropic' ? defaultAnthropicBase() : provider === 'grok' ? defaultGrokBase() : defaultOpenAiBase());
     const hint = baseUrl ? '' : ' A key from a proxy (9router, nexusmmo…) needs that proxy’s Base URL.';
-    return { ok: false, detail: `${new URL(baseUrl ?? defaultOpenAiBase()).host} refused this key (${status}).${hint}` };
+    return { ok: false, detail: `${new URL(server).host} refused this key (${status}).${hint}` };
   }
   if (status >= 200 && status < 300) return { ok: true, detail: 'Key works.' };
   return { ok: null, detail: `Saved; the check answered ${status}.` };

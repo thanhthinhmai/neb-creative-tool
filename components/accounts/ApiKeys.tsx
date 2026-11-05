@@ -23,8 +23,8 @@ export interface KeyProvider {
   use: string;
   placeholder: string;
   link: string;
-  /** Keys of this service can belong to a proxy with its own server. */
-  baseUrl?: boolean;
+  /** Keys of this service can belong to a proxy with its own server: whose service it is, and an example address. */
+  baseUrl?: { vendor: string; example: string } | null;
   keys: KeyRow[];
 }
 
@@ -109,14 +109,14 @@ export function KeyForm({ provider, onSaved, onCancel }: { provider: KeyProvider
           <Input
             value={baseUrl}
             onChange={(e) => setBaseUrl(e.target.value)}
-            placeholder="Base URL (optional) — e.g. https://api.nexusmmo.store/v1"
+            placeholder={`Base URL (optional) — e.g. ${provider.baseUrl.example}`}
             aria-label="Base URL"
             className="font-mono"
             spellCheck={false}
             autoComplete="off"
           />
           <p className="text-[13px] text-ink-3">
-            Empty for a key from OpenAI itself. For a key bought from a proxy (9router, nexusmmo…), its API address: the key is tested and used there.
+            Empty for a key from {provider.baseUrl.vendor} itself. For a key bought from a proxy (9router, nexusmmo…), its API address: the key is tested and used there.
             {many && ' Applies to every key in the list.'}
           </p>
         </div>

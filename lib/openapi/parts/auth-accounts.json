@@ -1250,7 +1250,7 @@
       },
       "post": {
         "summary": "Test and add one key, or many at once",
-        "description": "Single (key): the key must be at least 8 characters without whitespace. It is tested with a call that costs nothing, sent directly (not through a proxy): anthropic GET /v1/models?limit=1, openai GET /v1/models, elevenlabs GET /v1/voices?page_size=1, grok GET api.x.ai /v1/models, etsy GET openapi-ping; fal has no free check. A 401/403 answer refuses the key and nothing is saved; any other outcome (2xx, other status, network error, missing permission) saves it, with check.ok true or null. A key already saved or equal to the .env.local key is refused. Adding resets the key's health record. Bulk (bulk is a string): each non-empty line (\"label | key\" or the key alone, at most 50) is tested and added the same way, one after the other, with a result per line; it answers 200 even when lines fail. Keys are kept in api-keys.json (the stores folder next to the browser profiles, sealed, mode 0600), never in the database, and never come back in full — only their last 4 characters. At most 10 saved keys per provider. Owner only.",
+        "description": "Single (key): the key must be at least 8 characters without whitespace. It is tested with a call that costs nothing, sent directly (not through a proxy) to the key's server (baseUrl, else the provider's own): anthropic GET <server>/v1/models?limit=1, openai GET <server>/models, elevenlabs GET /v1/voices?page_size=1, grok GET <server>/models, etsy GET openapi-ping; fal has no free check. A 401/403 answer refuses the key and nothing is saved; any other outcome (2xx, other status, network error, missing permission) saves it, with check.ok true or null. A key already saved or equal to the .env.local key is refused. Adding resets the key's health record. Bulk (bulk is a string): each non-empty line (\"label | key\" or the key alone, at most 50) is tested and added the same way, one after the other, with a result per line; it answers 200 even when lines fail. Keys are kept in api-keys.json (the stores folder next to the browser profiles, sealed, mode 0600), never in the database, and never come back in full — only their last 4 characters. At most 10 saved keys per provider. Owner only.",
         "operationId": "ApiKeys_add",
         "tags": [
           "API Keys"
@@ -3597,6 +3597,12 @@
             "saved",
             "env"
           ]
+        },
+        "baseUrl": {
+          "type": "string",
+          "nullable": true,
+          "description": "The key's own server, when it was added with one; null for the provider's default",
+          "example": null
         }
       }
     },
@@ -3664,6 +3670,21 @@
           "items": {
             "$ref": "#/components/schemas/ApiKeysRowDto"
           }
+        },
+        "baseUrl": {
+          "type": "object",
+          "nullable": true,
+          "description": "Set when a key of this provider can have its own server (openai, grok, anthropic): whose service it is and an example address; null for the others",
+          "properties": {
+            "vendor": {
+              "type": "string",
+              "example": "xAI"
+            },
+            "example": {
+              "type": "string",
+              "example": "https://api.example.com/v1"
+            }
+          }
         }
       }
     },
@@ -3716,6 +3737,12 @@
           "type": "string",
           "description": "Several keys, one per line: \"label | key\" or the key alone. Empty lines skipped, at most 50 non-empty lines.",
           "example": "Main | sk-test-0000000000000001\nsk-test-0000000000000002"
+        },
+        "baseUrl": {
+          "type": "string",
+          "nullable": true,
+          "description": "openai, grok and anthropic only (ignored for the others): the server of a key bought from a proxy (9router…), e.g. https://api.example.com/v1. The key is tested there and its calls go there. A full endpoint (…/models, …/videos/generations, …/v1/messages) is cut back to its root; for anthropic the /v1 is dropped (the SDK adds it). Empty: the provider itself (OPENAI_BASE_URL, GROK_VIDEO_BASE_URL or ANTHROPIC_BASE_URL when set). Applies to every line of bulk.",
+          "example": "https://api.example.com/v1"
         }
       }
     },
