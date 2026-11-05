@@ -7,7 +7,7 @@ import { db } from '@/lib/db';
 import { socialTemplates } from '@/lib/db/schema';
 import { stampCreator } from '@/lib/library/creator';
 import { withIdempotency } from '@/lib/api/idempotency';
-import { formFiles, readUploads } from '@/lib/api/fetchUrl';
+import { formFiles, readUploads, readForm } from '@/lib/api/fetchUrl';
 
 /** The creator allows 10 photos; the server took 8 — one rule now. */
 const MAX_PHOTOS = 10;
@@ -30,7 +30,7 @@ async function postHandler(req: Request, ctx: { params: Promise<{ id: string }> 
   const { id } = await ctx.params;
   const brand = await currentBrand();
   if (!brand) return NextResponse.json({ error: 'No brand configured.' }, { status: 400 });
-  const form = await req.formData().catch(() => null);
+  const form = await readForm(req);
   if (!form) return NextResponse.json({ error: 'bad form' }, { status: 400 });
   const productName = String(form.get('productName') ?? '').trim();
   if (!productName) return NextResponse.json({ error: 'Name the product.' }, { status: 400 });

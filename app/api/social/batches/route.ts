@@ -8,7 +8,7 @@ import { currentUser } from '@/lib/auth/server';
 import { saveProductPhoto } from '@/lib/social/project';
 import { estimateBatch, MAX_BATCH, startBatch } from '@/lib/social/batch';
 import { withIdempotency } from '@/lib/api/idempotency';
-import { formFiles, readUploads } from '@/lib/api/fetchUrl';
+import { formFiles, readUploads, readForm } from '@/lib/api/fetchUrl';
 
 /**
  * Batches: one template, many products (lib/social/batch.ts).
@@ -51,7 +51,7 @@ export async function GET(req: Request) {
 async function postHandler(req: Request) {
   const brand = await currentBrand();
   if (!brand) return NextResponse.json({ error: 'No brand configured.' }, { status: 400 });
-  const form = await req.formData().catch(() => null);
+  const form = await readForm(req);
   if (!form) return NextResponse.json({ error: 'bad form' }, { status: 400 });
   const templateId = String(form.get('templateId') ?? '');
   const template = await templateInBrand(templateId);

@@ -358,3 +358,28 @@ export async function formFile(form: FormData | null | undefined, field: string,
   checkUrl(field, v);
   return fetchUpload(v.trim(), limits);
 }
+
+/**
+ * The request's fields as a form: multipart / urlencoded as sent, or a JSON
+ * object turned into one (a list of values = the field repeated, a list of
+ * objects or an object = one JSON field; numbers and booleans
+ * as text; null left out). Agents that only send JSON (ChatGPT Actions) give
+ * file fields as http(s) URLs, which formFile / formFiles download. Null when
+ * the body is neither.
+ */
+export async function readForm(req: Request): Promise<FormData | null> {
+  const type = req.headers.get('content-type') ?? '';
+  if (!/application\/json/i.test(type)) return req.formData().catch(() => null);
+  const body = await req.json().catch(() => null);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+  const form = new FormData();
+  for (const [k, v] of Object.entries(body as Record<string, unknown>)) {
+    // A list of objects (a batch's "items") is one JSON field, as the form sends it; a list of URLs repeats the field.
+    const many = Array.isArray(v) && !v.some((x) => x !== null && typeof x === 'object');
+    for (const item of many ? (v as unknown[]) : [v]) {
+      if (item === null || item === undefined) continue;
+      form.append(k, typeof item === 'object' ? JSON.stringify(item) : String(item));
+    }
+  }
+  return form;
+}

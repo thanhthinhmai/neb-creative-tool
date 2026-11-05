@@ -7,7 +7,7 @@ import { track } from '@/lib/social/background';
 import type { SocialPhoto } from '@/lib/social/schema';
 import { notFound, socialInBrand } from '@/lib/api/guard';
 import { withIdempotency } from '@/lib/api/idempotency';
-import { formFiles, readUploads } from '@/lib/api/fetchUrl';
+import { formFiles, readUploads, readForm } from '@/lib/api/fetchUrl';
 
 // The same limits as the other photo uploads (app/api/social/route.ts, batches, templates/[id]/use).
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
@@ -21,7 +21,7 @@ async function postHandler(req: Request, ctx: { params: Promise<{ id: string }> 
   if (!project) return notFound('not found');
   if (project.runId) return NextResponse.json({ error: 'Already created.' }, { status: 409 });
   if (!project.analysis) return NextResponse.json({ error: 'Wait for the analysis to finish.' }, { status: 409 });
-  const form = await req.formData().catch(() => null);
+  const form = await readForm(req);
   // Files or http(s) URLs (downloaded with the same limits).
   const files = await readUploads(() => formFiles(form, 'photos', { kind: 'image', maxBytes: MAX_PHOTO, max: MAX_PHOTOS }));
   if (files instanceof Response) return files;

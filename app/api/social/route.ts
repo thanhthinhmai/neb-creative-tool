@@ -12,7 +12,7 @@ import { validateVideoLink } from '@/lib/social/download';
 import { AD_KINDS, type AdKind } from '@/lib/voice/adapt';
 import { stampCreator } from '@/lib/library/creator';
 import { withIdempotency } from '@/lib/api/idempotency';
-import { formFile, formFiles, readUploads } from '@/lib/api/fetchUrl';
+import { formFile, formFiles, readUploads, readForm } from '@/lib/api/fetchUrl';
 
 const VIDEO_TYPES: Record<string, string> = { 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm' };
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
@@ -39,7 +39,7 @@ export async function GET() {
 async function postHandler(req: Request) {
   const brand = await currentBrand();
   if (!brand) return NextResponse.json({ error: 'No brand configured.' }, { status: 400 });
-  const form = await req.formData().catch(() => null);
+  const form = await readForm(req);
   if (!form) return NextResponse.json({ error: 'bad form' }, { status: 400 });
 
   // Each file field also takes an http(s) URL, downloaded with the same limits (lib/api/fetchUrl.ts).

@@ -61,13 +61,125 @@
         ],
         "operationId": "Social_createProject",
         "summary": "Start a Video Ads project from a reference video",
-        "description": "Stores the reference video (an uploaded file, or a link downloaded later in the background) and the product photos, inserts a social_projects row, stamps the signed-in user as its creator and starts the analysis in the background (not awaited; the page polls GET /api/social/{id}). Either `video` (non-empty file) or `videoLink` is required; when both are sent the file wins and the link is ignored. A link must be http(s) and must not point to localhost, *.local or a private address (validateVideoLink); it is fetched with yt-dlp (max 200MB). The uploaded video is saved under public/ keyed by its SHA-256. Each photo is re-encoded to JPEG with ffmpeg (long edge capped at 1280px, transparency flattened onto white) and saved. Defaults: name = \"<productName> clone\", aspectRatio 9:16, styleId hyper-realism, adKind social (an unknown adKind also becomes social), textMode onscreen for adKind social and captions otherwise when not given or invalid. The project starts with status \"downloading\" (link) or \"analyzing\" (file). Background status flow: downloading → analyzing → planning → ready, or failed with error set. The analysis detects shots with ffmpeg, then makes several Claude model calls (lib/social/analyze.ts structured: through the Claude Code backend when it is signed in, else the Anthropic API) — these spend Claude plan usage or API money: the reference is read shot by shot (ReferenceAnalysis) and the clone is planned (ClonePlan). The voice is then prepared: the reference's speech is transcribed with ElevenLabs speech-to-text (Scribe, paid per audio minute) and our lines are rewritten by Claude. No frame or video is drawn and no credits are held at this stage. A web-process restart during the analysis leaves the project marked failed with \"Interrupted — …\" after 3 minutes.",
+        "description": "Stores the reference video (an uploaded file, or a link downloaded later in the background) and the product photos, inserts a social_projects row, stamps the signed-in user as its creator and starts the analysis in the background (not awaited; the page polls GET /api/social/{id}). Either `video` (non-empty file) or `videoLink` is required; when both are sent the file wins and the link is ignored. A link must be http(s) and must not point to localhost, *.local or a private address (validateVideoLink); it is fetched with yt-dlp (max 200MB). The uploaded video is saved under public/ keyed by its SHA-256. Each photo is re-encoded to JPEG with ffmpeg (long edge capped at 1280px, transparency flattened onto white) and saved. Defaults: name = \"<productName> clone\", aspectRatio 9:16, styleId hyper-realism, adKind social (an unknown adKind also becomes social), textMode onscreen for adKind social and captions otherwise when not given or invalid. The project starts with status \"downloading\" (link) or \"analyzing\" (file). Background status flow: downloading → analyzing → planning → ready, or failed with error set. The analysis detects shots with ffmpeg, then makes several Claude model calls (lib/social/analyze.ts structured: through the Claude Code backend when it is signed in, else the Anthropic API) — these spend Claude plan usage or API money: the reference is read shot by shot (ReferenceAnalysis) and the clone is planned (ClonePlan). The voice is then prepared: the reference's speech is transcribed with ElevenLabs speech-to-text (Scribe, paid per audio minute) and our lines are rewritten by Claude. No frame or video is drawn and no credits are held at this stage. A web-process restart during the analysis leaves the project marked failed with \"Interrupted — …\" after 3 minutes. The same fields can be sent as JSON (Content-Type: application/json) by agents that send nothing else (ChatGPT Actions): file fields as http(s) URLs, a list of photos as an array of URLs, items / options as JSON values.",
         "requestBody": {
           "required": true,
           "content": {
             "multipart/form-data": {
               "schema": {
                 "$ref": "#/components/schemas/SocialCreateProjectFormDto"
+              }
+            },
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "multipart/form-data fields.",
+                "properties": {
+                  "video": {
+                    "description": "The reference video (MP4, MOV or WebM, max 200MB). Either this or videoLink. Or an http(s) URL instead of the file: the server downloads it with the same type and size limits (public hosts only, at most 3 redirects, 30 s).",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "format": "uri",
+                        "description": "In JSON: an http(s) URL the app downloads."
+                      },
+                      {
+                        "type": "string",
+                        "format": "uri",
+                        "description": "An http(s) URL the server downloads (same limits as the file).",
+                        "example": "https://example.com/photo.jpg"
+                      }
+                    ]
+                  },
+                  "videoLink": {
+                    "type": "string",
+                    "description": "Link to the reference post (Instagram, TikTok, YouTube Shorts, Facebook, X… — anything yt-dlp knows). Used when no file is sent.",
+                    "example": "https://www.tiktok.com/@example/video/1234567890"
+                  },
+                  "photos": {
+                    "type": "array",
+                    "description": "Product photos, 1-10, PNG/JPEG/WebP, max 15MB each (repeat the field). Or an http(s) URL instead of the file: the server downloads it with the same type and size limits (public hosts only, at most 3 redirects, 30 s).",
+                    "items": {
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "format": "uri",
+                          "description": "In JSON: an http(s) URL the app downloads."
+                        },
+                        {
+                          "type": "string",
+                          "format": "uri",
+                          "description": "An http(s) URL the server downloads (same limits as the file).",
+                          "example": "https://example.com/photo.jpg"
+                        }
+                      ]
+                    }
+                  },
+                  "productName": {
+                    "type": "string",
+                    "description": "Required. The product's name.",
+                    "example": "Tigers jersey"
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "Project name; default \"<productName> clone\".",
+                    "example": "Tigers jersey clone"
+                  },
+                  "brief": {
+                    "type": "string",
+                    "description": "Free notes.",
+                    "example": "Highlight the stitched lettering."
+                  },
+                  "aspectRatio": {
+                    "type": "string",
+                    "description": "Default 9:16.",
+                    "example": "9:16",
+                    "enum": [
+                      "9:16",
+                      "1:1",
+                      "16:9"
+                    ]
+                  },
+                  "styleId": {
+                    "type": "string",
+                    "description": "Default hyper-realism; must exist.",
+                    "example": "hyper-realism"
+                  },
+                  "adKind": {
+                    "type": "string",
+                    "description": "Default social; unknown values become social.",
+                    "example": "social",
+                    "enum": [
+                      "social",
+                      "ugc",
+                      "vsl"
+                    ]
+                  },
+                  "productFacts": {
+                    "type": "string",
+                    "description": "What the user states about the product.",
+                    "example": "Patch on the LEFT sleeve."
+                  },
+                  "talent": {
+                    "type": "string",
+                    "description": "Who stands in for the reference's person.",
+                    "example": "Woman in her late twenties."
+                  },
+                  "textMode": {
+                    "type": "string",
+                    "description": "Default onscreen for social, captions otherwise.",
+                    "example": "onscreen",
+                    "enum": [
+                      "onscreen",
+                      "captions",
+                      "none"
+                    ]
+                  }
+                },
+                "required": [
+                  "photos",
+                  "productName"
+                ]
               }
             }
           }
@@ -790,7 +902,7 @@
         ],
         "operationId": "Social_addPhotos",
         "summary": "Add product photos and re-plan",
-        "description": "Adds the photos the coverage check (the plan's photo checklist) asked for, then re-plans in the background: status becomes \"planning\", then \"ready\" (or \"failed\"). Each photo is re-encoded to JPEG (long edge 1280px, white background) and appended to the project's photos; at most 10 photos in total. Re-planning spends money: Claude model calls (lib/social/analyze.ts structured: through the Claude Code backend when it is signed in, else the Anthropic API) — these spend Claude plan usage or API money (the plan, then our voice lines rewritten), and ElevenLabs speech-to-text (Scribe, paid per audio minute) when the transcript is missing. The analysis is not run again.",
+        "description": "Adds the photos the coverage check (the plan's photo checklist) asked for, then re-plans in the background: status becomes \"planning\", then \"ready\" (or \"failed\"). Each photo is re-encoded to JPEG (long edge 1280px, white background) and appended to the project's photos; at most 10 photos in total. Re-planning spends money: Claude model calls (lib/social/analyze.ts structured: through the Claude Code backend when it is signed in, else the Anthropic API) — these spend Claude plan usage or API money (the plan, then our voice lines rewritten), and ElevenLabs speech-to-text (Scribe, paid per audio minute) when the transcript is missing. The analysis is not run again. The same fields can be sent as JSON (Content-Type: application/json) by agents that send nothing else (ChatGPT Actions): file fields as http(s) URLs, a list of photos as an array of URLs, items / options as JSON values.",
         "parameters": [
           {
             "name": "id",
@@ -810,6 +922,36 @@
             "multipart/form-data": {
               "schema": {
                 "$ref": "#/components/schemas/SocialPhotosFormDto"
+              }
+            },
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "multipart/form-data fields.",
+                "properties": {
+                  "photos": {
+                    "type": "array",
+                    "description": "Photos to add (PNG/JPEG/WebP); with the existing ones at most 10. Or an http(s) URL instead of the file: the server downloads it with the same type and size limits (public hosts only, at most 3 redirects, 30 s).",
+                    "items": {
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "format": "uri",
+                          "description": "In JSON: an http(s) URL the app downloads."
+                        },
+                        {
+                          "type": "string",
+                          "format": "uri",
+                          "description": "An http(s) URL the server downloads (same limits as the file).",
+                          "example": "https://example.com/photo.jpg"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "photos"
+                ]
               }
             }
           }
@@ -1155,13 +1297,71 @@
         ],
         "operationId": "SocialBatches_start",
         "summary": "Start a batch: one template, many products (spends credits)",
-        "description": "Validates the form, checks that the confirmed total equals the current estimate (± 0.01), saves the product photos (re-encoded to JPEG), inserts a video_batches row with status running and starts processing in the background (not awaited). Processing, one product after another: a product given only as a link has its title, photos (up to 10) and facts read from the page (Etsy, Shopify, plain pages); a project is started from the template (as POST /api/social/templates/{id}/use: the shot instructions adapted to the product with Claude model calls (lib/social/analyze.ts structured: through the Claude Code backend when it is signed in, else the Anthropic API) — these spend Claude plan usage or API money, the voice lines rewritten, the run created with **credits held for its estimate**), then the batch waits up to 20 minutes for that project's run. Each run stops at its own frame review: the worker draws its frames (paid image calls) and nothing beyond the frames is paid for until the user approves that run's frames; no run is approved on the user's behalf. Item statuses: queued → preparing → created, or failed with error. The batch ends \"done\", or stays \"stopped\" after a stop. options: each string value is cut to 600 characters; empty or \"default\" means null. Keys read: notes, lettering, imageProvider, videoProvider, adKind, voiceId, textMode, talent. Name defaults to \"<template name> · batch\" (cut to 120). Each product: productName cut to 140, link kept only when it starts with http(s)://, facts cut to 2000; it needs a name or a link, and photos or a link.",
+        "description": "Validates the form, checks that the confirmed total equals the current estimate (± 0.01), saves the product photos (re-encoded to JPEG), inserts a video_batches row with status running and starts processing in the background (not awaited). Processing, one product after another: a product given only as a link has its title, photos (up to 10) and facts read from the page (Etsy, Shopify, plain pages); a project is started from the template (as POST /api/social/templates/{id}/use: the shot instructions adapted to the product with Claude model calls (lib/social/analyze.ts structured: through the Claude Code backend when it is signed in, else the Anthropic API) — these spend Claude plan usage or API money, the voice lines rewritten, the run created with **credits held for its estimate**), then the batch waits up to 20 minutes for that project's run. Each run stops at its own frame review: the worker draws its frames (paid image calls) and nothing beyond the frames is paid for until the user approves that run's frames; no run is approved on the user's behalf. Item statuses: queued → preparing → created, or failed with error. The batch ends \"done\", or stays \"stopped\" after a stop. options: each string value is cut to 600 characters; empty or \"default\" means null. Keys read: notes, lettering, imageProvider, videoProvider, adKind, voiceId, textMode, talent. Name defaults to \"<template name> · batch\" (cut to 120). Each product: productName cut to 140, link kept only when it starts with http(s)://, facts cut to 2000; it needs a name or a link, and photos or a link. The same fields can be sent as JSON (Content-Type: application/json) by agents that send nothing else (ChatGPT Actions): file fields as http(s) URLs, a list of photos as an array of URLs, items / options as JSON values.",
         "requestBody": {
           "required": true,
           "content": {
             "multipart/form-data": {
               "schema": {
                 "$ref": "#/components/schemas/SocialBatchStartFormDto"
+              }
+            },
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "multipart/form-data fields.",
+                "properties": {
+                  "templateId": {
+                    "type": "string",
+                    "description": "Required. A template of the current brand.",
+                    "example": "7b0e4a2c-1d3f-4c5b-8a6e-9f0d1c2b3a4e",
+                    "format": "uuid"
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "Batch name, max 120; default \"<template name> · batch\".",
+                    "example": "Autumn jerseys"
+                  },
+                  "confirmTotal": {
+                    "type": "number",
+                    "description": "Required. The estimate total the user saw (GET /api/social/batches?estimate=…&n=…).",
+                    "example": 21.75
+                  },
+                  "options": {
+                    "type": "string",
+                    "description": "JSON object of string options, each cut to 600; empty or \"default\" = null. Keys used: notes, lettering, imageProvider, videoProvider, adKind (social|ugc|vsl), voiceId, textMode (onscreen|captions|none), talent.",
+                    "example": "{\"adKind\":\"ugc\",\"voiceId\":\"house-m1\",\"imageProvider\":\"default\"}"
+                  },
+                  "items": {
+                    "type": "string",
+                    "description": "Required. JSON array, 1-20 products: [{ productName?, link?, facts? }]. Each needs a name or a link, and photos or a link.",
+                    "example": "[{\"productName\":\"Tigers jersey\",\"facts\":\"Patch on the LEFT sleeve.\"},{\"link\":\"https://shop.example.com/products/lions-jersey\"}]"
+                  },
+                  "photos_0": {
+                    "type": "array",
+                    "description": "Photos of product 0 (repeat for photos_1, photos_2…): up to 10, PNG/JPEG/WebP, max 15MB each. Empty files are ignored. Or an http(s) URL instead of the file: the server downloads it with the same type and size limits (public hosts only, at most 3 redirects, 30 s).",
+                    "items": {
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "format": "uri",
+                          "description": "In JSON: an http(s) URL the app downloads."
+                        },
+                        {
+                          "type": "string",
+                          "format": "uri",
+                          "description": "An http(s) URL the server downloads (same limits as the file).",
+                          "example": "https://example.com/photo.jpg"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "templateId",
+                  "confirmTotal",
+                  "items"
+                ]
               }
             }
           }
@@ -1645,7 +1845,7 @@
         ],
         "operationId": "SocialTemplates_use",
         "summary": "Make a video from a template (spends credits)",
-        "description": "Answers at once with a new project (status \"adapting\"); the run is created in the background — poll GET /api/social/{id} until status \"created\" (runId set) or \"failed\". No download and no analysis: the template's reference, format, style, sound and shots are reused. In the background: the shot instructions are adapted to the new product (Claude model calls (lib/social/analyze.ts structured: through the Claude Code backend when it is signed in, else the Anthropic API) — these spend Claude plan usage or API money); the template's spoken lines are rewritten for it (Claude; the reference is transcribed with ElevenLabs speech-to-text (Scribe, paid per audio minute) first when the template has no transcript and plays its reference audio); the run is created — reference frames extracted, the voiceover read with ElevenLabs text-to-speech (paid per character; takes are cached by text and voice) when the sound is a voice, and **credits held for the template's estimate** — then handed to the worker, which draws the frames (paid image calls) and stops at the frame review. The template's uses counter is incremented once the run exists. Form: lettering \"stitched\" or \"printed\" adds a fixed sentence about how the lettering is made (stored in the brief and product facts); other values are ignored. For the string options, an empty value or \"default\" means the template's or the environment's. adKind and textMode outside their sets are ignored. Name defaults to \"<productName> · template\". The template is checked before any photo is saved. The signed-in user is stamped as the project's creator.",
+        "description": "Answers at once with a new project (status \"adapting\"); the run is created in the background — poll GET /api/social/{id} until status \"created\" (runId set) or \"failed\". No download and no analysis: the template's reference, format, style, sound and shots are reused. In the background: the shot instructions are adapted to the new product (Claude model calls (lib/social/analyze.ts structured: through the Claude Code backend when it is signed in, else the Anthropic API) — these spend Claude plan usage or API money); the template's spoken lines are rewritten for it (Claude; the reference is transcribed with ElevenLabs speech-to-text (Scribe, paid per audio minute) first when the template has no transcript and plays its reference audio); the run is created — reference frames extracted, the voiceover read with ElevenLabs text-to-speech (paid per character; takes are cached by text and voice) when the sound is a voice, and **credits held for the template's estimate** — then handed to the worker, which draws the frames (paid image calls) and stops at the frame review. The template's uses counter is incremented once the run exists. Form: lettering \"stitched\" or \"printed\" adds a fixed sentence about how the lettering is made (stored in the brief and product facts); other values are ignored. For the string options, an empty value or \"default\" means the template's or the environment's. adKind and textMode outside their sets are ignored. Name defaults to \"<productName> · template\". The template is checked before any photo is saved. The signed-in user is stamped as the project's creator. The same fields can be sent as JSON (Content-Type: application/json) by agents that send nothing else (ChatGPT Actions): file fields as http(s) URLs, a list of photos as an array of URLs, items / options as JSON values.",
         "parameters": [
           {
             "name": "id",
@@ -1665,6 +1865,106 @@
             "multipart/form-data": {
               "schema": {
                 "$ref": "#/components/schemas/SocialTemplateUseFormDto"
+              }
+            },
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "multipart/form-data fields.",
+                "properties": {
+                  "productName": {
+                    "type": "string",
+                    "description": "Required.",
+                    "example": "Lions jersey"
+                  },
+                  "photos": {
+                    "type": "array",
+                    "description": "Required, 1-10 (front and back at least), PNG/JPEG/WebP, max 15MB each. Empty files are ignored. Or an http(s) URL instead of the file: the server downloads it with the same type and size limits (public hosts only, at most 3 redirects, 30 s).",
+                    "items": {
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "format": "uri",
+                          "description": "In JSON: an http(s) URL the app downloads."
+                        },
+                        {
+                          "type": "string",
+                          "format": "uri",
+                          "description": "An http(s) URL the server downloads (same limits as the file).",
+                          "example": "https://example.com/photo.jpg"
+                        }
+                      ]
+                    }
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "Project name; default \"<productName> · template\".",
+                    "example": "Lions jersey · template"
+                  },
+                  "notes": {
+                    "type": "string",
+                    "description": "Free notes, stored as the brief.",
+                    "example": "Gold trim on the collar."
+                  },
+                  "lettering": {
+                    "type": "string",
+                    "description": "How the lettering is made; other values ignored.",
+                    "example": "stitched",
+                    "enum": [
+                      "stitched",
+                      "printed"
+                    ]
+                  },
+                  "imageProvider": {
+                    "type": "string",
+                    "description": "Image model; empty or default = the environment's.",
+                    "example": "default"
+                  },
+                  "videoProvider": {
+                    "type": "string",
+                    "description": "Video model; empty or default = the environment's.",
+                    "example": "grok"
+                  },
+                  "adKind": {
+                    "type": "string",
+                    "description": "Kind of ad; default the template's.",
+                    "example": "ugc",
+                    "enum": [
+                      "social",
+                      "ugc",
+                      "vsl"
+                    ]
+                  },
+                  "voiceId": {
+                    "type": "string",
+                    "description": "Voice; default the template's.",
+                    "example": "house-m2"
+                  },
+                  "textMode": {
+                    "type": "string",
+                    "description": "Words on screen; default the project default (onscreen).",
+                    "example": "captions",
+                    "enum": [
+                      "onscreen",
+                      "captions",
+                      "none"
+                    ]
+                  },
+                  "talent": {
+                    "type": "string",
+                    "description": "Who stands in for a person.",
+                    "example": "Man in his thirties, short beard."
+                  },
+                  "productFacts": {
+                    "type": "string",
+                    "description": "What the user states about the product.",
+                    "example": "Patch on the RIGHT sleeve."
+                  }
+                },
+                "required": [
+                  "productName",
+                  "photos"
+                ]
               }
             }
           }
