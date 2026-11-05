@@ -2,7 +2,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
 contextBridge.exposeInMainWorld('setup', {
-  info: () => ipcRenderer.invoke('setup:info'),
+  info: (dir?: string) => ipcRenderer.invoke('setup:info', dir),
   chooseFolder: (current: string) => ipcRenderer.invoke('setup:folder', current),
   chooseFile: (kind: 'dump' | 'accounts') => ipcRenderer.invoke('setup:file', kind),
   testServer: (url: string) => ipcRenderer.invoke('setup:test', url),

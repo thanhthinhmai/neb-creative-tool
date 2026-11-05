@@ -109,15 +109,21 @@
 
       async function refreshFree() {
         const info = await window.setup.info(state.dataDir);
-        $('free').textContent = info.freeGB == null ? '' : `${info.freeGB} GB free on this drive.`;
+        $('free').textContent = freeText(info);
       }
+
+      // A USB drive in exFAT / FAT / NTFS on a Mac: videos go there, the database and sign-ins stay on the Mac (main.ts foreignVolume).
+      const freeText = (info) =>
+        [info.freeGB == null ? '' : `${info.freeGB} GB free on this drive.`, info.foreign ? `This drive is ${info.foreign}: videos are kept on it, the database and sign-ins on this Mac.` : '']
+          .filter(Boolean)
+          .join(' ');
 
       (async () => {
         const info = await window.setup.info();
         setPath('dataDir', info.dataDir);
         $('lan').checked = info.lan;
         $('server').value = info.serverUrl || '';
-        $('free').textContent = info.freeGB == null ? '' : `${info.freeGB} GB free on this drive.`;
+        $('free').textContent = freeText(info);
         if (info.hasToken) $('tokenHint').textContent = 'A token is kept. Leave this empty to keep it, or paste a new one.';
         // Licensed builds get new versions through the license server: no GitHub token.
         if (info.licensed) $('updates').style.display = 'none';

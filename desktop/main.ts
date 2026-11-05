@@ -29,7 +29,7 @@
  */
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, safeStorage, shell, Tray } from 'electron';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, statfsSync, statSync, writeFileSync, type WriteStream } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statfsSync, statSync, writeFileSync, type WriteStream } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -224,6 +224,7 @@ function childEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
     BACKUP_DIR: path.join(DATA, 'backup'),
     ...(bin ? { PG_BIN: bin } : {}),
     ...upscaler(),
+    ...(BROWSER_DIR ? { BROWSER_PROFILES_DIR: BROWSER_DIR } : {}),
     // Next checks the license too (lib/license/gate.ts).
     ...(licenseRequired() ? { CT_LICENSE_GATE: gateFile() } : {}),
     ...extra,
@@ -326,6 +327,9 @@ function stopLeftovers() {
 // ---------------------------------------------------------------- start
 
 let DATA = '';
+/** Set when the data folder is on a drive macOS does not write natively (foreignVolume). */
+let DB_DIR = '';
+let BROWSER_DIR = '';
 let db: EmbeddedDb | null = null;
 let url = '';
 let win: BrowserWindow | null = null;
@@ -373,7 +377,7 @@ function showSplash() {
 
 async function startDb() {
   step('Starting the database');
-  db = await startEmbeddedDb({ dir: path.join(DATA, 'db'), log: (l) => log('db', l) });
+  db = await startEmbeddedDb({ dir: DB_DIR || path.join(DATA, 'db'), log: (l) => log('db', l) });
   log('desktop', `database on 127.0.0.1:${db.port}`);
 }
 
@@ -476,6 +480,42 @@ function freeGB(dir: string): number | null {
   }
 }
 
+/**
+ * macOS: the file system of the volume holding `dir` when macOS does not write
+ * it natively (exFAT, FAT, NTFS — most USB drives), else null. On those macOS
+ * puts a "._name" file beside every file it writes; Postgres trips over them
+ * when it makes its database ("could not create file base/4/._1255: File
+ * exists"), and Chrome profiles fare no better.
+ */
+function foreignVolume(dir: string): string | null {
+  if (process.platform !== 'darwin') return null;
+  let real = dir;
+  while (real && !existsSync(real)) real = path.dirname(real);
+  try {
+    real = realpathSync(real);
+  } catch {
+    return null;
+  }
+  const out = spawnSync('mount', [], { encoding: 'utf8' }).stdout ?? '';
+  let best = '';
+  let type = '';
+  for (const line of out.split('\n')) {
+    // "/dev/disk4s1 on /Volumes/Quangph2 (exfat, local, nodev, nosuid, noowners)"
+    const m = /^.+? on (.+) \(([^,)]+)/.exec(line);
+    if (!m) continue;
+    const mp = m[1];
+    const inside = real === mp || real.startsWith(mp === '/' ? '/' : `${mp}/`);
+    if (inside && mp.length > best.length) {
+      best = mp;
+      type = m[2].trim();
+    }
+  }
+  return type && !/^(apfs|hfs)$/i.test(type) ? type : null;
+}
+
+/** On such a volume the database and the browser profiles live on this Mac; videos stay on the chosen drive. */
+const localDir = () => path.join(app.getPath('userData'), 'local');
+
 type SetupChoice = { mode: 'host'; dataDir: string; lan: boolean; githubToken?: string; import?: ImportChoice } | { mode: 'client'; serverUrl: string };
 
 /** The setup window; resolves with what was chosen (closing it quits). */
@@ -500,6 +540,7 @@ function runSetup(): Promise<SetupChoice> {
       hasToken: Boolean(cfg.githubToken),
       licensed: licenseRequired(),
       freeGB: freeGB(dir || cfg.dataDir || defaultDataDir()),
+      foreign: foreignVolume(dir || cfg.dataDir || defaultDataDir()),
     }));
     ipcMain.handle('setup:folder', async (_e, current?: string) => {
       const r = await dialog.showOpenDialog(w, { defaultPath: current || undefined, properties: ['openDirectory', 'createDirectory'] });
@@ -895,11 +936,17 @@ async function manageLicense() {
 async function startHost(importChoice: ImportChoice = {}) {
   const lan = readConfig().lan ?? false;
   DATA = dataDir();
+  const foreign = foreignVolume(DATA);
+  if (foreign) {
+    DB_DIR = path.join(localDir(), 'db');
+    BROWSER_DIR = path.join(localDir(), 'browser');
+  }
   log('desktop', `start host ${app.getVersion()}${DEV ? ' (dev)' : ''}, data ${DATA}, code ${resources}, staff access ${lan ? 'on' : 'off'}`);
   showSplash();
   if (!DEV && !existsSync(path.join(resources, '.next', 'BUILD_ID'))) throw new Error('The app is not built: run `npm run build` first (or `npm run desktop:dev`).');
   stopLeftovers();
   writeGate();
+  if (foreign) log('desktop', `data folder is on ${foreign}: database and sign-ins kept in ${localDir()}, videos in ${DATA}`);
   log('desktop', `tools: pg_dump ${pgBin() ?? 'missing (no backups)'}; Real-ESRGAN ${upscaler().UPSCALER_DIR ?? 'not shipped'}`);
   await startDb();
   await importOld(importChoice);
