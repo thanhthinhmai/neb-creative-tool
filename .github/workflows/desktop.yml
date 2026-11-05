@@ -5,7 +5,12 @@
 # The tag's number becomes the app's version. Each team server (Host) with an
 # update token copies the release into its releases folder within 4 hours (or
 # at once: tray › Updates › Check for updates); staff computers follow from there.
-# "Run workflow" by hand builds the installers as artifacts only, without a release.
+# "Run workflow" by hand builds the installers as artifacts only (kept 1 day), without a release.
+#
+# A tag: a draft release is made first, each build puts its installer and
+# latest*.yml straight on it, and the draft is published once both are there
+# (apps read /releases/latest, which never shows a draft). No artifacts in
+# between: they count against the account's artifact storage quota, ~1 GB a run.
 #
 # License keys (desktop/license.ts): set the repository variable CT_LICENSE_SERVER
 # (Settings › Secrets and variables › Actions › Variables, e.g. https://app.example.com)
@@ -23,7 +28,20 @@ permissions:
   contents: write
 
 jobs:
+  draft:
+    if: startsWith(github.ref, 'refs/tags/desktop-v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||             gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft               --title "CreativeTool ${GITHUB_REF_NAME#desktop-v}"               --notes "Desktop app installers (not signed). Licensed apps get it through the license server by themselves."
+
   build:
+    needs: draft
+    # A manual run has no draft to wait for.
+    if: ${{ !cancelled() && (needs.draft.result == 'success' || needs.draft.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:
@@ -61,7 +79,21 @@ jobs:
       - name: Check the secrets vault (macOS Keychain)
         if: runner.os == 'macOS'
         run: npx tsx scripts/desktop-vault-check.ts
+      - name: Put the installer on the draft release
+        if: startsWith(github.ref, 'refs/tags/desktop-v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          installers=(release-build/CreativeTool-*.exe release-build/CreativeTool-*.dmg)
+          ymls=(release-build/latest*.yml)
+          [ ${#installers[@]} -gt 0 ] && [ ${#ymls[@]} -gt 0 ] || { echo "no installer or yml in release-build"; exit 1; }
+          # The installer first, its yml last: an updater never sees a version whose file is not there.
+          gh release upload "$GITHUB_REF_NAME" "${installers[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$GITHUB_REF_NAME" "${ymls[@]}" --repo "$GITHUB_REPOSITORY" --clobber
       - uses: actions/upload-artifact@v4
+        if: ${{ !startsWith(github.ref, 'refs/tags/desktop-v') }}
         with:
           name: desktop-${{ matrix.os }}
           path: |
@@ -69,23 +101,18 @@ jobs:
             release-build/CreativeTool-*.dmg
             release-build/latest*.yml
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 1
 
   release:
     needs: build
     if: startsWith(github.ref, 'refs/tags/desktop-v')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-      - name: GitHub release
+      - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ls -la dist
-          gh release create "$GITHUB_REF_NAME" dist/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "CreativeTool ${GITHUB_REF_NAME#desktop-v}" \
-            --notes "Desktop app installers (not signed). Team servers with an update token pick this up by themselves."
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name'
+          n=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets | length')
+          [ "$n" -ge 4 ] || { echo "expected 4 files (exe, dmg, latest.yml, latest-mac.yml), found $n"; exit 1; }
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
