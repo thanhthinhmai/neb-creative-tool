@@ -56,6 +56,20 @@ export interface EditState {
   captions: { on: boolean; preset: string | null };
   /** The source's own sound, 0 = muted. */
   audio: { volume: number };
+  /**
+   * Areas erased from every shot (LaMa, lib/render/inpaint.ts): fractions
+   * (0–1) of the source frame, x/y = top-left. Logos, timestamps, stray
+   * objects in the user's own footage. Older edits have none.
+   */
+  erase?: EraseArea[];
+}
+
+export interface EraseArea {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
 }
 
 /** One step of the undo history: the state before an edit, and what the edit was. */

@@ -7,7 +7,7 @@ import { runFlo, normaliseModel } from '@/lib/flo/agent';
 import { buildHistory, buildTranscript } from '@/lib/flo/history';
 import { endTurn, startTurn } from '@/lib/flo/running';
 import { videoEditKit } from '@/lib/videoEdit/agent';
-import { buildPreview } from '@/lib/videoEdit/build';
+import { previewInBackground } from '@/lib/videoEdit/build';
 import { withIdempotency } from '@/lib/api/idempotency';
 
 export const maxDuration = 800;
@@ -93,7 +93,8 @@ async function postHandler(req: Request, ctx: { params: Promise<{ id: string }> 
         if (kit.changed()) {
           send({ type: 'building' });
           try {
-            send({ type: 'preview', url: await buildPreview(id) });
+            // In the background: erasing can outlast this stream, and it finishes even if the page is closed.
+            send({ type: 'preview', url: await previewInBackground(id) });
           } catch (err) {
             send({ type: 'error', message: `The preview could not be rendered: ${err instanceof Error ? err.message : String(err)}` });
           }

@@ -13,6 +13,7 @@ import { run as ffmpeg } from '../render/ffmpeg';
 import { renderRun } from '../render/render';
 import { localPath, persistRemote, save } from '../storage';
 import { buildRun, cutShot, shotSeconds, stillOf } from './build';
+import { cleanAreas, eraseEstimate, markedStill, minutes } from './erase';
 import { changeState, loadEdit, newShotId, undoLast } from './project';
 import type { EditShot, EditState } from './types';
 
@@ -41,6 +42,9 @@ export function describe(state: EditState): string {
     `Video ${state.width}x${state.height} (${state.aspectRatio}), ${fmt(total)} s now (source ${fmt(state.durationS)} s), ${state.shots.length} shots.`,
     `Captions from the spoken words: ${state.captions.on ? `on (${state.captions.preset ?? CAPTION_PRESETS[0].id})` : 'off'}. Original sound: ${state.hasAudio ? `${Math.round(state.audio.volume * 100)}%` : 'none (silent source)'}.`,
     state.words.length ? '' : 'No spoken words were found in the source.',
+    state.erase?.length
+      ? `Erased from every shot: ${state.erase.map((a, k) => `area ${k + 1} (x ${a.x}, y ${a.y}, w ${a.w}, h ${a.h})`).join('; ')}.`
+      : '',
   ].filter(Boolean);
   let t = 0;
   for (const [i, s] of state.shots.entries()) {
@@ -242,6 +246,41 @@ export function videoEditKit(args: { editId: string; brandId: string }): AgentKi
       },
     },
 
+    erase_areas: {
+      description:
+        'Erase small things from the picture of every shot — a logo or watermark of the user\'s own brand, a date stamp, a stray object — by drawing boxes over them; an AI model (LaMa, on this machine, free) paints in what should be behind, frame by frame. ' +
+        'Boxes are fractions (0–1) of the frame: x, y = top-left corner, w, h = size. Measure first: call with check_only true (and your guess, or no areas) to get a still with grid lines every 10 % (yellow = 50 %) and your boxes in red; adjust until each box covers its thing with a small margin, then call without check_only. ' +
+        'areas replaces the current list; an empty list without check_only removes the erasing. SLOW: about 2 s per frame of the edit (30 frames per second of video), faster when the picture around the box stands still — say how long before starting. ',
+      shape: {
+        areas: z
+          .array(z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() }))
+          .describe('Boxes as fractions of the frame (0–1). At most 6, each at most 60 % of the width/height.'),
+        check_only: z.boolean().optional().describe('true = only show the still with the grid and these boxes; change nothing.'),
+        shot: z.number().int().optional().describe('Which shot to show the still from (position, from 1). Default 1.'),
+      },
+      label: (i) => (i.check_only ? 'Measuring the area to erase…' : (i.areas as unknown[])?.length ? 'Setting the areas to erase…' : 'Removing the erasing…'),
+      run: async (input) => {
+        const s = await state();
+        const areas = cleanAreas(input.areas);
+        const { shot } = at(s, input.shot ?? 1);
+        const t = (shot.from + shot.to) / 2;
+        const image: ToolImage = { mediaType: 'image/jpeg', data: await markedStill(s, t, areas) };
+        if (input.check_only) {
+          return { text: `Source frame at ${fmt(t)} s (shot #${at(s, input.shot ?? 1).i + 1}) with grid lines every 10 % and ${areas.length || 'no'} box${areas.length === 1 ? '' : 'es'} in red. Nothing changed.`, images: [image] };
+        }
+        const result = await edit(areas.length ? `erasing ${areas.length} area${areas.length > 1 ? 's' : ''}` : 'removed the erasing', (st) => {
+          st.erase = areas.map((a) => ({ id: newShotId(), ...a }));
+        });
+        const est = eraseEstimate({ ...s, erase: areas.map((a) => ({ id: '', ...a })) });
+        return {
+          text: areas.length
+            ? `${result}\n\nThe preview is rebuilt after this reply; erasing every shot takes up to about ${minutes(est)} (less on still shots, cached after). Look at the shots after to check it.`
+            : result,
+          images: areas.length ? [image] : [],
+        };
+      },
+    },
+
     set_text: {
       description: 'Put words on screen over one shot (for its whole length), or remove them with an empty text. Rendered by the app in a clean social style, never by an AI model, so spelling is exact. Free.',
       shape: {
@@ -410,6 +449,7 @@ How the edit works
 - Changing what is IN the picture (a table's colour, clothing, an object) needs ai_edit_shot, which costs credits: tell the user which shots and the price, and wait for a yes, unless they already asked for exactly that knowing it costs. After an AI edit, look at the shot and say honestly if it came out wrong.
 - Words on screen go through set_text (rendered exactly by the app). Captions follow the spoken words and need speech in the source.
 - To get rid of text burned into the video, hide_burned_text zooms it out of the frame; look at the shots first to judge how much of the height the text takes (amount), and after to check it is gone and nothing important was cut.
+- To remove a small thing that zooming cannot reach (a logo in a corner, a date stamp, an object), erase_areas paints it out: measure with check_only first, tell the user it is slow (the tool gives the time), then set it. It is free.
 
 How you talk
 - Reply in the user's language (usually Vietnamese), short and plain: what you changed, by shot, and anything you could not do.

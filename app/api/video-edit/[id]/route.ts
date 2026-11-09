@@ -3,11 +3,14 @@ import { asc, desc, eq } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import { chatMessages, conversations, editProjects, exportVersions, runs } from '@/lib/db/schema';
 import { editInBrand, notFound } from '@/lib/api/guard';
-import { shotSeconds, shotStrip } from '@/lib/videoEdit/build';
+import { erasing, previewBuilding, previewErrors, shotSeconds, shotStrip } from '@/lib/videoEdit/build';
+import { eraseEstimate } from '@/lib/videoEdit/erase';
 
 /**
  * One edit.
- *   GET     status, the preview, the shots as last built, the chat, the latest export
+ *   GET     status, the preview, the shots as last built, the chat, the latest export,
+ *           the erase areas and, while they are being erased, how far it is;
+ *           whether the preview is being rebuilt in the background
  *   PATCH   { name } rename
  *   DELETE  the edit, its run and its chat (the uploaded file stays in storage)
  */
@@ -45,6 +48,15 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
       undo: edit.history.length ? edit.history[edit.history.length - 1].what : null,
       exportUrl: exp?.url ?? null,
       exportedAt: exp?.createdAt ?? null,
+      erase: state?.erase ?? [],
+      /** About how long erasing one area from the whole edit takes, in seconds. */
+      eraseEstimateS: state ? eraseEstimate(state, 1) : 0,
+      /** While shots are being erased: which shot and how many of its frames are done. */
+      erasing: erasing.get(id) ?? null,
+      /** The preview is being rebuilt in the background (after erasing, a chat turn or undo). */
+      previewBuilding: previewBuilding(id),
+      /** Why the last background rebuild failed, if it did. */
+      previewError: previewErrors.get(id) ?? null,
     },
     shots,
     messages: messages.map((m) => ({

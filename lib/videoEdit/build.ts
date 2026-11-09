@@ -7,6 +7,7 @@ import { editProjects, projects, runs, segments } from '../db/schema';
 import { CAPTION_PRESETS, getCaptionPreset } from '../domain/captions';
 import { renderRun } from '../render/render';
 import { FfmpegError, probeDuration, run as ffmpeg } from '../render/ffmpeg';
+import { eraseVideo } from '../render/inpaint';
 import { loadCached, localPath, save } from '../storage';
 import type { EditShot, EditState } from './types';
 
@@ -81,24 +82,82 @@ function zoomFilter(s: EditShot): string | null {
   return `crop=trunc(iw*${keep.toFixed(4)}/2)*2:trunc(ih*${keep.toFixed(4)}/2)*2:(iw-iw*${keep.toFixed(4)})/2:ih*${top.toFixed(4)}`;
 }
 
-/** One shot's clip: its stretch of the source (or of its AI edit), zoomed and retimed. Cached. */
-export async function cutShot(state: EditState, s: EditShot): Promise<string> {
+/**
+ * Erase progress per edit while its shots are being cleaned (GET /api/video-edit/[id] shows it),
+ * and the erasing under way. On globalThis: each route can have its own copy of this module.
+ */
+const g = globalThis as unknown as {
+  __editErasing?: Map<string, { shot: number; shots: number; done: number; total: number }>;
+  __editErasingNow?: Map<string, Promise<string>>;
+};
+export const erasing = (g.__editErasing ??= new Map());
+const erasingNow = (g.__editErasingNow ??= new Map());
+
+const eraseSig = (state: EditState) => (state.erase ?? []).map((a) => [a.x, a.y, a.w, a.h].map((n) => n.toFixed(4)).join(',')).join(';');
+
+/**
+ * The shot's stretch with the edit's erase areas filled in, retimed to its
+ * speed at FPS, at the source size. Cached by source, stretch, speed and areas;
+ * two callers asking for the same one share the work.
+ */
+async function erasedStretch(state: EditState, s: EditShot, source: string, from: number, len: number, onProgress?: (done: number, total: number) => void): Promise<string> {
+  const w = Math.floor(state.width / 2) * 2;
+  const h = Math.floor(state.height / 2) * 2;
+  const key = `edit-erase|v1|${source}|${from.toFixed(3)}|${len.toFixed(3)}|${s.speed}|${eraseSig(state)}|${w}x${h}`;
+  const cached = await loadCached<{ v: string }>(key, 'mp4');
+  if (cached) return cached.url;
+  const running = erasingNow.get(key);
+  if (running) return running;
+  const job = (async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'edit-erase-'));
+    try {
+      const out = path.join(dir, 'e.mp4');
+      await eraseVideo({
+        input: localPath(source)!,
+        from,
+        len,
+        width: w,
+        height: h,
+        fps: FPS,
+        preFilter: `setpts=(PTS-STARTPTS)/${s.speed}`,
+        rects: state.erase ?? [],
+        output: out,
+        onProgress,
+      });
+      return (await save({ data: await readFile(out), ext: 'mp4', key, meta: { v: 'erase' } })).url;
+    } finally {
+      await rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+  })().finally(() => erasingNow.delete(key));
+  erasingNow.set(key, job);
+  return job;
+}
+
+/**
+ * One shot's clip: its stretch of the source (or of its AI edit), erased,
+ * zoomed and retimed. Cached. `onProgress` follows the erasing, the slow part.
+ */
+export async function cutShot(state: EditState, s: EditShot, onProgress?: (done: number, total: number) => void): Promise<string> {
   const source = s.ai ? s.ai.url : state.sourceUrl;
-  const file = localPath(source);
-  if (!file) throw new Error(`The clip ${source} is not on this machine.`);
+  if (!localPath(source)) throw new Error(`The clip ${source} is not on this machine.`);
   const from = s.ai ? Math.max(0, s.from - s.ai.aiFrom) : s.from;
   const len = s.to - s.from;
   const zoom = zoomFilter(s);
-  const key = `edit-cut|${CUT_VERSION}|${source}|${from.toFixed(3)}|${len.toFixed(3)}|${s.speed}|${zoom ?? '-'}|${state.width}x${state.height}`;
+  const erase = state.erase?.length ? eraseSig(state) : '';
+  const key = `edit-cut|${CUT_VERSION}|${source}|${from.toFixed(3)}|${len.toFixed(3)}|${s.speed}|${zoom ?? '-'}|${state.width}x${state.height}${erase ? `|erase:${erase}` : ''}`;
   const cached = await loadCached<{ v: string }>(key, 'mp4');
   if (cached) return cached.url;
+  // Erasing works on the source picture (the areas are measured on it), before the zoom; it also retimes.
+  const erased = erase ? await erasedStretch(state, s, source, from, len, onProgress) : null;
+  const file = localPath(erased ?? source)!;
   const w = Math.round(state.width / 2) * 2;
   const h = Math.round(state.height / 2) * 2;
-  const vf = [zoom, `scale=${w}:${h}:flags=lanczos`, 'setsar=1', `setpts=(PTS-STARTPTS)/${s.speed}`, `fps=${FPS}`].filter(Boolean).join(',');
+  const vf = [zoom, `scale=${w}:${h}:flags=lanczos`, 'setsar=1', erased ? null : `setpts=(PTS-STARTPTS)/${s.speed}`, erased ? null : `fps=${FPS}`].filter(Boolean).join(',');
   const dir = await mkdtemp(path.join(os.tmpdir(), 'edit-cut-'));
   try {
     const out = path.join(dir, 'c.mp4');
-    await ffmpeg(['-ss', from.toFixed(3), '-t', len.toFixed(3), '-i', file, '-vf', vf, '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17', '-pix_fmt', 'yuv420p', out]);
+    const range = erased ? [] : ['-ss', from.toFixed(3), '-t', len.toFixed(3)];
+    await ffmpeg([...range, '-i', file, '-vf', vf, '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17', '-pix_fmt', 'yuv420p', out]);
     return (await save({ data: await readFile(out), ext: 'mp4', key, meta: { v: CUT_VERSION } })).url;
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {});
@@ -181,7 +240,13 @@ export async function buildRun(editId: string): Promise<{ runId: string; total: 
   const total = +state.shots.reduce((n, s) => n + shotSeconds(s), 0).toFixed(3);
 
   const clips: string[] = [];
-  for (const s of state.shots) clips.push(await cutShot(state, s));
+  try {
+    for (const [i, s] of state.shots.entries()) {
+      clips.push(await cutShot(state, s, (done, total) => erasing.set(editId, { shot: i + 1, shots: state.shots.length, done, total })));
+    }
+  } finally {
+    erasing.delete(editId);
+  }
   const frames = await Promise.all(clips.map((c) => stillOf(c, 'start', 540)));
   const audioUrl = await buildAudio(state, total);
   const words = wordsOnTimeline(state);
@@ -241,6 +306,51 @@ export async function buildPreview(editId: string): Promise<string> {
   await db.update(editProjects).set({ previewUrl: r.url, previewAt: new Date(), updatedAt: new Date() }).where(eq(editProjects.id, editId));
   return r.url;
 }
+
+/**
+ * The preview rebuilt in the background, not tied to a request: erasing can
+ * take many minutes, longer than a request should stay open, and it should
+ * finish even when the page is closed. One build per edit at a time; asking
+ * again while one runs builds once more after it (the state changed). The
+ * promise is the URL of the last build. GET /api/video-edit/[id] shows
+ * `previewBuilding` and, if the last one failed, `previewError`.
+ */
+const gp = globalThis as unknown as {
+  __editPreview?: Map<string, { job: Promise<string>; again: boolean }>;
+  __editPreviewError?: Map<string, string>;
+};
+const previewJobs = (gp.__editPreview ??= new Map());
+export const previewErrors = (gp.__editPreviewError ??= new Map());
+
+export function previewInBackground(editId: string): Promise<string> {
+  const now = previewJobs.get(editId);
+  if (now) {
+    now.again = true;
+    return now.job;
+  }
+  const entry = { job: null as unknown as Promise<string>, again: false };
+  entry.job = (async () => {
+    previewErrors.delete(editId);
+    try {
+      let url = await buildPreview(editId);
+      while (entry.again) {
+        entry.again = false;
+        url = await buildPreview(editId);
+      }
+      return url;
+    } catch (err) {
+      previewErrors.set(editId, err instanceof Error ? err.message : String(err));
+      throw err;
+    } finally {
+      previewJobs.delete(editId);
+    }
+  })();
+  entry.job.catch(() => {}); // a caller that left must not leave an unhandled rejection
+  previewJobs.set(editId, entry);
+  return entry.job;
+}
+
+export const previewBuilding = (editId: string) => previewJobs.has(editId);
 
 /** The run's segments as the page shows them. */
 export async function shotStrip(runId: string) {

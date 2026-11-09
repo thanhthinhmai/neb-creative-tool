@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge, Button, Card, Notice, PageHeader, Spinner, Textarea, toast } from '@/components/ui';
 import { Markdown } from '@/components/flo/Markdown';
+import { type Area, ErasePanel } from './ErasePanel';
 
 interface Shot {
   index: number;
@@ -30,6 +31,11 @@ interface Edit {
   hasSpeech: boolean;
   undo: string | null;
   exportUrl: string | null;
+  erase: Area[];
+  eraseEstimateS: number;
+  erasing: { shot: number; shots: number; done: number; total: number } | null;
+  previewBuilding: boolean;
+  previewError: string | null;
 }
 
 const IDEAS = [
@@ -52,6 +58,7 @@ export function EditWorkspace({ id }: { id: string }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [missing, setMissing] = useState(false);
+  const [erasePanel, setErasePanel] = useState(false);
   const player = useRef<HTMLVideoElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
@@ -83,6 +90,14 @@ export function EditWorkspace({ id }: { id: string }) {
       clearTimeout(timer);
     };
   }, [load]);
+
+  // While erasing (or a chat turn rebuilds the preview), follow how far it is.
+  const following = busy === 'erase' || building || Boolean(edit?.previewBuilding);
+  useEffect(() => {
+    if (!following) return;
+    const t = setInterval(() => void load(), 2500);
+    return () => clearInterval(t);
+  }, [following, load]);
 
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: 'end' });
@@ -153,15 +168,34 @@ export function EditWorkspace({ id }: { id: string }) {
     abortRef.current?.abort();
   }
 
-  async function action(name: 'undo' | 'export') {
+  async function action(name: 'undo' | 'export' | 'erase', extra: Record<string, unknown> = {}) {
     setBusy(name);
-    const res = await fetch(`/api/video-edit/${id}/actions`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: name }) }).catch(() => null);
+    const res = await fetch(`/api/video-edit/${id}/actions`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: name, ...extra }) }).catch(() => null);
     const j = res ? await res.json().catch(() => ({})) : {};
-    setBusy(null);
     if (!res?.ok) {
+      setBusy(null);
       toast(j.error ?? 'That did not work.', { tone: 'error' });
+      await load();
       return;
     }
+    if (name === 'erase') {
+      // The server erases in the background (minutes): follow it until the new preview is up.
+      const areas = (extra.areas as Area[]).length;
+      setErasePanel(false);
+      if (areas && j.estimateS > 60) toast(`Erasing started: up to about ${Math.round(j.estimateS / 60)} min. You can leave the page; it keeps going.`, { tone: 'info' });
+      let e: Edit | null = null;
+      for (let misses = 0; misses < 40; ) {
+        await new Promise((r) => setTimeout(r, 2500));
+        e = await load();
+        if (!e) misses++;
+        else if (!e.previewBuilding) break;
+      }
+      setBusy(null);
+      if (e?.previewError) toast(`Erasing failed: ${e.previewError}`, { tone: 'error' });
+      else toast(areas ? 'Erased. Play the preview to check it.' : 'Erasing removed.', { tone: 'success' });
+      return;
+    }
+    setBusy(null);
     if (name === 'undo') toast(`Undone: ${j.undone}`, { tone: 'success' });
     if (name === 'export') toast('The final video is rendered.', { tone: 'success' });
     await load();
@@ -171,6 +205,8 @@ export function EditWorkspace({ id }: { id: string }) {
   if (!edit) return <p className="text-body text-ink-3">Reading…</p>;
 
   const wide = edit.aspectRatio === '16:9';
+  // Buttons wait while the preview is rebuilt, also one started before the page was opened.
+  const locked = streaming || busy !== null || edit.previewBuilding;
   const fmt = (n: number) => `${n.toFixed(1)}s`;
 
   return (
@@ -201,18 +237,24 @@ export function EditWorkspace({ id }: { id: string }) {
             <Card padded={false} className="overflow-hidden">
               <div className={`relative bg-black ${wide ? 'aspect-video' : edit.aspectRatio === '1:1' ? 'aspect-square' : 'aspect-[9/16] max-h-[70vh]'} mx-auto`}>
                 {edit.previewUrl && <video ref={player} key={edit.previewUrl} src={edit.previewUrl} controls playsInline className="size-full object-contain" />}
-                {building && (
-                  <div className="absolute inset-x-0 top-0 flex items-center justify-center gap-2 bg-black/60 py-2 text-caption text-white">
-                    <Spinner size={14} /> Rendering the new preview…
+                {(building || busy === 'erase' || edit.previewBuilding) && (
+                  <div className="absolute inset-x-0 top-0 flex items-center justify-center gap-2 bg-black/60 py-2 text-caption text-white tabular-nums">
+                    <Spinner size={14} />
+                    {edit.erasing
+                      ? `Erasing shot ${edit.erasing.shot}/${edit.erasing.shots} · frame ${edit.erasing.done}/${edit.erasing.total}`
+                      : 'Rendering the new preview…'}
                   </div>
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-2 border-t border-line p-3">
-                <Button size="sm" variant="ghost" disabled={!edit.undo || streaming || busy !== null} title={edit.undo ? `Undo: ${edit.undo}` : 'Nothing to undo'} onClick={() => void action('undo')}>
+                <Button size="sm" variant="ghost" disabled={!edit.undo || locked} title={edit.undo ? `Undo: ${edit.undo}` : 'Nothing to undo'} onClick={() => void action('undo')}>
                   {busy === 'undo' ? 'Undoing…' : 'Undo'}
                 </Button>
+                <Button size="sm" variant="ghost" disabled={locked} onClick={() => setErasePanel((v) => !v)}>
+                  {edit.erase.length ? `Erase (${edit.erase.length})` : 'Erase area'}
+                </Button>
                 <span className="min-w-0 flex-1 truncate text-caption text-ink-3">{edit.undo ? `Last: ${edit.undo}` : 'No changes yet'}</span>
-                <Button size="sm" variant="primary" disabled={streaming || busy !== null} onClick={() => void action('export')}>
+                <Button size="sm" variant="primary" disabled={locked} onClick={() => void action('export')}>
                   {busy === 'export' ? 'Rendering…' : 'Render final'}
                 </Button>
                 {edit.exportUrl && (
@@ -222,6 +264,19 @@ export function EditWorkspace({ id }: { id: string }) {
                 )}
               </div>
             </Card>
+
+            {erasePanel && (
+              <ErasePanel
+                id={id}
+                shots={shots.length}
+                aspect={edit.aspectRatio}
+                current={edit.erase.map(({ x, y, w, h }) => ({ x, y, w, h }))}
+                perArea={edit.eraseEstimateS}
+                running={busy === 'erase' || edit.previewBuilding}
+                onRun={(areas) => void action('erase', { areas })}
+                onClose={() => setErasePanel(false)}
+              />
+            )}
 
             <div>
               <p className="mb-2 text-caption text-ink-3">Shots (click to jump there)</p>

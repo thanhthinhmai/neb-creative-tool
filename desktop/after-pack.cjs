@@ -24,6 +24,20 @@ exports.default = async function afterPack(ctx) {
     ctx.electronPlatformName === 'darwin'
       ? path.join(ctx.appOutDir, `${ctx.packager.appInfo.productFilename}.app`, 'Contents', 'Resources', 'app')
       : path.join(ctx.appOutDir, 'resources', 'app');
+  // onnxruntime-node ships every OS's binaries (~300 MB): keep this build's only.
+  const ort = path.join(app, 'node_modules', 'onnxruntime-node', 'bin', 'napi-v6');
+  if (fs.existsSync(ort)) {
+    const arch = { 0: 'ia32', 1: 'x64', 2: 'armv7l', 3: 'arm64', 4: 'universal' }[ctx.arch] ?? 'x64';
+    for (const os of fs.readdirSync(ort)) {
+      if (os !== ctx.electronPlatformName) {
+        fs.rmSync(path.join(ort, os), { recursive: true, force: true });
+        continue;
+      }
+      for (const a of fs.readdirSync(path.join(ort, os))) if (a !== arch && arch !== 'universal') fs.rmSync(path.join(ort, os, a), { recursive: true, force: true });
+    }
+    console.log(`  • after-pack: onnxruntime-node kept ${ctx.electronPlatformName}/${arch} only`);
+  }
+
   const src = path.join(root, '.next', 'node_modules');
   const out = path.join(app, '.next', 'node_modules');
   fs.rmSync(out, { recursive: true, force: true });

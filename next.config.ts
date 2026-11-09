@@ -15,7 +15,9 @@ const nextConfig: NextConfig = {
   // exist, so every route that shells out to ffmpeg dies with ENOENT. Scripts
   // run through tsx were unaffected, so this only ever broke in the app.
   // The Agent SDK spawns the Claude Code binary from its own package folder.
-  serverExternalPackages: ["ffmpeg-static", "@anthropic-ai/claude-agent-sdk"],
+  // onnxruntime-node (the erase model, lib/render/inpaint.ts) loads a native
+  // .node binding and its DLLs from its own folder too.
+  serverExternalPackages: ["ffmpeg-static", "@anthropic-ai/claude-agent-sdk", "onnxruntime-node"],
 
   // proxy.ts (sign-in) makes Next buffer every request body, and only up to
   // 10 MB by default: a larger upload reached the route cut short and its form

@@ -65,6 +65,7 @@
     "embedded-postgres": "16.14.0-beta.17",
     "ffmpeg-static": "^5.3.0",
     "next": "16.3.4",
+    "onnxruntime-node": "1.31.1",
     "pg": "^8.23.0",
     "pg-boss": "^12.30.0",
     "playwright-core": "^1.63.0",

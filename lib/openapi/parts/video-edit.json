@@ -399,9 +399,9 @@
         "tags": [
           "Edit video"
         ],
-        "summary": "Undo, render the final video, or render the preview again",
+        "summary": "Undo, render, re-render the preview, or erase areas",
         "operationId": "EditVideo_action",
-        "description": "Body { action }: \"undo\" puts back the state before the last change and renders the preview again → { undone, url }; \"export\" rebuilds the run and renders the final MP4 as an export version → { url, durationS }; \"preview\" renders the preview again → { url }. Local ffmpeg, free. Up to 600 s.",
+        "description": "Body { action }: \"undo\" puts back the state before the last change and renders the preview again → { undone, url }; \"export\" rebuilds the run and renders the final MP4 as an export version → { url, durationS }; \"preview\" renders the preview again → { url }; \"still\" with { shot } (from 1) gives a 720-wide still of the source in that shot, to draw erase areas on → { url, t, shot }; \"erase\" with { areas } (boxes as fractions 0–1 of the frame, x/y = top-left, at most 6, each at most 60 % of the width and height; [] = stop erasing) erases them from every shot with LaMa on this machine, frame by frame, then renders the preview, in the background → 202 { started, estimateS } at once (slow: about 2 s per frame of the edit per area; GET shows `erasing` progress, `previewBuilding` until the new preview is up and `previewError` if it failed). Local ffmpeg and model, free. Up to 800 s.",
         "requestBody": {
           "required": true,
           "content": {
@@ -420,6 +420,16 @@
         "responses": {
           "200": {
             "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditVideoActionResponseDto"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "erase: started in the background",
             "content": {
               "application/json": {
                 "schema": {
@@ -707,6 +717,45 @@
               "type": "string",
               "format": "date-time",
               "nullable": true
+            },
+            "erase": {
+              "type": "array",
+              "description": "Areas erased from every shot (with an id each).",
+              "items": {
+                "$ref": "#/components/schemas/EditVideoEraseAreaDto"
+              }
+            },
+            "eraseEstimateS": {
+              "type": "number",
+              "description": "About how long erasing one area from the whole edit takes, in seconds."
+            },
+            "erasing": {
+              "type": "object",
+              "nullable": true,
+              "description": "While shots are being erased: which shot and how many of its frames are done.",
+              "properties": {
+                "shot": {
+                  "type": "integer"
+                },
+                "shots": {
+                  "type": "integer"
+                },
+                "done": {
+                  "type": "integer"
+                },
+                "total": {
+                  "type": "integer"
+                }
+              }
+            },
+            "previewBuilding": {
+              "type": "boolean",
+              "description": "The preview is being rebuilt in the background (after erasing, a chat turn or undo)."
+            },
+            "previewError": {
+              "type": "string",
+              "nullable": true,
+              "description": "Why the last background rebuild failed, if it did."
             }
           }
         },
@@ -763,8 +812,23 @@
           "enum": [
             "undo",
             "export",
-            "preview"
+            "preview",
+            "still",
+            "erase"
           ]
+        },
+        "shot": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "still only: which shot, from 1."
+        },
+        "areas": {
+          "type": "array",
+          "maxItems": 6,
+          "items": {
+            "$ref": "#/components/schemas/EditVideoEraseAreaDto"
+          },
+          "description": "erase only: the boxes to erase; [] removes the erasing."
         }
       }
     },
@@ -781,6 +845,53 @@
         "durationS": {
           "type": "number",
           "description": "export only."
+        },
+        "t": {
+          "type": "number",
+          "description": "still only: the moment of the source shown, in seconds."
+        },
+        "shot": {
+          "type": "integer",
+          "description": "still only."
+        },
+        "started": {
+          "type": "boolean",
+          "description": "erase only: the erasing runs in the background."
+        },
+        "estimateS": {
+          "type": "number",
+          "description": "erase only: about how long it takes at most, in seconds."
+        }
+      }
+    },
+    "EditVideoEraseAreaDto": {
+      "type": "object",
+      "required": [
+        "x",
+        "y",
+        "w",
+        "h"
+      ],
+      "properties": {
+        "x": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "y": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "w": {
+          "type": "number",
+          "minimum": 0.005,
+          "maximum": 0.6
+        },
+        "h": {
+          "type": "number",
+          "minimum": 0.005,
+          "maximum": 0.6
         }
       }
     }
