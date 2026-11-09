@@ -311,7 +311,7 @@ function imageOn(
 
         // The composer keeps an unsent draft between visits.
         await composer.click();
-        await page.keyboard.press('Control+A');
+        await page.keyboard.press('ControlOrMeta+A');
         await page.keyboard.press('Backspace');
         await page.keyboard.insertText(message(args.prompt, args.aspectRatio, args.referenceFiles.length));
         const send = await firstVisible(page, SEND);

@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { accountKey, chromeIsUp, MAX_ACCOUNTS, parseAccount, profileDir, type BrowserAccount, type BrowserService } from './chrome';
 
@@ -49,28 +49,82 @@ interface Known {
 
 const file = () => path.join(path.dirname(profileDir('flow')), 'accounts.json');
 
-async function readAll(): Promise<Partial<Record<BrowserAccount, Known>>> {
-  try {
-    return JSON.parse(await readFile(file(), 'utf8'));
-  } catch {
-    return {};
+type All = Partial<Record<BrowserAccount, Known>>;
+
+/** The last list read whole: answered while the file cannot be read for a moment. */
+let lastGood: All | null = null;
+
+/**
+ * The file, read whole. The Accounts page checks every account at once and the
+ * worker writes too; a read that landed on a file half written came back
+ * empty, and the next accounts ("flow-2"…) dropped off the page until the
+ * next load. Now a write replaces the file in one step (rename), and a file
+ * that does not parse is read again; still broken, the last good list is
+ * used, and an update refuses rather than write the others away.
+ */
+async function readAll(forUpdate = false): Promise<All> {
+  for (let attempt = 0; ; attempt++) {
+    let text: string;
+    try {
+      text = await readFile(file(), 'utf8');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return {};
+      text = '';
+    }
+    try {
+      return (lastGood = JSON.parse(text) as All);
+    } catch {
+      if (attempt < 4) {
+        await new Promise((r) => setTimeout(r, 50 * (attempt + 1)));
+        continue;
+      }
+      if (forUpdate) throw new Error('accounts.json cannot be read; not written over.');
+      return lastGood ?? {};
+    }
   }
 }
 
-async function writeAll(all: Partial<Record<BrowserAccount, Known>>): Promise<void> {
+async function writeAll(all: All): Promise<void> {
   await mkdir(path.dirname(file()), { recursive: true });
-  await writeFile(file(), JSON.stringify(all, null, 2));
+  const tmp = `${file()}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+  await writeFile(tmp, JSON.stringify(all, null, 2));
+  // Windows refuses the rename for a moment while another process has the file open.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rename(tmp, file());
+      break;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (attempt >= 9 || !(code === 'EPERM' || code === 'EBUSY' || code === 'EACCES')) {
+        await unlink(tmp).catch(() => {});
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, 30 * (attempt + 1)));
+    }
+  }
+  lastGood = all;
 }
 
-async function update(account: BrowserAccount, change: (prev: Known | undefined) => Known): Promise<void> {
-  const all = await readAll();
-  all[account] = change(all[account]);
-  await writeAll(all);
+/** Changes in this process one after another: two at once read the same list and the later write lost the earlier change. */
+let writing: Promise<unknown> = Promise.resolve();
+function serial<T>(job: () => Promise<T>): Promise<T> {
+  const next = writing.then(job, job);
+  writing = next.catch(() => undefined);
+  return next;
+}
+
+function update(account: BrowserAccount, change: (prev: Known | undefined) => Known): Promise<void> {
+  return serial(async () => {
+    const all = await readAll(true);
+    all[account] = change(all[account]);
+    await writeAll(all);
+  });
 }
 
 /** Record what a check found. */
 export async function rememberAccount(account: BrowserAccount, signedIn: boolean, email: string | null): Promise<void> {
-  await update(account, (prev) => ({ ...prev, signedIn, email, checkedAt: Date.now() }));
+  // Signed in but the name not read this time (the avatar was slow): the one read before stays.
+  await update(account, (prev) => ({ ...prev, signedIn, email: signedIn ? (email ?? prev?.email ?? null) : email, checkedAt: Date.now() }));
 }
 
 export async function rememberCredits(account: BrowserAccount, credits: Omit<Credits, 'at'>): Promise<void> {
@@ -85,8 +139,7 @@ export async function rememberCredits(account: BrowserAccount, credits: Omit<Cre
 
 /** What the service waits on from the account holder; null clears it. */
 export async function rememberBlocked(account: BrowserAccount, message: string | null): Promise<void> {
-  const all = await readAll();
-  if (!message && !all[account]?.blocked) return;
+  if (!message && !(await readAll())[account]?.blocked) return;
   await update(account, (prev) => ({
     signedIn: prev?.signedIn ?? true,
     email: prev?.email ?? null,
@@ -145,10 +198,12 @@ export async function addAccount(service: BrowserService): Promise<BrowserAccoun
  */
 export async function removeAccount(account: BrowserAccount): Promise<void> {
   if (await chromeIsUp(account)) throw new Error('Close its browser first.');
-  const all = await readAll();
-  if ((parseAccount(account)?.slot ?? 1) <= 1) all[account] = { signedIn: false, email: null, checkedAt: Date.now(), removed: true };
-  else delete all[account];
-  await writeAll(all);
+  await serial(async () => {
+    const all = await readAll(true);
+    if ((parseAccount(account)?.slot ?? 1) <= 1) all[account] = { signedIn: false, email: null, checkedAt: Date.now(), removed: true };
+    else delete all[account];
+    await writeAll(all);
+  });
 }
 
 /**

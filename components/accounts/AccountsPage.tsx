@@ -41,7 +41,7 @@ interface Account {
 }
 
 /** Services whose jobs rotate over several accounts (lib/browser/flow.ts run): an account can be added. */
-const ROTATES = new Set(['flow', 'chatgpt', 'meta']);
+const ROTATES = new Set(['flow', 'chatgpt', 'meta', 'grok']);
 
 /** Each browser kind's card: name, what it is for, and the longer how-it-works text. */
 const KINDS: Record<string, { title: string; uses: string; signIn: string }> = {
@@ -59,6 +59,11 @@ const KINDS: Record<string, { title: string; uses: string; signIn: string }> = {
     title: 'Muse (Meta)',
     uses: 'Muse, Meta’s AI agent at muse.ai, on your Meta account (phone number or email; a Facebook or Instagram login works). Signed in and kept ready: no job uses it yet.',
     signIn: 'Meta',
+  },
+  grok: {
+    title: 'Grok · browser',
+    uses: 'Grok Imagine video clips in a Chrome window on your Grok / X account (pick "Grok · browser" as a run’s video model).',
+    signIn: 'Grok',
   },
 };
 
@@ -238,6 +243,7 @@ export function AccountsPage({ initialTab = 'plans' }: { initialTab?: AccountsTa
   const flowState = browserState('flow');
   const chatgptState = browserState('chatgpt');
   const metaState = browserState('meta');
+  const grokState = browserState('grok');
 
   const plans: PlanChoice[] = [
     {
@@ -277,6 +283,18 @@ export function AccountsPage({ initialTab = 'plans' }: { initialTab?: AccountsTa
       },
     },
     {
+      id: 'grok',
+      name: 'Grok · browser',
+      detail: 'Grok Imagine video in a Chrome window on your Grok / X account. Add several: jobs rotate over them.',
+      status: grokState.status,
+      badge: grokState.badge,
+      run: () => {
+        pickTab('plans');
+        if (grokState.unused) void act(grokState.unused, 'connect');
+        else void addAccount('grok');
+      },
+    },
+    {
       id: 'codex',
       name: 'ChatGPT · direct',
       detail: 'ChatGPT images without a browser, several at a time. Add several: images go to the least used.',
@@ -308,7 +326,7 @@ export function AccountsPage({ initialTab = 'plans' }: { initialTab?: AccountsTa
     { kind: 'chatgpt', list: chatgptShown },
     ...[...new Set(others.map((a) => a.kind))].map((kind) => ({ kind, list: others.filter((a) => a.kind === kind) })),
   ].filter((g) => g.list.length);
-  const AUTO_RULE: Record<string, string> = { flow: 'Auto: most credits left first', chatgpt: 'Auto: in the order they were added', meta: 'Auto: in the order they were added' };
+  const AUTO_RULE: Record<string, string> = { flow: 'Auto: most credits left first', chatgpt: 'Auto: in the order they were added', meta: 'Auto: in the order they were added', grok: 'Auto: in the order they were added' };
 
   function row(a: Account, ids: string[]) {
     const doing = busy[a.service];

@@ -40,6 +40,7 @@ const VENDOR: Record<string, string> = {
   flow: 'Google Flow',
   chatgpt: 'ChatGPT Images',
   grok: 'Grok',
+  grokweb: 'Grok · browser',
   fal: 'fal',
 };
 

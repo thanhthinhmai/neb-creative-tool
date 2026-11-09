@@ -23,12 +23,13 @@ export interface Pace {
   perDay: number;
 }
 
-export const PACED_KINDS = ['browser:flow', 'browser:chatgpt', 'codex', 'claude'] as const;
+export const PACED_KINDS = ['browser:flow', 'browser:chatgpt', 'browser:grok', 'codex', 'claude'] as const;
 export type PacedKind = (typeof PACED_KINDS)[number];
 
 export const PACE_NAMES: Record<PacedKind, string> = {
   'browser:flow': 'Google Flow',
   'browser:chatgpt': 'ChatGPT · browser',
+  'browser:grok': 'Grok · browser',
   codex: 'ChatGPT · direct',
   claude: 'Claude · plan',
 };
@@ -36,6 +37,8 @@ export const PACE_NAMES: Record<PacedKind, string> = {
 export const DEFAULT_PACE: Record<PacedKind, Pace> = {
   'browser:flow': { gapS: 20, perHour: 30, perDay: 300 },
   'browser:chatgpt': { gapS: 30, perHour: 25, perDay: 150 },
+  // A clip takes a minute or two to make; a person would not start more than this.
+  'browser:grok': { gapS: 30, perHour: 20, perDay: 100 },
   codex: { gapS: 5, perHour: 60, perDay: 400 },
   claude: { gapS: 0, perHour: 0, perDay: 0 },
 };
@@ -93,7 +96,7 @@ export function savePace(kind: PacedKind, pace: Partial<Pace>): void {
 // history that suddenly runs at full speed is what a farm of new accounts
 // looks like. Accounts already there when warm-up came in are not slowed.
 
-export const DEFAULT_WARMUP: Record<PacedKind, boolean> = { 'browser:flow': true, 'browser:chatgpt': true, codex: true, claude: false };
+export const DEFAULT_WARMUP: Record<PacedKind, boolean> = { 'browser:flow': true, 'browser:chatgpt': true, 'browser:grok': true, codex: true, claude: false };
 const WARMUP_STEPS = [0.3, 0.5, 0.7];
 
 export function warmupSettings(): Record<PacedKind, boolean> {
@@ -121,7 +124,7 @@ function presentAccounts(): string[] {
   } catch {
     /* ditto */
   }
-  ['flow', 'chatgpt', 'meta'].forEach((x) => ids.add(`browser:${x}`));
+  ['flow', 'chatgpt', 'meta', 'grok'].forEach((x) => ids.add(`browser:${x}`));
   try {
     for (const n of readdirSync(root)) {
       const c = /^codex-auth(?:-(\d+))?\.json$/.exec(n);

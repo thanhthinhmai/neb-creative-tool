@@ -23,6 +23,7 @@ export const dynamic = 'force-dynamic';
 const KINDS = [
   { id: 'flow', label: 'Google Flow', match: (id: string) => id.startsWith('browser:flow') },
   { id: 'chatgpt', label: 'ChatGPT · browser', match: (id: string) => id.startsWith('browser:chatgpt') },
+  { id: 'grok', label: 'Grok · browser', match: (id: string) => id.startsWith('browser:grok') },
   { id: 'codex', label: 'ChatGPT · direct', match: (id: string) => id.startsWith('codex:') },
   { id: 'claude', label: 'Claude · plan', match: (id: string) => id.startsWith('claude:') },
 ] as const;
@@ -53,7 +54,7 @@ export async function GET() {
 
   // Accounts and today's reading of each (from the services' cached numbers).
   const accounts: { id: string; label: string; kind: string; unit: 'jobs' | 'calls'; reading: Omit<CreditReading, 'at'> | null }[] = [];
-  for (const service of ['flow', 'chatgpt'] as const) {
+  for (const service of ['flow', 'chatgpt', 'grok'] as const) {
     for (const { account, known } of await knownAccounts(service)) {
       const c = known?.credits;
       const credits = c && (c.plan != null || c.extra != null) ? (c.plan ?? 0) + (c.extra ?? 0) : null;

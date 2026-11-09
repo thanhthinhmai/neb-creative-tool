@@ -1028,7 +1028,7 @@
     "/api/accounts/pacing": {
       "get": {
         "summary": "Read pacing, warm-up and try order",
-        "description": "Pacing is per kind of account (browser:flow, browser:chatgpt, codex, claude; API keys are never paced): least seconds between two jobs and most jobs per hour and per day, 0 = no limit. Warm-up slows a new account: day 1 at 30% of the caps, day 2 at 50%, day 3 at 70% (gap doubled), full pace from day 4. Kept in account-settings.json (the stores folder next to the browser profiles). Returns each kind's pace, defaults, warm-up and try order, and for every paced account with a health record its jobs in the last hour / day, when the next is allowed, its warm-up stage and its effective limits. Reading may record an account's first-seen time (and, the very first time, mark every account present as already warmed) in account-settings.json. Owner only.",
+        "description": "Pacing is per kind of account (browser:flow, browser:chatgpt, browser:grok, codex, claude; API keys are never paced): least seconds between two jobs and most jobs per hour and per day, 0 = no limit. Warm-up slows a new account: day 1 at 30% of the caps, day 2 at 50%, day 3 at 70% (gap doubled), full pace from day 4. Kept in account-settings.json (the stores folder next to the browser profiles). Returns each kind's pace, defaults, warm-up and try order, and for every paced account with a health record its jobs in the last hour / day, when the next is allowed, its warm-up stage and its effective limits. Reading may record an account's first-seen time (and, the very first time, mark every account present as already warmed) in account-settings.json. Owner only.",
         "operationId": "AccountHealth_pacing",
         "tags": [
           "Account Health"
@@ -1073,7 +1073,7 @@
       },
       "post": {
         "summary": "Save a kind's pace and/or warm-up",
-        "description": "Pacing is per kind of account (browser:flow, browser:chatgpt, codex, claude; API keys are never paced): least seconds between two jobs and most jobs per hour and per day, 0 = no limit. Warm-up slows a new account: day 1 at 30% of the caps, day 2 at 50%, day 3 at 70% (gap doubled), full pace from day 4. Kept in account-settings.json (the stores folder next to the browser profiles). When any of gapS, perHour, perDay is present the pace is saved: present values are rounded, non-positive or non-numeric ones become 0 (no limit), missing ones keep their current value. warmup is saved only when it is a boolean. Answers the same state as GET. Owner only.",
+        "description": "Pacing is per kind of account (browser:flow, browser:chatgpt, browser:grok, codex, claude; API keys are never paced): least seconds between two jobs and most jobs per hour and per day, 0 = no limit. Warm-up slows a new account: day 1 at 30% of the caps, day 2 at 50%, day 3 at 70% (gap doubled), full pace from day 4. Kept in account-settings.json (the stores folder next to the browser profiles). When any of gapS, perHour, perDay is present the pace is saved: present values are rounded, non-positive or non-numeric ones become 0 (no limit), missing ones keep their current value. warmup is saved only when it is a boolean. Answers the same state as GET. Owner only.",
         "operationId": "AccountHealth_savePace",
         "tags": [
           "Account Health"
@@ -1100,7 +1100,7 @@
             }
           },
           "400": {
-            "description": "kind is not one of browser:flow, browser:chatgpt, codex, claude (\"unknown kind\"), or the settings file could not be written (its message).",
+            "description": "kind is not one of browser:flow, browser:chatgpt, browser:grok, codex, claude (\"unknown kind\"), or the settings file could not be written (its message).",
             "content": {
               "application/json": {
                 "schema": {
@@ -3099,7 +3099,7 @@
       "properties": {
         "service": {
           "type": "string",
-          "description": "Kind of the account (two accounts of one kind must not share a proxy): \"browser:flow\", \"browser:chatgpt\", \"codex\", \"claude\" or \"key:<provider>\"",
+          "description": "Kind of the account (two accounts of one kind must not share a proxy): \"browser:flow\", \"browser:chatgpt\", \"browser:grok\", \"codex\", \"claude\" or \"key:<provider>\"",
           "example": "browser:flow"
         },
         "label": {
@@ -3364,6 +3364,7 @@
           "enum": [
             "browser:flow",
             "browser:chatgpt",
+            "browser:grok",
             "codex",
             "claude"
           ]
@@ -3464,7 +3465,7 @@
       "properties": {
         "kinds": {
           "type": "array",
-          "description": "One entry per paced kind: browser:flow, browser:chatgpt, codex, claude",
+          "description": "One entry per paced kind: browser:flow, browser:chatgpt, browser:grok, codex, claude",
           "items": {
             "$ref": "#/components/schemas/AccountHealthPaceKindDto"
           }
@@ -3491,6 +3492,7 @@
           "enum": [
             "browser:flow",
             "browser:chatgpt",
+            "browser:grok",
             "codex",
             "claude"
           ]
@@ -3530,6 +3532,7 @@
           "enum": [
             "browser:flow",
             "browser:chatgpt",
+            "browser:grok",
             "codex",
             "claude"
           ]

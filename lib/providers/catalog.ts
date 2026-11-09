@@ -1,6 +1,7 @@
 import { accountUsable } from '../browser/known';
 import { codexStatus } from '../codex/auth';
 import { FLOW_IMAGE_MODEL, FLOW_VIDEO_MODEL } from '../browser/flow';
+import { GROK_BROWSER_RESOLUTION } from '../browser/grok';
 import { FAL_IMAGE_EDIT_MODEL, FAL_VIDEO_MODEL } from './fal';
 import { GROK_VIDEO_MODEL, grokVideoConfigured } from './grok';
 import { OPENAI_IMAGE_MODEL, openaiImageConfigured } from './openai';
@@ -14,7 +15,8 @@ import { getSetting } from '../settings/general';
  *
  * A choice is "vendor" or "vendor:model" (runs.imageProvider / videoProvider):
  *   default                    the environment (IMAGE_PROVIDER / VIDEO_PROVIDER)
- *   flow:<model>, chatgpt      the user's own plans, from the Accounts page
+ *   flow:<model>, chatgpt,     the user's own plans, from the Accounts page
+ *   grokweb
  *   openai, grok, fal          API keys in .env.local
  *
  * Accounts are offered while signed in at the Accounts page's last check,
@@ -61,7 +63,7 @@ const envVideo = () => getSetting('VIDEO_PROVIDER');
  * Accounts page — even with its browser closed: the login is kept in the
  * profile and the worker reopens the browser for the job.
  */
-async function account(service: 'flow' | 'chatgpt', name: string): Promise<{ available: boolean; hint: string; note: string }> {
+async function account(service: 'flow' | 'chatgpt' | 'grok', name: string): Promise<{ available: boolean; hint: string; note: string }> {
   const { usable, open, known } = await accountUsable(service);
   return {
     available: usable,
@@ -99,6 +101,7 @@ function defaultVideo(): { label: string; detail: string } {
   const env = envVideo();
   if (env === 'flow') return { label: `${FLOW_VIDEO_MODEL} (Google Flow)`, detail: 'VIDEO_PROVIDER=flow · your Google AI plan' };
   if (env === 'grok') return { label: `Grok · ${GROK_VIDEO_MODEL}`, detail: 'VIDEO_PROVIDER=grok' };
+  if (env === 'grokweb') return { label: 'Grok · browser', detail: 'VIDEO_PROVIDER=grokweb · your Grok plan' };
   if (env === 'fal') return { label: `fal · ${FAL_VIDEO_MODEL}`, detail: 'VIDEO_PROVIDER=fal' };
   return { label: 'Mock clips', detail: `VIDEO_PROVIDER=${env} · placeholders, no vendor` };
 }
@@ -146,7 +149,7 @@ export async function imageModelOptions(): Promise<ModelOption[]> {
 }
 
 export async function videoModelOptions(): Promise<ModelOption[]> {
-  const flow = await account('flow', 'Google Flow');
+  const [flow, grokweb] = await Promise.all([account('flow', 'Google Flow'), account('grok', 'Grok · browser')]);
   return [
     { id: 'default', ...defaultVideo(), source: 'default', available: true },
     ...FLOW_VIDEO_MODELS.map((m) => ({
@@ -157,6 +160,14 @@ export async function videoModelOptions(): Promise<ModelOption[]> {
       available: flow.available,
       hint: flow.hint,
     })),
+    {
+      id: 'grokweb',
+      label: 'Grok · browser',
+      detail: `your Grok plan, in its Chrome window · start + last frame · 6/10/15s clips at ${GROK_BROWSER_RESOLUTION}${grokweb.note}`,
+      source: 'account',
+      available: grokweb.available,
+      hint: grokweb.hint,
+    },
     {
       id: 'grok',
       label: `Grok · ${GROK_VIDEO_MODEL}`,

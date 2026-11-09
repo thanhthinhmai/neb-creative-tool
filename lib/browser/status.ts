@@ -13,6 +13,7 @@ import {
   type BrowserService,
 } from './chrome';
 import { readFlowCredits } from './flow';
+import { probeGrok } from './grok';
 import { clearNeedsLogin, markNeedsLogin } from '../accounts/health';
 import { accountsOf, knownAccount, knownSignedIn, rememberAccount, rememberCredits, type Blocked, type Credits } from './known';
 
@@ -57,26 +58,50 @@ const SIGN_IN_URL: Record<BrowserService, string> = {
   chatgpt: 'https://chatgpt.com/auth/login',
   // muse.ai signs in on its own home page ("Log in or create an account": phone number or email of a Meta account).
   meta: 'https://muse.ai/',
+  // Grok signs in with an X account, Google, Apple or an email.
+  grok: 'https://grok.com/sign-in?return_to=%2Fimagine',
 };
 
 type Probe = (page: Page) => Promise<{ signedIn: boolean; email: string | null; plan?: string | null; credits?: Omit<Credits, 'at'> | null }>;
 
-/** Flow: a signed-out visit bounces to /about or to Google's sign-in. */
+/** Off Flow: its /about page (signed out) or Google's sign-in. */
+const FLOW_OUT = /flow\.google\.com\/about|accounts\.google\.com/;
+
+/**
+ * Flow: a signed-out visit bounces to /about or to Google's sign-in. Read once
+ * the page has settled, not at a fixed moment: Google now and then passes a
+ * signed-in visit through accounts.google.com to renew the session and comes
+ * back, and a check that looked during that trip said "not signed in" (the
+ * account dropped out of jobs until checked again). Signed in as soon as the
+ * avatar (it carries the email) shows; signed out only when the page stays off
+ * Flow for 4 seconds.
+ */
 const probeFlow: Probe = async (page) => {
   await page.goto(BROWSER_SERVICES.flow.url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
-  // Flow decides after load whether to show the app or bounce to /about.
-  await page.waitForTimeout(3500);
-  const signedIn = !/flow\.google\.com\/about|accounts\.google\.com/.test(page.url());
   // Google apps label the avatar "Google Account: Name (email)".
-  let email: string | null = null;
-  if (signedIn) {
-    const label = await page
-      .locator('[aria-label*="@"]')
-      .first()
-      .getAttribute('aria-label', { timeout: 3000 })
-      .catch(() => null);
-    email = label?.match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/)?.[0] ?? null;
+  const avatar = page.locator('[aria-label*="@"]').first();
+  let signedIn: boolean | null = null;
+  let label: string | null = null;
+  let offSince = 0;
+  await page.waitForTimeout(1500);
+  for (const until = Date.now() + 20_000; Date.now() < until; ) {
+    label = await avatar.getAttribute('aria-label', { timeout: 1000 }).catch(() => null);
+    if (label) {
+      signedIn = true;
+      break;
+    }
+    if (FLOW_OUT.test(page.url())) {
+      offSince ||= Date.now();
+      if (Date.now() - offSince >= 4000) {
+        signedIn = false;
+        break;
+      }
+    } else offSince = 0;
+    await page.waitForTimeout(500);
   }
+  // Settled on neither: on Flow without the avatar showing yet counts as signed in.
+  signedIn ??= !FLOW_OUT.test(page.url());
+  const email = label?.match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/)?.[0] ?? null;
   const credits = signedIn ? await readFlowCredits(page).catch(() => null) : null;
   return { signedIn, email, credits };
 };
@@ -149,6 +174,7 @@ const PROBE: Record<BrowserService, Probe> = {
   flow: probeFlow,
   chatgpt: probeChatGPT,
   meta: probeMeta,
+  grok: probeGrok,
 };
 
 /** Another account of the same service signed in to this email, by name. */

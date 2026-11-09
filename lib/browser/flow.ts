@@ -91,6 +91,35 @@ async function savedProjectUrl(account: BrowserAccount): Promise<string | null> 
   }
 }
 
+const OFF_FLOW = /accounts\.google\.com|\/about/;
+
+/**
+ * Signed out: the page stays on Flow's /about or Google's sign-in for 4
+ * seconds. A signed-in visit can pass through accounts.google.com for a moment
+ * (Google renewing the session); read at once, that marked the account signed
+ * out and left it out of jobs.
+ */
+async function staysOffFlow(page: Page): Promise<boolean> {
+  let offSince = 0;
+  for (const until = Date.now() + 15_000; Date.now() < until; ) {
+    if (OFF_FLOW.test(page.url())) {
+      offSince ||= Date.now();
+      if (Date.now() - offSince >= 4000) return true;
+    } else {
+      offSince = 0;
+      if (
+        await page
+          .locator('button:has-text("New project")')
+          .isVisible()
+          .catch(() => false)
+      )
+        return false;
+    }
+    await page.waitForTimeout(500);
+  }
+  return OFF_FLOW.test(page.url());
+}
+
 /** Open the tool's project, creating it the first time (or when it was deleted). */
 async function openProject(page: Page, account: BrowserAccount): Promise<void> {
   const saved = await savedProjectUrl(account);
@@ -110,7 +139,7 @@ async function openProject(page: Page, account: BrowserAccount): Promise<void> {
     }
   }
   await page.goto(HOME, { waitUntil: 'domcontentloaded' });
-  if (/accounts\.google\.com|\/about/.test(page.url())) {
+  if (await staysOffFlow(page)) {
     throw new Error(`${FLOW_NOT_SIGNED_IN} Open Accounts and connect ${accountInfo(account).name}.`);
   }
   await page.locator('button:has-text("New project")').click({ timeout: 20_000 });
@@ -118,7 +147,7 @@ async function openProject(page: Page, account: BrowserAccount): Promise<void> {
   const url = page.url().split('?')[0];
   const title = page.locator('input[aria-label="Editable text"]').first();
   await title.click().catch(() => {});
-  await page.keyboard.press('Control+A');
+  await page.keyboard.press('ControlOrMeta+A');
   await page.keyboard.type(PROJECT_NAME);
   await page.keyboard.press('Enter');
   await mkdir(path.dirname(projectFile(account)), { recursive: true });
@@ -787,7 +816,7 @@ async function runOn<T>(account: BrowserAccount, signal: AbortSignal | undefined
 async function typeAndStart(page: Page, prompt: string): Promise<{ job: string; ids: Set<string>; srcs: Set<string>; at: number }> {
   const box = page.locator('.ProseMirror[contenteditable=true]').first();
   await box.click();
-  await page.keyboard.press('Control+A');
+  await page.keyboard.press('ControlOrMeta+A');
   await page.keyboard.press('Backspace');
   await page.keyboard.insertText(prompt);
   const start = page.locator('button[aria-label="Start generation"]');

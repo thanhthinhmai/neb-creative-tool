@@ -3,6 +3,7 @@ import { activeSignal, Cancelled, throwIfCancelled } from './cancel';
 import { localPath, persistRemote, save } from '../storage';
 import { FLOW_IMAGE_MODEL, FLOW_VIDEO_MODEL, flowImage, flowVideo, flowVideoLengths } from '../browser/flow';
 import { chatgptImage } from '../browser/chatgpt';
+import { GROK_BROWSER_LENGTHS, grokVideo } from '../browser/grok';
 import { PROMINENT_PEOPLE, withoutAnyName, withoutNames } from './promptSafety';
 import type { ImageProvider, ImageRequest, ImageResult, VideoProvider, VideoRequest, VideoResult } from './index';
 
@@ -113,6 +114,26 @@ export class FlowVideoProvider implements VideoProvider {
     }
     const saved = await save({ data: out.data, ext: out.ext, key: `flow|${randomUUID()}` });
     return { videoUrl: saved.url, durationS: out.durationS ?? req.lengthS };
+  }
+}
+
+/**
+ * Grok Imagine on the user's own Grok account, in its Chrome window
+ * (lib/browser/grok.ts). Start frame, and the last frame when the shot has
+ * one; 6/10/15 s, trimmed to the segment at render. Not retried here: a clip
+ * Grok made counts against the account's allowance whether we liked it or not.
+ */
+export class GrokBrowserVideoProvider implements VideoProvider {
+  readonly name = 'grokweb:Grok Imagine';
+  readonly supportedLengths: readonly number[] = GROK_BROWSER_LENGTHS;
+
+  async generate(req: VideoRequest): Promise<VideoResult> {
+    const startFile = await localFile(req.startFrameUrl);
+    const endFile = req.endFrameUrl ? await localFile(req.endFrameUrl) : null;
+    const prompt = withoutNames(req.cameraFixed ? `${req.prompt} The camera is locked: no pan, push, zoom or drift.` : req.prompt, req.avoidNames ?? []);
+    const out = await cancellable((signal) => grokVideo({ prompt, aspectRatio: req.aspectRatio, lengthS: req.lengthS, startFile, endFile }, signal));
+    const saved = await save({ data: out.data, ext: out.ext, key: `grokweb|${randomUUID()}` });
+    return { videoUrl: saved.url, durationS: out.durationS };
   }
 }
 

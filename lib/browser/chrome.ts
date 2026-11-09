@@ -32,6 +32,8 @@ export const BROWSER_SERVICES = {
   // Muse, Meta's AI agent (muse.ai — not the Meta AI app at meta.ai), on a Meta account.
   // Sign-in only for now: no job uses it yet. The key stays "meta" (profiles and ports are named by it).
   meta: { name: 'Muse', url: 'https://muse.ai', port: 9343 },
+  // Grok Imagine in a Chrome window on the person's own Grok / X account (lib/browser/grok.ts).
+  grok: { name: 'Grok', url: 'https://grok.com/imagine', port: 9344 },
 } as const;
 export type BrowserService = keyof typeof BROWSER_SERVICES;
 

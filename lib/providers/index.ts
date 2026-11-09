@@ -4,7 +4,7 @@ import { OpenAIImageProvider } from './openai';
 import { throwIfCancelled } from './cancel';
 import { GrokVideoProvider } from './grok';
 import { ElevenLabsTTSProvider } from './elevenlabs';
-import { ChatGPTImageProvider, FlowImageProvider, FlowVideoProvider } from './browser';
+import { ChatGPTImageProvider, FlowImageProvider, FlowVideoProvider, GrokBrowserVideoProvider } from './browser';
 import { CodexImageProvider } from './codex';
 import { normalizeImageChoice, normalizeVideoChoice, parseChoice } from './catalog';
 import type { GenLength, WordTiming } from '../domain/types';
@@ -264,7 +264,7 @@ export function providers(): Providers {
 
   const unknown = (service: string, value: string) =>
     new Error(
-      `Unknown ${service} provider "${value}". Supported: mock, fal (image/video), openai (image), flow (image/video), chatgpt (image), codex (image), grok (video), elevenlabs (tts). ` +
+      `Unknown ${service} provider "${value}". Supported: mock, fal (image/video), openai (image), flow (image/video), chatgpt (image), codex (image), grok (video), grokweb (video), elevenlabs (tts). ` +
         `Real adapters are never faked — implement one in lib/providers/ and register it here.`,
     );
 
@@ -287,6 +287,7 @@ export function providers(): Providers {
   else if (want.video === 'fal') video = new FalVideoProvider();
   else if (want.video === 'grok') video = new GrokVideoProvider();
   else if (want.video === 'flow') video = new FlowVideoProvider();
+  else if (want.video === 'grokweb') video = new GrokBrowserVideoProvider();
   else throw unknown('video', want.video);
 
   _providers = { key, value: { tts, image, video } };
@@ -327,7 +328,10 @@ export function videoProviderFor(choice?: string | null): VideoProvider {
   const { vendor, model } = parseChoice(normalizeVideoChoice(choice));
   if (vendor === 'flow') return once(`video:flow:${model}`, () => new FlowVideoProvider(model ?? undefined));
   if (vendor === 'grok') return once('video:grok', () => new GrokVideoProvider());
+  if (vendor === 'grokweb') return once('video:grokweb', () => new GrokBrowserVideoProvider());
   if (vendor === 'fal') return once('video:fal', () => new FalVideoProvider());
+  // A choice this process does not know (a worker older than the option) must not quietly use another model.
+  if (choice && choice !== 'default' && vendor !== 'mock') throw new Error(`Unknown video model "${choice}" — restart the worker (npm run worker) so it knows the newer models.`);
   return providers().video;
 }
 

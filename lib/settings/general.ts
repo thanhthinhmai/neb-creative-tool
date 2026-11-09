@@ -62,6 +62,7 @@ export const GENERAL_SETTINGS: SettingDef[] = [
     fallback: media,
     options: [
       { value: 'flow', label: 'Google Flow · Veo', detail: 'your Google AI plan, in its Chrome window' },
+      { value: 'grokweb', label: 'Grok · browser', detail: 'your Grok plan, in its Chrome window · 6/10/15 s' },
       { value: 'grok', label: 'Grok Imagine', detail: 'any length 1–15 s, billed per second (xAI key)' },
       { value: 'fal', label: 'fal', detail: 'start + end frame, billed per second (fal key)' },
       { value: 'mock', label: 'Placeholders (test)', detail: 'no service — nothing is paid' },
