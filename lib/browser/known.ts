@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { accountKey, chromeIsUp, MAX_ACCOUNTS, parseAccount, profileDir, type BrowserAccount, type BrowserService } from './chrome';
 
@@ -53,62 +53,118 @@ type All = Partial<Record<BrowserAccount, Known>>;
 
 /** The last list read whole: answered while the file cannot be read for a moment. */
 let lastGood: All | null = null;
+/** What the file looked like when lastGood was read: the same file is not opened and parsed again. */
+let lastStamp = '';
+
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * The file, read whole. The Accounts page checks every account at once and the
  * worker writes too; a read that landed on a file half written came back
  * empty, and the next accounts ("flow-2"…) dropped off the page until the
- * next load. Now a write replaces the file in one step (rename), and a file
- * that does not parse is read again; still broken, the last good list is
- * used, and an update refuses rather than write the others away.
+ * next load. Now a file that does not parse is read again; still broken, the
+ * last good list is used, and an update refuses rather than write the others
+ * away. A file unchanged since the last read (size and time) is not opened:
+ * every open file holds up a writer on Windows.
  */
 async function readAll(forUpdate = false): Promise<All> {
   for (let attempt = 0; ; attempt++) {
-    let text: string;
+    const st = await stat(file()).catch((err: NodeJS.ErrnoException) => (err.code === 'ENOENT' ? null : undefined));
+    if (st === null) return {};
+    const stamp = st ? `${st.size}:${st.mtimeMs}` : '';
+    if (stamp && stamp === lastStamp && lastGood) return structuredClone(lastGood);
+    let text = '';
     try {
       text = await readFile(file(), 'utf8');
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') return {};
-      text = '';
     }
     try {
-      return (lastGood = JSON.parse(text) as All);
+      lastGood = JSON.parse(text) as All;
+      lastStamp = stamp;
+      return structuredClone(lastGood);
     } catch {
       if (attempt < 4) {
-        await new Promise((r) => setTimeout(r, 50 * (attempt + 1)));
+        await pause(50 * (attempt + 1));
         continue;
       }
       if (forUpdate) throw new Error('accounts.json cannot be read; not written over.');
-      return lastGood ?? {};
+      return structuredClone(lastGood ?? {});
     }
   }
 }
 
+/**
+ * Replace the file in one step (write a copy, rename it over). Windows refuses
+ * the rename while any process has the file open — a reader somewhere always
+ * may — so it is tried for a while, then the file is written in place (under
+ * the lock; a reader that catches it half written reads again, above).
+ */
 async function writeAll(all: All): Promise<void> {
   await mkdir(path.dirname(file()), { recursive: true });
+  const text = JSON.stringify(all, null, 2);
   const tmp = `${file()}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
-  await writeFile(tmp, JSON.stringify(all, null, 2));
-  // Windows refuses the rename for a moment while another process has the file open.
-  for (let attempt = 0; ; attempt++) {
+  await writeFile(tmp, text);
+  let replaced = false;
+  for (let attempt = 0; attempt < 25 && !replaced; attempt++) {
     try {
       await rename(tmp, file());
-      break;
+      replaced = true;
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
-      if (attempt >= 9 || !(code === 'EPERM' || code === 'EBUSY' || code === 'EACCES')) {
+      if (!(code === 'EPERM' || code === 'EBUSY' || code === 'EACCES')) {
         await unlink(tmp).catch(() => {});
         throw err;
       }
-      await new Promise((r) => setTimeout(r, 30 * (attempt + 1)));
+      await pause(10 + attempt * 10);
     }
   }
-  lastGood = all;
+  if (!replaced) {
+    await unlink(tmp).catch(() => {});
+    await writeFile(file(), text);
+  }
+  lastGood = structuredClone(all);
+  lastStamp = '';
 }
 
-/** Changes in this process one after another: two at once read the same list and the later write lost the earlier change. */
+/**
+ * One change at a time across every process that writes the file (the app and
+ * each worker): a lock file, taken with an exclusive create. Without it two
+ * processes read the same list and the later write lost the other's change —
+ * an account just added vanished again. A lock older than LOCK_STALE_MS was
+ * left by a process that died, and is taken over.
+ */
+const LOCK_STALE_MS = 10_000;
+async function withFileLock<T>(job: () => Promise<T>): Promise<T> {
+  const lock = `${file()}.lock`;
+  await mkdir(path.dirname(lock), { recursive: true });
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const h = await open(lock, 'wx');
+      await h.writeFile(`${process.pid} ${Date.now()}`).finally(() => h.close());
+      break;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST' && (err as NodeJS.ErrnoException).code !== 'EPERM') throw err;
+      const st = await stat(lock).catch(() => null);
+      if (st && Date.now() - st.mtimeMs > LOCK_STALE_MS) await unlink(lock).catch(() => {});
+      if (attempt > 600) throw new Error('accounts.json is locked by another process; not written.');
+      await pause(10 + Math.min(attempt, 10) * 5);
+    }
+  }
+  try {
+    return await job();
+  } finally {
+    await unlink(lock).catch(() => {});
+  }
+}
+
+/** Changes in this process one after another, each under the file lock. */
 let writing: Promise<unknown> = Promise.resolve();
 function serial<T>(job: () => Promise<T>): Promise<T> {
-  const next = writing.then(job, job);
+  const next = writing.then(
+    () => withFileLock(job),
+    () => withFileLock(job),
+  );
   writing = next.catch(() => undefined);
   return next;
 }
