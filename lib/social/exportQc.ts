@@ -1,0 +1,111 @@
+import { probeDuration, run as ffmpeg } from '../render/ffmpeg';
+import { localPath } from '../storage';
+import { jumpsOf, motionTrack } from './clipMeasure';
+import type { ExportQcIssue } from './clipQcTypes';
+
+/**
+ * The autopilot's last check, on the exported video against the reference
+ * (no AI, a few ffmpeg passes): the length, a cut at every shot boundary and
+ * nowhere else, no black or frozen stretch the reference does not have, and
+ * sound when the reference has sound. Each clip passed its own check before
+ * this; what is left to catch here is what the render did to them.
+ */
+
+interface Interval {
+  from: number;
+  to: number;
+}
+
+const overlaps = (a: Interval, list: Interval[], pad = 0.15) => list.some((b) => a.from < b.to + pad && b.from < a.to + pad);
+
+async function intervals(file: string, filter: string, startKey: string, endKey: string): Promise<Interval[]> {
+  const stderr = await ffmpeg(['-i', file, '-an', '-vf', filter, '-f', 'null', '-']).catch((e: { stderr?: string }) => e.stderr ?? '');
+  const out: Interval[] = [];
+  let from: number | null = null;
+  for (const m of stderr.matchAll(new RegExp(`(${startKey}|${endKey})[:=]\\s*([\\d.]+)`, 'g'))) {
+    const v = Number(m[2]);
+    if (m[1] === startKey) from = v;
+    else if (from != null) {
+      out.push({ from, to: v });
+      from = null;
+    }
+  }
+  if (from != null) out.push({ from, to: Number.POSITIVE_INFINITY });
+  return out;
+}
+
+async function hasAudio(file: string): Promise<boolean> {
+  const stderr = await ffmpeg(['-i', file]).catch((e: { stderr?: string }) => e.stderr ?? '');
+  return /Stream #\d+:\d+.*Audio:/.test(stderr);
+}
+
+export async function checkExport(args: {
+  exportUrl: string;
+  /** Where each shot starts and ends in the finished video, seconds. */
+  shots: { startS: number; endS: number }[];
+  referenceUrl: string | null;
+}): Promise<{ verdict: 'pass' | 'warn' | 'fail'; issues: ExportQcIssue[] }> {
+  const file = localPath(args.exportUrl);
+  if (!file) return { verdict: 'fail', issues: [{ kind: 'length', severity: 'severe', shot: null, atS: null, note: 'the export is not a local file' }] };
+  const ref = args.referenceUrl ? localPath(args.referenceUrl) : null;
+  const issues: ExportQcIssue[] = [];
+  const shotAt = (t: number) => {
+    const i = args.shots.findIndex((s) => t >= s.startS && t < s.endS);
+    return i >= 0 ? i + 1 : null;
+  };
+  const expected = args.shots.length ? args.shots[args.shots.length - 1].endS : 0;
+  const length = await probeDuration(file).catch(() => 0);
+  if (!(length > 0)) return { verdict: 'fail', issues: [{ kind: 'length', severity: 'severe', shot: null, atS: null, note: 'the export holds no readable video' }] };
+  if (expected > 0 && Math.abs(length - expected) > 0.15) {
+    issues.push({ kind: 'length', severity: 'severe', shot: null, atS: null, note: `${length.toFixed(2)}s long, the ad is ${expected.toFixed(2)}s` });
+  }
+
+  // Cuts: a jump in the picture is right only at a shot boundary.
+  const track = await motionTrack(file, 0, length);
+  const bounds = args.shots.slice(1).map((s) => s.startS);
+  if (track) {
+    for (const j of jumpsOf(track)) {
+      if (bounds.some((b) => Math.abs(b - j.atS) < 0.1)) continue;
+      issues.push({ kind: 'jump', severity: 'severe', shot: shotAt(j.atS), atS: j.atS, note: `the picture jumps at ${j.atS.toFixed(2)}s, inside a shot (${j.ratio}× the frames around it)` });
+    }
+    const sorted = [...track.whole].sort((a, b) => a - b);
+    const median = sorted[Math.floor(sorted.length / 2)] || 1;
+    for (const b of bounds) {
+      const near = track.whole.filter((_, i) => Math.abs(track.t[i] - b) < 0.1);
+      if (near.length && Math.max(...near) < median * 2.5) {
+        issues.push({ kind: 'cut', severity: 'minor', shot: shotAt(b), atS: b, note: `no visible cut at ${b.toFixed(2)}s: the two shots look alike there or a frame is held` });
+      }
+    }
+  }
+
+  // Black and frozen stretches the reference does not have.
+  const [black, refBlack, frozen, refFrozen] = await Promise.all([
+    intervals(file, 'blackdetect=d=0.08:pix_th=0.08', 'black_start', 'black_end'),
+    ref ? intervals(ref, 'blackdetect=d=0.08:pix_th=0.08', 'black_start', 'black_end') : Promise.resolve([]),
+    intervals(file, 'freezedetect=n=-50dB:d=0.4', 'lavfi.freezedetect.freeze_start', 'lavfi.freezedetect.freeze_end'),
+    ref ? intervals(ref, 'freezedetect=n=-50dB:d=0.4', 'lavfi.freezedetect.freeze_start', 'lavfi.freezedetect.freeze_end') : Promise.resolve([]),
+  ]);
+  for (const b of black) {
+    if (overlaps(b, refBlack)) continue;
+    const to = Math.min(b.to, length);
+    issues.push({ kind: 'black', severity: 'severe', shot: shotAt(b.from), atS: b.from, note: `black from ${b.from.toFixed(2)}s to ${to.toFixed(2)}s, where the reference shows a picture` });
+  }
+  for (const f of frozen) {
+    if (overlaps(f, refFrozen)) continue;
+    const to = Math.min(f.to, length);
+    issues.push({
+      kind: 'frozen',
+      severity: to - f.from >= 0.6 ? 'severe' : 'minor',
+      shot: shotAt(f.from),
+      atS: f.from,
+      note: `the picture stands still from ${f.from.toFixed(2)}s to ${to.toFixed(2)}s, where the reference moves`,
+    });
+  }
+
+  if (ref && (await hasAudio(ref)) && !(await hasAudio(file))) {
+    issues.push({ kind: 'sound', severity: 'severe', shot: null, atS: null, note: 'the export has no sound; the reference has' });
+  }
+
+  const verdict = issues.some((i) => i.severity === 'severe') ? 'fail' : issues.length ? 'warn' : 'pass';
+  return { verdict, issues };
+}

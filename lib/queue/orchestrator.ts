@@ -760,6 +760,7 @@ export async function generateMedia(
         photos: copied ? (seg.refUrls ?? []) : (await adRefsFor(seg).catch(() => [])).filter((r) => r.role === 'product').map((r) => r.url),
         motion: seg.animationSubject || seg.animationPrompt,
         cameraFixed: Boolean(seg.cameraFixed),
+        person: seg.shotType === 'character',
         referenceUrl: copied ? await qcReference() : null,
         ad: copied ? null : { styleId: seg.styleId },
       });

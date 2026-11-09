@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { keepShot } from '@/lib/queue/autoFix';
 import { cropInFrame, editClip, enqueueRegenerate, recheckClip, replaceSegmentVideo, restoreClip, restoreFrames, stillFromFrame } from '@/lib/queue/editorOps';
 import { InsufficientCredits } from '@/lib/db/credits';
 import { recheckFrames } from '@/lib/social/clipQc';
@@ -91,6 +92,8 @@ async function postHandler(req: Request, ctx: { params: Promise<{ id: string }> 
     if (action === 'restore_frames') {
       // An earlier version of the frames, put back. Nothing is drawn: free.
       await restoreFrames(id, Number(body?.index ?? -1));
+      // Chosen by a person: the auto-fix keeps it as it is from now on.
+      await keepShot(id).catch(() => {});
       return NextResponse.json({ ok: true, credits: 0 });
     }
 
@@ -110,12 +113,15 @@ async function postHandler(req: Request, ctx: { params: Promise<{ id: string }> 
       // The clip cut again from the vendor's clip with this edit. Local ffmpeg:
       // free. A preview is only made; an edit becomes the shot's clip.
       const { videoUrl } = await editClip(id, body?.post ?? null, action === 'edit_clip');
+      // A clip cut by hand: the auto-fix keeps it (on the Rays clone it once regenerated over a chosen stretch).
+      if (action === 'edit_clip') await keepShot(id).catch(() => {});
       return NextResponse.json({ ok: true, credits: 0, videoUrl });
     }
 
     if (action === 'restore_clip') {
       // An earlier clip, with the frames and motion that made it, put back: free.
       await restoreClip(id, Number(body?.index ?? -1));
+      await keepShot(id).catch(() => {});
       return NextResponse.json({ ok: true, credits: 0 });
     }
 

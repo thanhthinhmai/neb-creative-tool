@@ -40,6 +40,20 @@ export interface AutoFixSettings {
   skipStillReference: boolean;
   /** Before the clips: rate each shot's risk of coming out still and rewrite the motion of shots that move by their product (lib/social/motionRisk.ts). Free; on by default. */
   motionPlan: boolean;
+  /**
+   * Autopilot: carry a run to the finished video with nobody watching —
+   * approve the frames once every frame passes, export once every clip
+   * passes, check the export, then send the notice. Needs `enabled`.
+   */
+  autopilot: boolean;
+  /** Minor findings about motion, timing, camera, ending, hands or the person count as red too (the user kept catching these). */
+  strict: boolean;
+  /** Before a paid regeneration, try the stretches of the vendor's clip that follow the reference best (lib/social/autoWindow.ts). Free. */
+  freeFixes: boolean;
+  /** Video model to switch a shot to after its refusals (Flow "prominent people"); empty = never switch. */
+  fallbackVideo: string;
+  /** A shot out of tries keeps its best take (fewest faults) and the run goes on, instead of stopping for a person. */
+  bestTake: boolean;
 }
 
 export const AUTO_FIX_DEFAULTS: AutoFixSettings = {
@@ -58,6 +72,12 @@ export const AUTO_FIX_DEFAULTS: AutoFixSettings = {
   motionMax: 1.6,
   skipStillReference: true,
   motionPlan: true,
+  autopilot: false,
+  strict: true,
+  // Off by default: the user rejected trims they did not ask for ("a failing shot is regenerated, not trimmed").
+  freeFixes: false,
+  fallbackVideo: 'grok',
+  bestTake: true,
 };
 
 const file = () => path.join(path.dirname(profileDir('flow')), 'auto-fix-settings.json');
@@ -80,7 +100,12 @@ function num(v: unknown, label: string, min: number, max: number): number {
 
 export function saveAutoFixSettings(input: Partial<AutoFixSettings>): AutoFixSettings {
   const next = { ...readAutoFixSettings() };
-  for (const k of ['enabled', 'frames', 'clips', 'rounds', 'motion', 'skipStillReference', 'motionPlan'] as const) if (input[k] !== undefined) next[k] = Boolean(input[k]);
+  for (const k of ['enabled', 'frames', 'clips', 'rounds', 'motion', 'skipStillReference', 'motionPlan', 'autopilot', 'strict', 'freeFixes', 'bestTake'] as const) if (input[k] !== undefined) next[k] = Boolean(input[k]);
+  if (input.fallbackVideo !== undefined) {
+    const v = String(input.fallbackVideo ?? '').trim();
+    if (v.length > 80) throw new Error('Fallback video model: at most 80 characters.');
+    next.fallbackVideo = v;
+  }
   if (input.maxTries !== undefined) next.maxTries = int(input.maxTries, 'Tries per frame or clip', 1, 20);
   if (input.sameFault !== undefined) next.sameFault = int(input.sameFault, 'Same fault before changing approach', 1, 20);
   if (input.refusals !== undefined) next.refusals = int(input.refusals, 'Refusals before changing approach', 1, 20);

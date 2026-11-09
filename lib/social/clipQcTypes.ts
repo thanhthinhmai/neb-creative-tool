@@ -14,6 +14,9 @@ export const QC_KINDS = [
   // Script ads (no reference video): a person's face drifting, the clip not doing what was asked.
   'face_changed',
   'motion_mismatch',
+  // Measured (lib/social/clipMeasure.ts): a frame that jumps; the action at other moments than the reference's.
+  'frame_jump',
+  'timing_mismatch',
   'other',
 ] as const;
 export type QcKind = (typeof QC_KINDS)[number];
@@ -31,6 +34,8 @@ export const QC_LABEL: Record<QcKind, string> = {
   short_clip: 'Clip shorter than the shot',
   face_changed: 'Face or person changes',
   motion_mismatch: 'Does not do what was asked',
+  frame_jump: 'Picture jumps (a frame cuts to something else)',
+  timing_mismatch: 'Action at other moments than the reference',
   other: 'Other',
 };
 
@@ -51,6 +56,24 @@ export interface ClipQc {
   checkedAt: string;
   /** The check itself failed (Claude unreachable…): the clip was kept unchecked. */
   error?: string;
+  /** The measured motion against the reference (lib/social/clipMeasure.ts ClipMeasure). */
+  measure?: ClipMeasureSummary | null;
+}
+
+/** lib/social/clipMeasure.ts ClipMeasure, client-safe. */
+export interface ClipMeasureSummary {
+  seconds: number;
+  person: boolean;
+  amount: number | null;
+  timingS: number | null;
+  tailOurs: number | null;
+  tailRef: number | null;
+  jumps: { atS: number; ratio: number }[];
+  edgesOurs: number | null;
+  edgesRef: number | null;
+  stillReference: boolean;
+  missingIntro: boolean;
+  drift: number | null;
 }
 
 /** What the automatic frame check can find (lib/social/clipQc.ts checkFrames). */
@@ -203,8 +226,12 @@ export interface SpeedRow {
 }
 
 export interface AutoFixState {
-  /** working: fixes queued or running; done: every frame and clip passed; stopped: a limit was reached. */
-  state: 'working' | 'done' | 'stopped';
+  /**
+   * working: fixes queued or running; done: every frame and clip passed;
+   * stopped: a limit was reached; delivered: autopilot exported the video and
+   * the export passed its check.
+   */
+  state: 'working' | 'done' | 'stopped' | 'delivered';
   note: string | null;
   /** Credits the auto-fix has charged on this run. */
   spent: number;
@@ -220,6 +247,44 @@ export interface QcRounds {
   keep?: string[];
   /** Before the clips: how likely each shot is to come out still, and the motion rewritten for it (lib/social/motionRisk.ts). */
   motionRisk?: MotionRisk | null;
+  /** Free fix: the vendor clip (rawVideoUrl) each shot's stretch was searched in, so one clip is searched once (lib/social/autoWindow.ts). */
+  windows?: Record<string, { raw: string; picked: string | null; at: string }>;
+  /** Shots that ran out of tries and kept their best take (autopilot), with what is still off. */
+  bestTakes?: BestTake[];
+  /** Autopilot's check of the exported video (lib/social/exportQc.ts). */
+  export?: ExportQc | null;
+}
+
+export interface BestTake {
+  shot: number;
+  segmentId: string;
+  /** Takes compared. */
+  of: number;
+  /** What is still off in the take kept. */
+  note: string;
+  at: string;
+}
+
+export interface ExportQcIssue {
+  kind: 'length' | 'cut' | 'jump' | 'black' | 'frozen' | 'sound';
+  severity: 'severe' | 'minor';
+  /** The shot it falls in, 1-based, when it is in one. */
+  shot: number | null;
+  atS: number | null;
+  note: string;
+}
+
+export interface ExportQc {
+  /** The clips the export was rendered from (qcRounds clipsKey) and its file. */
+  key: string;
+  exportUrl: string | null;
+  /** rendering: the export job is queued or running. */
+  state: 'rendering' | 'checked' | 'failed';
+  jobId?: string | null;
+  verdict?: 'pass' | 'warn' | 'fail';
+  issues?: ExportQcIssue[];
+  checkedAt?: string;
+  error?: string;
 }
 
 /**
@@ -263,7 +328,7 @@ export interface AutoFixAttempt {
   signal: string;
   /** Which try of this frame/clip this is (1 = the first generation). */
   attempt: number;
-  /** What was done differently: 'same', 'suggestion', 'drop_end_frame', 'redraw_frame', 'zoom_out'. */
+  /** What was done differently: 'same', 'suggestion', 'drop_end_frame', 'redraw_frame', 'zoom_out', 'switch_provider'. */
   approach: string;
   /** The fault, in words. */
   reason: string;

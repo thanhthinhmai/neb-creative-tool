@@ -19,6 +19,11 @@ interface Settings {
   motionMax: number;
   skipStillReference: boolean;
   motionPlan: boolean;
+  autopilot: boolean;
+  strict: boolean;
+  freeFixes: boolean;
+  fallbackVideo: string;
+  bestTake: boolean;
 }
 
 type NumKey = 'maxTries' | 'sameFault' | 'refusals' | 'budget' | 'speedMin' | 'speedMax' | 'motionMin' | 'motionMax';
@@ -102,6 +107,46 @@ export function AutoFixSection() {
             <Switch checked={s.clips} disabled={busy} onChange={(on) => void save({ clips: on })} label="Fix clips" />
             <Switch checked={s.rounds} disabled={busy} onChange={(on) => void save({ rounds: on })} label="Whole-video rounds + speed" />
           </div>
+        </div>
+      </Card>
+
+      <Card>
+        <CardHeader
+          title="Autopilot"
+          description="Carry a video to the finished export with nobody watching: frames are approved once they all pass, clips are exported once they all pass, the export is checked, and the notice says it was delivered and what is still off."
+        />
+        <div className="space-y-3">
+          <Switch
+            checked={s.autopilot}
+            disabled={busy || !s.enabled}
+            onChange={(on) => void save({ autopilot: on })}
+            label={s.enabled ? 'Autopilot: approve, export and check by itself' : 'Autopilot (turn auto-fix on first)'}
+          />
+          <Switch
+            checked={s.strict}
+            disabled={busy}
+            onChange={(on) => void save({ strict: on })}
+            label="Strict: minor findings on motion, timing, camera, ending, hands and the person count as red"
+          />
+          <Switch
+            checked={s.freeFixes}
+            disabled={busy}
+            onChange={(on) => void save({ freeFixes: on })}
+            label="Free fix first (trims the clip — off by default): try the stretches of the vendor’s clip that follow the reference best, checked like a new clip"
+          />
+          <Switch
+            checked={s.bestTake}
+            disabled={busy}
+            onChange={(on) => void save({ bestTake: on })}
+            label="Autopilot: a shot out of tries keeps its best take and the video goes on"
+          />
+          <Field label="Video model after refusals" hint="A shot refused this many times (Refusals, below) is made with this model instead — e.g. grok. Empty = never switch.">
+            <Input
+              defaultValue={s.fallbackVideo}
+              disabled={busy}
+              onBlur={(e) => e.currentTarget.value.trim() !== s.fallbackVideo && void save({ fallbackVideo: e.currentTarget.value.trim() })}
+            />
+          </Field>
         </div>
       </Card>
 

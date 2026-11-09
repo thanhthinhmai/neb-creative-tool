@@ -566,22 +566,41 @@ async function scrollToTop(page: Page): Promise<void> {
   await page.waitForTimeout(300);
 }
 
+/** A video (MP4/MOV `ftyp`, WebM) or an image (JPEG, PNG, WebP) — not an HTML page. */
+function isMedia(data: Buffer): boolean {
+  if (data.length < 12) return false;
+  if (data.subarray(4, 8).toString('latin1') === 'ftyp') return true;
+  if (data[0] === 0x1a && data[1] === 0x45 && data[2] === 0xdf && data[3] === 0xa3) return true;
+  if (data[0] === 0xff && data[1] === 0xd8) return true;
+  if (data.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return true;
+  return data.subarray(0, 4).toString('latin1') === 'RIFF' && data.subarray(8, 12).toString('latin1') === 'WEBP';
+}
+
 /** Flow's media URLs are signed and readable as is; inside the page as a fallback. */
 async function download(page: Page, src: string): Promise<Buffer> {
   if (/^https?:/.test(src)) {
+    // Without cookies, …/asb/ media now redirects to Google's sign-in page and
+    // answers 200 with HTML; that page was saved as the clip. Only media counts.
     const res = await fetch(src).catch(() => null);
-    if (res?.ok) return Buffer.from(await res.arrayBuffer());
+    if (res?.ok) {
+      const data = Buffer.from(await res.arrayBuffer());
+      if (isMedia(data)) return data;
+    }
     // With the browser's cookies, outside the page: an extension in the
     // profile broke fetch() inside it ("Failed to fetch" on …/asb/ media).
     const viaBrowser = await page
       .context()
       .request.get(src)
       .catch(() => null);
-    if (viaBrowser?.ok()) return Buffer.from(await viaBrowser.body());
+    if (viaBrowser?.ok()) {
+      const data = Buffer.from(await viaBrowser.body());
+      if (isMedia(data)) return data;
+    }
   }
   const b64 = await page.evaluate(async (url) => {
     const res = await fetch(url, { credentials: 'include' });
     if (!res.ok) throw new Error(`download ${res.status}`);
+    if (/text\/html/i.test(res.headers.get('content-type') ?? '')) throw new Error('download answered a web page, not media');
     const bytes = new Uint8Array(await res.arrayBuffer());
     let s = '';
     for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));

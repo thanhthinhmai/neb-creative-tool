@@ -71,6 +71,8 @@ export async function enqueueRegenerate(args: {
   continueFromPrevious?: boolean;
   /** Queued by the auto-fix (lib/queue/autoFix.ts): what it fixes and how — the shot's history for the next sweep. */
   autoFix?: AutoFixAttempt;
+  /** Make this take with another video model than the run's (the auto-fix's switch after refusals). */
+  videoProvider?: string | null;
 }): Promise<{ jobId: string; credits: number }> {
   const [seg] = await db.select().from(segments).where(eq(segments.id, args.segmentId));
   if (!seg) throw new Error('Segment not found');
@@ -129,6 +131,7 @@ export async function enqueueRegenerate(args: {
         zoomOut: args.zoomOut ?? null,
         startFrameUrl,
         ...(args.autoFix ? { autoFix: args.autoFix } : {}),
+        ...(args.videoProvider ? { videoProvider: args.videoProvider } : {}),
       },
     })
     .returning({ id: jobs.id });
@@ -427,6 +430,7 @@ export async function recheckClip(segmentId: string): Promise<void> {
     photos: copied ? (seg.refUrls ?? []) : (await adRefsFor(seg).catch(() => [])).filter((r) => r.role === 'product').map((r) => r.url),
     motion: seg.animationSubject || seg.animationPrompt,
     cameraFixed: Boolean(seg.cameraFixed),
+    person: seg.shotType === 'character',
     referenceUrl: copied ? await qcReferenceFor(seg.runId).catch(() => null) : null,
     ad: copied ? null : { styleId: seg.styleId },
   });
@@ -696,12 +700,15 @@ async function composeFor(
   seg: Segment,
   frameSubject: string,
   animationSubject: string,
+  /** The video model this take is made with, when it is not the run's. */
+  videoProvider?: string | null,
 ): Promise<{ framePrompt: string; animationPrompt: string }> {
   // A copied reference shot carries its whole instruction as its subject, and
   // no style: the reference frame is the look. No empty-scene guard either —
   // the reference's hands are in it.
   if (seg.sceneUrl || seg.fitToShot) {
-    const [run] = await db.select({ videoProvider: runs.videoProvider }).from(runs).where(eq(runs.id, seg.runId));
+    const [row] = await db.select({ videoProvider: runs.videoProvider }).from(runs).where(eq(runs.id, seg.runId));
+    const run = { videoProvider: videoProvider ?? row?.videoProvider ?? null };
     return {
       framePrompt: frameSubject,
       animationPrompt: composeReplicaMotion({
@@ -793,8 +800,10 @@ function zoomEffect(before: FrameQcIssue | undefined, after: FrameQcIssue | unde
 async function executeRegenerate(job: Job): Promise<void> {
   const [seg] = await db.select().from(segments).where(eq(segments.id, job.segmentId!));
   if (!seg) throw new Error('Segment not found');
-  const [run] = await db.select().from(runs).where(eq(runs.id, seg.runId));
-  if (!run) throw new Error('Run not found');
+  const [runRow] = await db.select().from(runs).where(eq(runs.id, seg.runId));
+  if (!runRow) throw new Error('Run not found');
+  // A take the auto-fix moved to another video model (after refusals): that model for this job only.
+  const run = typeof job.payload.videoProvider === 'string' && job.payload.videoProvider ? { ...runRow, videoProvider: job.payload.videoProvider } : runRow;
 
   const mode = job.payload.mode as RegenMode;
   const frameOnly = job.payload.frameOnly === true;
@@ -867,7 +876,7 @@ async function executeRegenerate(job: Job): Promise<void> {
     animationSubject = rewritten.animationPrompt;
   }
 
-  const { framePrompt, animationPrompt } = await composeFor(seg, frameSubject, animationSubject);
+  const { framePrompt, animationPrompt } = await composeFor(seg, frameSubject, animationSubject, run.videoProvider);
 
   await db
     .update(segments)
@@ -1067,6 +1076,7 @@ async function executeRegenerate(job: Job): Promise<void> {
       photos: copied ? (seg.refUrls ?? []) : (await adRefsFor(seg).catch(() => [])).filter((r) => r.role === 'product').map((r) => r.url),
       motion: seg.animationSubject || animationPrompt,
       cameraFixed: Boolean(seg.cameraFixed),
+      person: seg.shotType === 'character',
       referenceUrl: copied ? await qcReferenceFor(run.id).catch(() => null) : null,
       ad: copied ? null : { styleId: seg.styleId },
     });

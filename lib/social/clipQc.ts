@@ -12,6 +12,7 @@ import { localPath } from '../storage';
 import { namesFrom } from '../providers/promptSafety';
 import { imageBlock, isMock, photoQuarters, structured } from './analyze';
 import { referenceFrame } from './build';
+import { measureClip, measureIssues } from './clipMeasure';
 import { FRAME_QC_KINDS, QC_KINDS, type ClipQc, type FrameQc, type FrameQcIssue, type PromptSuggestion, type QcIssue } from './clipQcTypes';
 
 /**
@@ -192,6 +193,8 @@ export async function checkClip(args: {
   photos: string[];
   motion: string;
   cameraFixed: boolean;
+  /** A person's shot (measured motion allows bodies more freedom). */
+  person?: boolean;
   referenceUrl?: string | null;
   /** The shot's place, to look up the template notes and product facts. */
   shot?: { runId: string; index: number } | null;
@@ -206,9 +209,19 @@ export async function checkClip(args: {
   let suggestion: PromptSuggestion | null = null;
 
   const length = await probeDuration(file).catch(() => 0);
-  if (length > 0 && length < seconds - 0.05) {
+  // A file with no video in it (Flow once handed back its sign-in page as the clip) is a failed clip, not a pass.
+  if (!(length > 0)) {
+    return { verdict: 'fail', issues: [{ kind: 'short_clip', severity: 'severe', note: 'the clip file holds no readable video', atS: null }], checkedAt, error: 'clip file is not a video' };
+  }
+  if (length < seconds - 0.05) {
     issues.push({ kind: 'short_clip', severity: 'minor', note: `${length.toFixed(2)}s for a ${seconds.toFixed(2)}s shot`, atS: null });
   }
+
+  // Measured against the reference (lib/social/clipMeasure.ts): timing, amount,
+  // the settled end, jumps, drift. Free, no AI; runs even when the picture check is off.
+  const refFile = args.referenceUrl ? localPath(args.referenceUrl) : null;
+  const measure = refFile ? await measureClip(file, Math.min(seconds, length), { file: refFile, startS: args.startS }, { person: args.person }).catch(() => null) : null;
+  if (measure) issues.push(...measureIssues(measure));
 
   if (ENABLED && !isMock()) {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'clip-qc-'));
@@ -243,14 +256,15 @@ export async function checkClip(args: {
         });
       }
     } catch (err) {
-      return { verdict: issues.length ? 'warn' : 'pass', issues, checkedAt, error: err instanceof Error ? err.message : String(err) };
+      const v = issues.some((i) => i.severity === 'severe') ? 'fail' : issues.length ? 'warn' : 'pass';
+      return { verdict: v, issues, checkedAt, measure, error: err instanceof Error ? err.message : String(err) };
     } finally {
       await rm(dir, { recursive: true, force: true }).catch(() => {});
     }
   }
 
   const verdict = issues.some((i) => i.severity === 'severe') ? 'fail' : issues.length ? 'warn' : 'pass';
-  return { verdict, issues, suggestion: verdict === 'pass' ? null : suggestion, checkedAt };
+  return { verdict, issues, suggestion: verdict === 'pass' ? null : suggestion, checkedAt, measure };
 }
 
 /** The flags a checked clip leaves on its segment (shown as badges). */

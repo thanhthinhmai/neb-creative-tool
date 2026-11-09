@@ -2,7 +2,7 @@
   "tags": [
     {
       "name": "QC & Auto-fix",
-      "description": "The QC of a video and its automatic fixes. Every start/end frame and clip is checked as it is made (segments[].frameQc / qc in GET /api/runs/{id}). With the auto-fix on (Settings › QC & auto-fix, off by default) the worker also checks all frames together, all clips together and the speed of every shot, and regenerates anything red — not trimmed — until it passes, within the limits: tries per frame/clip, the same fault before the approach changes (the QC's rewritten prompt → no end frame → a new start frame), refusals, and a credit budget per video. Each fix is an ordinary paid regeneration; its record is on the shot (GET /api/runs/{id} → costs[segmentId].autoFix). Shots marked \"keep\" are never touched. A stop is sent as the notice \"qc-stopped\" (Settings › Notifications)."
+      "description": "The QC of a video and its automatic fixes. Every start/end frame and clip is checked as it is made (segments[].frameQc / qc in GET /api/runs/{id}). With the auto-fix on (Settings › QC & auto-fix, off by default) the worker also checks all frames together, all clips together and the speed of every shot, and regenerates anything red — not trimmed — until it passes, within the limits: tries per frame/clip, the same fault before the approach changes (the QC's rewritten prompt → no end frame → a new start frame), refusals, and a credit budget per video. Each fix is an ordinary paid regeneration; its record is on the shot (GET /api/runs/{id} → costs[segmentId].autoFix). Shots marked \"keep\" are never touched. A stop is sent as the notice \"qc-stopped\" (Settings › Notifications). Clips are also measured against the reference with no AI (timing, amount, settled end, frame jumps, drift — issue kinds timing_mismatch, frame_jump…), and a red clip first gets the free fix: the stretch of the vendor clip that follows the reference best. With autopilot on, the run is approved, exported and its export checked by itself; a shot out of tries keeps its best take; refusals switch the shot to fallbackVideo."
     }
   ],
   "paths": {
@@ -385,7 +385,12 @@
         "motionMin",
         "motionMax",
         "skipStillReference",
-        "motionPlan"
+        "motionPlan",
+        "autopilot",
+        "strict",
+        "freeFixes",
+        "fallbackVideo",
+        "bestTake"
       ],
       "properties": {
         "enabled": {
@@ -465,7 +470,28 @@
         },
         "motionPlan": {
           "type": "boolean",
-          "description": "Before the clips (at the frame review): rate each copied shot's risk of coming out still — short (< 2 s), handheld reference, moved by the product (a loose dress swinging) — and rewrite the motion of shots the reference moves by its product, with body movement of the same size, moving from the first frame. Free. Default true."
+          "description": "Before the clips (at the frame review): rate each copied shot's risk of coming out still — short (< 2 s), handheld reference, moved by the product (a loose dress swinging) — and rewrite the motion of shots the reference moves by its product, with body movement of the same size, moving from the first frame. Free. Default false."
+        },
+        "autopilot": {
+          "type": "boolean",
+          "description": "Autopilot: carry a run to the finished video with nobody watching — approve the frames once every frame passes, export once every clip passes, check the export (length, cuts, jumps, black/frozen stretches, sound against the reference), then send the notice \"qc-done\" (delivered, with what is still off). Needs enabled. Default false."
+        },
+        "strict": {
+          "type": "boolean",
+          "description": "Minor findings about motion, timing, camera, ending, hands or the person (clips) and side, design, person, proportions, material (frames) count as red too. Default true."
+        },
+        "freeFixes": {
+          "type": "boolean",
+          "description": "Before a paid regeneration, search the vendor clip for the stretch whose measured motion follows the reference best; a stretch is used only when the full clip check passes it. Free. Default false (trims the user did not ask for were rejected before)."
+        },
+        "fallbackVideo": {
+          "type": "string",
+          "example": "grok",
+          "description": "Video model a shot switches to after its refusals (Flow \"prominent people\"); empty = never switch. Default \"grok\"."
+        },
+        "bestTake": {
+          "type": "boolean",
+          "description": "Autopilot: a shot out of tries or budget keeps its best take (fewest findings) and the run goes on instead of stopping. Default true."
         }
       }
     },
@@ -516,6 +542,21 @@
           "type": "boolean"
         },
         "motionPlan": {
+          "type": "boolean"
+        },
+        "autopilot": {
+          "type": "boolean"
+        },
+        "strict": {
+          "type": "boolean"
+        },
+        "freeFixes": {
+          "type": "boolean"
+        },
+        "fallbackVideo": {
+          "type": "string"
+        },
+        "bestTake": {
           "type": "boolean"
         }
       }
@@ -654,8 +695,10 @@
               "enum": [
                 "working",
                 "done",
-                "stopped"
-              ]
+                "stopped",
+                "delivered"
+              ],
+              "description": "delivered: autopilot exported the video and the export passed its check."
             },
             "note": {
               "type": "string",
@@ -754,6 +797,130 @@
                   }
                 }
               }
+            }
+          }
+        },
+        "windows": {
+          "type": "object",
+          "description": "Free fix: per segment id, the vendor clip its stretch was searched in and the stretch used (\"from-to\" seconds) or null.",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "raw": {
+                "type": "string"
+              },
+              "picked": {
+                "type": "string",
+                "nullable": true
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        },
+        "bestTakes": {
+          "type": "array",
+          "description": "Autopilot: shots that ran out of tries and kept their best take.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "shot": {
+                "type": "integer"
+              },
+              "segmentId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "of": {
+                "type": "integer"
+              },
+              "note": {
+                "type": "string"
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        },
+        "export": {
+          "type": "object",
+          "nullable": true,
+          "description": "Autopilot's check of the exported video.",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "exportUrl": {
+              "type": "string",
+              "nullable": true
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "rendering",
+                "checked",
+                "failed"
+              ]
+            },
+            "jobId": {
+              "type": "string",
+              "nullable": true
+            },
+            "verdict": {
+              "type": "string",
+              "enum": [
+                "pass",
+                "warn",
+                "fail"
+              ]
+            },
+            "issues": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "length",
+                      "cut",
+                      "jump",
+                      "black",
+                      "frozen",
+                      "sound"
+                    ]
+                  },
+                  "severity": {
+                    "type": "string",
+                    "enum": [
+                      "severe",
+                      "minor"
+                    ]
+                  },
+                  "shot": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "atS": {
+                    "type": "number",
+                    "nullable": true
+                  },
+                  "note": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "checkedAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "error": {
+              "type": "string"
             }
           }
         }

@@ -1,0 +1,363 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { run as ffmpeg } from '../render/ffmpeg';
+import type { QcIssue } from './clipQcTypes';
+
+/**
+ * Measured clip checks: the motion of our clip against the same stretch of
+ * the reference, from frame differences, with no AI looking. They catch what
+ * the picture check let through on the Rays clone (run 9f7f78a6), every
+ * one of which the user then found by eye:
+ *
+ *   timing   the action happens at another moment than in the reference (the
+ *            turn done early; a pull-back that is over before the reference's
+ *            starts) — the distance between where the two clips spend their
+ *            motion, in seconds
+ *   amount   ours moves far less or far more than the reference
+ *   tail     ours is still moving in its last quarter where the reference has
+ *            settled (the hanging jersey wobbling back after its turn)
+ *   jump     one frame differs from its neighbours far more than motion can
+ *            explain (the last frames cutting to another background)
+ *   camera   the edges of the frame move where the reference's edges stand
+ *            still (a fixed camera that drifts or sways)
+ *
+ * Thresholds were calibrated on that run's accepted and rejected takes
+ * (scripts/check-clip-measure.ts prints the numbers for any run).
+ */
+
+export interface MotionTrack {
+  /** Seconds from the start of the measured stretch, one per frame difference. */
+  t: number[];
+  /** Whole frame: mean grey difference to the previous frame, per second. */
+  whole: number[];
+  /** The left and right 12% of the frame (mostly background). */
+  edges: number[];
+}
+
+export interface ClipMeasure {
+  seconds: number;
+  /** A person's shot: bodies move more freely than a camera move, so a wider amount is allowed. */
+  person: boolean;
+  /** Mean motion, ours ÷ reference (1 = as much). */
+  amount: number | null;
+  /** How far apart (seconds) the two clips spend their motion; 0 = the same moments. */
+  timingS: number | null;
+  /** Motion in the last quarter, ours ÷ the reference's mean motion, and the same for the reference. */
+  tailOurs: number | null;
+  tailRef: number | null;
+  /** Frames that jump, with how many times their neighbours' difference. */
+  jumps: { atS: number; ratio: number }[];
+  /** Edge motion per second, ours and the reference's. */
+  edgesOurs: number | null;
+  edgesRef: number | null;
+  /** The reference barely moves here: timing and amount are not judged. */
+  stillReference: boolean;
+  /** The reference opens with a burst (a drop-in, a whip) that ours does not have: timing is judged after it. */
+  missingIntro: boolean;
+  /** How much further the subject travels across the frame than in the reference (fraction of the width, + = right). */
+  drift: number | null;
+}
+
+export const MEASURE_LIMITS = {
+  /** Mean whole-frame motion (per second) below which a stretch counts as still. */
+  still: 9,
+  /** timingS above max(abs, rel × shot): severe; above half of that: minor. */
+  timingAbs: 0.22,
+  timingRel: 0.12,
+  /** amount outside [min, max]: severe. */
+  amountMin: 0.45,
+  amountMax: 2.2,
+  amountMaxPerson: 2.6,
+  /** tail: ours above this × the reference's mean while the reference's tail is below refTail. */
+  tail: 1.0,
+  refTail: 0.5,
+  tailMinS: 1.5,
+  /** A jump: this many times the median of the 6 frames around it, and above jumpFloor per second. */
+  jump: 5,
+  jumpFloor: 60,
+  /** Edges: ours above this per second while the reference's edges stay below edgesStill. */
+  edges: 14,
+  edgesStill: 5,
+  /** The subject ends this much further across the frame than the reference's (fraction of the width). */
+  drift: 0.1,
+} as const;
+
+const mean = (a: number[]) => (a.length ? a.reduce((n, v) => n + v, 0) / a.length : 0);
+const median = (a: number[]) => {
+  if (!a.length) return 0;
+  const s = [...a].sort((x, y) => x - y);
+  return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
+};
+
+function parse(text: string): { t: number[]; v: number[] } {
+  const t: number[] = [];
+  const v: number[] = [];
+  let at: number | null = null;
+  for (const line of text.split(/\r?\n/)) {
+    const pts = /pts_time:([\d.]+)/.exec(line);
+    if (pts) at = Number(pts[1]);
+    const y = /YAVG=([\d.]+)/.exec(line);
+    if (y && at != null) {
+      t.push(at);
+      v.push(Number(y[1]));
+      at = null;
+    }
+  }
+  return { t, v };
+}
+
+/** Frame differences of [fromS, fromS + seconds) at the file's own frame rate, whole frame and edges. */
+export async function motionTrack(file: string, fromS: number, seconds: number): Promise<MotionTrack | null> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'clip-measure-'));
+  try {
+    const stat = (out: string) => `tblend=all_mode=difference,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=${out}`;
+    await ffmpeg(
+      [
+        '-ss', Math.max(0, fromS).toFixed(3), '-t', seconds.toFixed(3), '-i', file, '-an',
+        '-filter_complex',
+        `[0:v]setpts=PTS-STARTPTS,scale=180:-2,format=gray,split=3[a][l][r];[a]${stat('w.txt')}[ao];` +
+          `[l]crop=floor(iw*0.12):ih:0:0[l2];[r]crop=floor(iw*0.12):ih:iw-floor(iw*0.12):0[r2];[l2][r2]hstack,${stat('e.txt')}[eo]`,
+        '-map', '[ao]', '-f', 'null', '-', '-map', '[eo]', '-f', 'null', '-',
+      ],
+      { cwd: dir },
+    );
+    const w = parse(await readFile(path.join(dir, 'w.txt'), 'utf8'));
+    const e = parse(await readFile(path.join(dir, 'e.txt'), 'utf8'));
+    if (w.v.length < 3) return null;
+    // Per second, so clips at 24 and 30 fps compare: a difference over 1/24 s is larger than over 1/30 s.
+    const dt = (i: number, t: number[]) => Math.max(1 / 120, i > 0 ? t[i] - t[i - 1] : t.length > 1 ? t[1] - t[0] : 1 / 30);
+    const n = Math.min(w.v.length, e.v.length || w.v.length);
+    const out: MotionTrack = { t: [], whole: [], edges: [] };
+    for (let i = 0; i < n; i++) {
+      const d = dt(i, w.t);
+      out.t.push(w.t[i]);
+      out.whole.push(w.v[i] / d);
+      out.edges.push(e.v.length ? e.v[i] / d : 0);
+    }
+    return out;
+  } catch {
+    return null;
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/** Mean of `values` over `bins` equal stretches of [0, seconds). */
+function binned(t: number[], values: number[], seconds: number, bins: number): number[] {
+  const sum = new Array(bins).fill(0);
+  const cnt = new Array(bins).fill(0);
+  for (let i = 0; i < t.length; i++) {
+    const b = Math.min(bins - 1, Math.max(0, Math.floor((t[i] / seconds) * bins)));
+    sum[b] += values[i];
+    cnt[b]++;
+  }
+  // An empty bin (a low frame rate) takes its neighbour's value.
+  const out = sum.map((s, i) => (cnt[i] ? s / cnt[i] : NaN));
+  for (let i = 0; i < bins; i++) if (Number.isNaN(out[i])) out[i] = out[i - 1] ?? out.find((v) => !Number.isNaN(v)) ?? 0;
+  return out;
+}
+
+/** Earth mover's distance between two motion profiles, in seconds. */
+function timingDistance(a: number[], b: number[], seconds: number): number {
+  const sa = a.reduce((n, v) => n + v, 0);
+  const sb = b.reduce((n, v) => n + v, 0);
+  if (!(sa > 0) || !(sb > 0)) return 0;
+  let ca = 0;
+  let cb = 0;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) {
+    ca += a[i] / sa;
+    cb += b[i] / sb;
+    d += Math.abs(ca - cb);
+  }
+  return (d / a.length) * seconds;
+}
+
+/** Frames whose difference is many times that of the frames around them. */
+export function jumpsOf(track: MotionTrack): { atS: number; ratio: number }[] {
+  const v = track.whole;
+  const out: { atS: number; ratio: number }[] = [];
+  for (let i = 1; i < v.length; i++) {
+    const around = [...v.slice(Math.max(0, i - 3), i), ...v.slice(i + 1, i + 4)];
+    const base = Math.max(median(around), 4);
+    const ratio = v[i] / base;
+    if (ratio >= MEASURE_LIMITS.jump && v[i] >= MEASURE_LIMITS.jumpFloor) out.push({ atS: Math.round(track.t[i] * 100) / 100, ratio: Math.round(ratio * 10) / 10 });
+  }
+  return out;
+}
+
+const BINS = 16;
+
+/**
+ * Where the subject sits across the frame over time: the centre of the edge
+ * energy per column (a plain studio backdrop has none; a person or a jersey
+ * has a lot), as a fraction of the width, `samples` times over the stretch.
+ */
+export async function positionTrack(file: string, fromS: number, seconds: number, samples = 12): Promise<number[] | null> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'clip-pos-'));
+  try {
+    const fps = Math.max(1, samples / Math.max(seconds, 0.1));
+    await ffmpeg(
+      ['-ss', Math.max(0, fromS).toFixed(3), '-t', seconds.toFixed(3), '-i', file, '-an', '-vf',
+        `fps=${fps.toFixed(3)},scale=256:-2,format=gray,edgedetect=low=0.08:high=0.2,scale=64:1:flags=area,format=gray`, '-f', 'rawvideo', 'p.raw'],
+      { cwd: dir },
+    );
+    const raw = await readFile(path.join(dir, 'p.raw'));
+    const out: number[] = [];
+    for (let off = 0; off + 64 <= raw.length; off += 64) {
+      let sum = 0;
+      let wsum = 0;
+      for (let x = 0; x < 64; x++) {
+        sum += raw[off + x];
+        wsum += raw[off + x] * (x + 0.5);
+      }
+      out.push(sum > 0 ? wsum / sum / 64 : 0.5);
+    }
+    return out.length >= 2 ? out : null;
+  } catch {
+    return null;
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/** How far the subject travels across the frame from the first sixth to the last sixth (fraction of the width, + = right). */
+function travel(p: number[]): number {
+  const k = Math.max(1, Math.round(p.length / 6));
+  return mean(p.slice(-k)) - mean(p.slice(0, k));
+}
+
+/**
+ * Measure our clip (fitted to the shot) against the reference's stretch
+ * [startS, startS + seconds). The last 0.05 s is left out of both: the
+ * reference's last frame there can already be the next shot, and its cut read
+ * as a "jump" hid the background jump at the end of a Rays take.
+ */
+export async function measureClip(
+  file: string,
+  seconds: number,
+  ref: { file: string; startS: number } | null,
+  opts: { person?: boolean } = {},
+): Promise<ClipMeasure | null> {
+  const span = Math.max(0.3, seconds - 0.05);
+  const ours = await motionTrack(file, 0, span);
+  if (!ours) return null;
+  const theirs = ref ? await motionTrack(ref.file, ref.startS, span) : null;
+  const res = compareTracks(ours, theirs, span, opts);
+  if (ref) {
+    const [pa, pb] = await Promise.all([positionTrack(file, 0, span), positionTrack(ref.file, ref.startS, span)]);
+    if (pa && pb) res.drift = Math.round((travel(pa) - travel(pb)) * 1000) / 1000;
+  }
+  return res;
+}
+
+export function compareTracks(ours: MotionTrack, theirs: MotionTrack | null, seconds: number, opts: { person?: boolean } = {}): ClipMeasure {
+  const L = MEASURE_LIMITS;
+  const jumps = jumpsOf(ours).filter((j) => {
+    // The reference has its own jump near there (a real flash or a whip): not ours to fix.
+    if (!theirs) return true;
+    return !jumpsOf(theirs).some((r) => Math.abs(r.atS - j.atS) < 0.25);
+  });
+  const res: ClipMeasure = {
+    seconds,
+    person: Boolean(opts.person),
+    amount: null,
+    timingS: null,
+    tailOurs: null,
+    tailRef: null,
+    jumps,
+    edgesOurs: Math.round(mean(ours.edges) * 10) / 10,
+    edgesRef: null,
+    stillReference: false,
+    missingIntro: false,
+    drift: null,
+  };
+  if (!theirs) return res;
+  // Jumps are counted above; they would also swamp the motion profile.
+  const clean = (tr: MotionTrack) => {
+    const cap = Math.max(median(tr.whole) * L.jump, L.jumpFloor);
+    return tr.whole.map((v) => Math.min(v, cap));
+  };
+  let a = binned(ours.t, clean(ours), seconds, BINS);
+  let b = binned(theirs.t, clean(theirs), seconds, BINS);
+  let span = seconds;
+  // An opening burst in the reference only (the garment dropping into frame in
+  // its first 0.4 s) outweighs everything after it and hides the shot's real
+  // beat. When ours has no burst anywhere in its first 40%, it is reported on
+  // its own and the timing is compared after it. A shot that OPENS with its
+  // action (a fast pull-back) has that burst in ours too, a little later: kept.
+  const intro = Math.min(Math.round(BINS / 4), Math.max(1, Math.round((0.45 / seconds) * BINS)));
+  const rest = (x: number[]) => Math.max(median(x.slice(intro)), 1);
+  const refBurst = mean(b.slice(0, intro)) / rest(b);
+  const ourBurst = Math.max(...a.slice(0, Math.round(BINS * 0.4))) / rest(a);
+  if (refBurst > 2.5 && ourBurst < 1.6) {
+    res.missingIntro = true;
+    a = a.slice(intro);
+    b = b.slice(intro);
+    span = seconds * (a.length / BINS);
+  }
+  const ma = mean(a);
+  const mb = mean(b);
+  res.edgesRef = Math.round(mean(theirs.edges) * 10) / 10;
+  res.stillReference = mb < L.still;
+  res.amount = mb > 0 ? Math.round((ma / mb) * 100) / 100 : null;
+  res.timingS = Math.round(timingDistance(a, b, span) * 100) / 100;
+  const tail = (x: number[]) => mean(x.slice(Math.floor(x.length * 0.75)));
+  if (mb > 0) {
+    res.tailOurs = Math.round((tail(a) / mb) * 100) / 100;
+    res.tailRef = Math.round((tail(b) / mb) * 100) / 100;
+  }
+  return res;
+}
+
+/** The measured faults as QC issues (the same list the picture check fills). */
+export function measureIssues(m: ClipMeasure): QcIssue[] {
+  const L = MEASURE_LIMITS;
+  const out: QcIssue[] = [];
+  // Kind "other": reported, not chased by the auto-fix (no clip model draws the creator's drop-in).
+  if (m.missingIntro) out.push({ kind: 'other', severity: 'minor', note: 'the reference opens with a quick move into frame (a drop-in) that ours does not have', atS: 0 });
+  if (m.drift != null && Math.abs(m.drift) > L.drift) {
+    out.push({
+      kind: 'camera_mismatch',
+      severity: 'severe',
+      note: `the subject drifts ${Math.round(Math.abs(m.drift) * 100)}% of the width to the ${m.drift > 0 ? 'right' : 'left'} over the shot, unlike the reference`,
+      atS: null,
+    });
+  }
+  for (const j of m.jumps.slice(0, 2)) {
+    out.push({ kind: 'frame_jump', severity: 'severe', note: `the picture jumps at ${j.atS.toFixed(2)}s (that frame changes ${j.ratio}× more than the frames around it)`, atS: j.atS });
+  }
+  if (m.stillReference) {
+    if (m.edgesRef != null && m.edgesOurs != null && m.edgesRef < L.edgesStill && m.edgesOurs > L.edges * 1.5) {
+      out.push({ kind: 'camera_mismatch', severity: 'severe', note: `the background moves (edges ${m.edgesOurs}/s) where the reference stands still (${m.edgesRef}/s)`, atS: null });
+    }
+    return out;
+  }
+  const limit = Math.max(L.timingAbs, L.timingRel * m.seconds);
+  if (m.timingS != null && m.timingS > limit / 2) {
+    out.push({
+      kind: 'timing_mismatch',
+      severity: m.timingS > limit ? 'severe' : 'minor',
+      note: `the motion happens at other moments than in the reference (${m.timingS.toFixed(2)}s apart; at most ${limit.toFixed(2)}s)`,
+      atS: null,
+    });
+  }
+  const max = m.person ? L.amountMaxPerson : L.amountMax;
+  if (m.amount != null && (m.amount < L.amountMin || m.amount > max)) {
+    out.push({ kind: 'camera_mismatch', severity: 'severe', note: `moves ${m.amount}× as much as the reference (allowed ${L.amountMin}–${max}×)`, atS: null });
+  }
+  // Under 1.5 s the last quarter is a handful of frames: noise, not a settled end (Rays shot 2, 0.9 s, accepted).
+  if (m.seconds >= L.tailMinS && m.tailOurs != null && m.tailRef != null && m.tailRef < L.refTail && m.tailOurs > L.tail) {
+    out.push({
+      kind: 'motion_mismatch',
+      severity: 'severe',
+      note: `still moving in its last quarter (${m.tailOurs}× the reference's mean) where the reference has settled (${m.tailRef}×)`,
+      atS: Math.round(m.seconds * 0.85 * 100) / 100,
+    });
+  }
+  if (m.edgesRef != null && m.edgesOurs != null && m.edgesRef < L.edgesStill && m.edgesOurs > L.edges) {
+    out.push({ kind: 'camera_mismatch', severity: 'severe', note: `the background moves (edges ${m.edgesOurs}/s) where the reference's camera stands still (${m.edgesRef}/s)`, atS: null });
+  }
+  return out;
+}
