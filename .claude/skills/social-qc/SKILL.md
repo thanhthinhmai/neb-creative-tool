@@ -179,7 +179,6 @@ Never "fix" by:
 - hand-building a pendulum or whole-frame float for the hanging shot — the
   accepted recipe is `cameraFixed` + the planner-style prompt;
 - writing "hand-held" in a motion prompt (Veo adds hands);
-- removing the Veo watermark (required; not ours to remove).
 
 Choices the user already made are not defects: the squeeze, the Veo
 watermark, shots they approved even where they differ from the reference

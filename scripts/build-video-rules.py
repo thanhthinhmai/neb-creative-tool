@@ -114,7 +114,7 @@ ROWS = [
     ('row', 'API QC', 'GET /api/runs/{id}: QC từng shot + lịch sử + costs[shot].autoFix + run.qcRounds. GET /api/runs/{id}/auto-fix(?preview=1): các vòng và kế hoạch sửa. POST /api/runs/{id}/auto-fix: chạy tự sửa ngay. PATCH /api/runs/{id}/auto-fix {segmentId, keep}: giữ nguyên shot. POST /api/segments/{id}/generate: tạo lại (cách B).', True),
     ('row', 'Token', 'Token của agent: bật Can spend + giới hạn số lần gọi tốn tiền/ngày đủ cho vòng tạo lại. /api/segments/:id/generate bị đếm cả thao tác miễn phí → tính trước số lượt. Bật/tắt auto-fix chỉ làm được trong trình duyệt (owner), không bằng token.', False),
     ('row', 'Worker', 'Sửa code lib/* → PHẢI khởi động lại worker; worker cũ chạy code cũ. Worker còn sống khi beat < 30 giây (bảng workers).', True),
-    ('row', 'Flow', 'KHÔNG bấm hộp thoại rights-consent của Flow. KHÔNG xóa watermark Veo. Flow báo lỗi/từ chối thì được hoàn tiền.', True),
+    ('row', 'Flow', 'KHÔNG bấm hộp thoại rights-consent của Flow. Flow báo lỗi/từ chối thì được hoàn tiền.', True),
     ('row', 'Billing', 'Job tốn tiền đã bắt đầu KHÔNG gửi lại sang tài khoản khác. Job chết giữa chừng → báo người giao việc, không tự gửi lại.', True),
     ('row', 'File', 'Cập nhật dòng việc (Trạng thái, link, ghi chú, Cập nhật lúc) và "Lịch sử QC" sau MỖI bước.', False),
 
@@ -130,7 +130,7 @@ ROWS = [
     ('check', 'Tổng chi phí trong ngân sách; dòng việc và lịch sử đã cập nhật'),
 
     ('section', 'RED LINES'),
-    ('red', 'RED LINES', 'Không vượt ngân sách hay số lần tạo tối đa. Không gửi job khi app đang tự sửa. Không tạo lại shot "Keep as is". Không cắt clip để giấu lỗi. Không dùng tên/khuôn mặt người thật. Không xóa watermark Veo. Không bấm rights-consent của Flow. Không lách reCAPTCHA. Không gửi job tốn tiền đã chạy sang tài khoản khác. Không in key/token/mật khẩu. Không xóa dữ liệu thật.', True),
+    ('red', 'RED LINES', 'Không vượt ngân sách hay số lần tạo tối đa. Không gửi job khi app đang tự sửa. Không tạo lại shot "Keep as is". Không cắt clip để giấu lỗi. Không dùng tên/khuôn mặt người thật. Không bấm rights-consent của Flow. Không lách reCAPTCHA. Không gửi job tốn tiền đã chạy sang tài khoản khác. Không in key/token/mật khẩu. Không xóa dữ liệu thật.', True),
 ]
 
 def add_rules_sheet(wb, title='Rules'):
