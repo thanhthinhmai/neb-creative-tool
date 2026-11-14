@@ -4,6 +4,7 @@ import { localPath, persistRemote, save } from '../storage';
 import { FLOW_IMAGE_MODEL, FLOW_VIDEO_MODEL, flowImage, flowVideo, flowVideoLengths } from '../browser/flow';
 import { chatgptImage } from '../browser/chatgpt';
 import { GROK_BROWSER_LENGTHS, grokVideo } from '../browser/grok';
+import { removeVeoWatermark } from '../render/veoWatermark';
 import { PROMINENT_PEOPLE, withoutAnyName, withoutNames } from './promptSafety';
 import type { ImageProvider, ImageRequest, ImageResult, VideoProvider, VideoRequest, VideoResult } from './index';
 
@@ -112,7 +113,8 @@ export class FlowVideoProvider implements VideoProvider {
         console.warn(`[flow] ${message.slice(0, 160)} — trying again (${attempt}/${FLOW_VIDEO_RETRIES})`);
       }
     }
-    const saved = await save({ data: out.data, ext: out.ext, key: `flow|${randomUUID()}` });
+    const data = await removeVeoWatermark(out.data, out.ext);
+    const saved = await save({ data, ext: data === out.data ? out.ext : 'mp4', key: `flow|${randomUUID()}` });
     return { videoUrl: saved.url, durationS: out.durationS ?? req.lengthS };
   }
 }
