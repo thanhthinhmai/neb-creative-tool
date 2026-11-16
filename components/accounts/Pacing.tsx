@@ -137,13 +137,26 @@ async function savePriority(kind: string, body: Partial<Priority>) {
   if (j) set(j);
 }
 
-/** Sort a kind's accounts the way they are tried (for the cards on the page). */
-export function useOrdered<T>(kind: string, items: T[], idOf: (item: T) => string): T[] {
-  const { kinds } = usePacing();
-  const p = kinds.find((k) => k.kind === kind)?.priority;
+function sortBy<T>(p: Priority | undefined, items: T[], idOf: (item: T) => string): T[] {
   if (!p || p.mode !== 'manual') return items;
   const order = effectiveOrder(p, items.map(idOf));
   return [...items].sort((a, b) => order.indexOf(idOf(a)) - order.indexOf(idOf(b)));
+}
+
+/** Sort a kind's accounts the way they are tried (for the cards on the page). */
+export function useOrdered<T>(kind: string, items: T[], idOf: (item: T) => string): T[] {
+  const { kinds } = usePacing();
+  return sortBy(
+    kinds.find((k) => k.kind === kind)?.priority,
+    items,
+    idOf,
+  );
+}
+
+/** useOrdered for any number of kinds at once: (kind, items, idOf) → items in the order they are tried. */
+export function useOrderSorter(): <T>(kind: string, items: T[], idOf: (item: T) => string) => T[] {
+  const { kinds } = usePacing();
+  return (kind, items, idOf) => sortBy(kinds.find((k) => k.kind === kind)?.priority, items, idOf);
 }
 
 /**
@@ -181,9 +194,12 @@ export function OrderArrows({ kind, id, ids, rank = true }: { kind: string; id: 
   if (!p || p.mode !== 'manual' || ids.length < 2) return null;
   const order = effectiveOrder(p, ids);
   const i = order.indexOf(id);
-  const move = (d: -1 | 1) => {
-    const next = [...order];
-    [next[i], next[i + d]] = [next[i + d], next[i]];
+  const last = order.length - 1;
+  /** Moves this account to position `to` (0 = tried first); the others keep their order. */
+  const moveTo = (to: number) => {
+    if (i < 0 || to === i) return;
+    const next = order.filter((x) => x !== id);
+    next.splice(Math.max(0, Math.min(to, next.length)), 0, id);
     void savePriority(kind, { order: next });
   };
   const btn =
@@ -191,11 +207,17 @@ export function OrderArrows({ kind, id, ids, rank = true }: { kind: string; id: 
   return (
     <span className="inline-flex shrink-0 items-center gap-1" title="Order this account is tried in">
       {rank && <span className="text-caption tabular-nums text-ink-3">#{i + 1}</span>}
-      <button type="button" disabled={i <= 0} onClick={() => move(-1)} className={btn} aria-label="Try earlier">
+      <button type="button" disabled={i <= 0} onClick={() => moveTo(0)} className={btn} aria-label="Move to top" title="Move to top: tried first">
+        ⤒
+      </button>
+      <button type="button" disabled={i <= 0} onClick={() => moveTo(i - 1)} className={btn} aria-label="Try earlier" title="Move up">
         ↑
       </button>
-      <button type="button" disabled={i < 0 || i >= order.length - 1} onClick={() => move(1)} className={btn} aria-label="Try later">
+      <button type="button" disabled={i < 0 || i >= last} onClick={() => moveTo(i + 1)} className={btn} aria-label="Try later" title="Move down">
         ↓
+      </button>
+      <button type="button" disabled={i < 0 || i >= last} onClick={() => moveTo(last)} className={btn} aria-label="Move to bottom" title="Move to bottom: tried last">
+        ⤓
       </button>
     </span>
   );

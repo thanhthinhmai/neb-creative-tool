@@ -8,7 +8,7 @@ import { CodexAccount } from './CodexAccount';
 import { ApiKeysSection, type KeyProvider } from './ApiKeys';
 import { NewAccountDialog, type PlanChoice } from './NewAccount';
 import { AccountControls } from './AccountControls';
-import { OrderArrows, OrderSwitch, useOrdered } from './Pacing';
+import { OrderArrows, OrderSwitch, useOrderSorter } from './Pacing';
 import { AccountsSummary } from './Summary';
 import { AccountRow, AccountRows, Details, ProviderCard, Waiting } from './parts';
 
@@ -310,22 +310,20 @@ export function AccountsPage({ initialTab = 'plans' }: { initialTab?: AccountsTa
 
   // Each kind's cards in the order its accounts are tried (Manual order on the Pacing API; Auto keeps the list as it is).
   const browserId = (a: Account) => `browser:${a.service}`;
-  const flowShown = useOrdered(
-    'browser:flow',
-    (accounts ?? []).filter((a) => a.kind === 'flow'),
-    browserId,
-  );
-  const chatgptShown = useOrdered(
-    'browser:chatgpt',
-    (accounts ?? []).filter((a) => a.kind === 'chatgpt'),
-    browserId,
-  );
-  const others = (accounts ?? []).filter((a) => a.kind !== 'flow' && a.kind !== 'chatgpt');
-  const groups: { kind: string; list: Account[] }[] = [
-    { kind: 'flow', list: flowShown },
-    { kind: 'chatgpt', list: chatgptShown },
-    ...[...new Set(others.map((a) => a.kind))].map((kind) => ({ kind, list: others.filter((a) => a.kind === kind) })),
-  ].filter((g) => g.list.length);
+  // Every kind (Flow, ChatGPT, Meta, Grok…) is sorted, so a move shows on the cards at once.
+  const ordered = useOrderSorter();
+  const all = accounts ?? [];
+  const kindsShown = ['flow', 'chatgpt', ...new Set(all.map((a) => a.kind).filter((k) => k !== 'flow' && k !== 'chatgpt'))];
+  const groups: { kind: string; list: Account[] }[] = kindsShown
+    .map((kind) => ({
+      kind,
+      list: ordered(
+        `browser:${kind}`,
+        all.filter((a) => a.kind === kind),
+        browserId,
+      ),
+    }))
+    .filter((g) => g.list.length);
   const AUTO_RULE: Record<string, string> = { flow: 'Auto: most credits left first', chatgpt: 'Auto: in the order they were added', meta: 'Auto: in the order they were added', grok: 'Auto: in the order they were added' };
 
   function row(a: Account, ids: string[]) {
