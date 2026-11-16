@@ -8,6 +8,7 @@ import { notifyRun } from '../notify/runs';
 import { DEFAULT_MUSIC_VOLUME } from '../render/music';
 import * as credits from '../db/credits';
 import { providers, imageProviderFor, replicaImageProviderFor, videoProviderFor } from '../providers';
+import { OpenAIImageProvider } from '../providers/openai';
 import { segmentAudio } from '../domain/segmenter';
 import { planScenes } from '../planner/plan';
 import { getStyle, resolveStyleId } from '../domain/styles';
@@ -46,6 +47,12 @@ import { RUN_STAGES, type GenLength, type RunStage, type StageProgress } from '.
  */
 
 const IMAGE_CONCURRENCY = Number(process.env.IMAGE_CONCURRENCY ?? 8);
+/**
+ * Frames at a time when the run draws with the OpenAI API (an API key): no
+ * account pace and no one-job-per-window limit there, only the key's own rate
+ * limit (429s are retried), so more in flight finishes a long run sooner.
+ */
+const OPENAI_IMAGE_CONCURRENCY = Number(process.env.OPENAI_IMAGE_CONCURRENCY ?? 16);
 const VIDEO_CONCURRENCY = Number(process.env.VIDEO_CONCURRENCY ?? 6);
 
 /** Bounded-concurrency map. Vendors rate-limit; unbounded fan-out just fails. */
@@ -466,7 +473,7 @@ export async function generateMedia(
       failed: framesFailed,
     });
 
-  await pMap(needFrames, IMAGE_CONCURRENCY, async (seg) => {
+  await pMap(needFrames, image instanceof OpenAIImageProvider ? OPENAI_IMAGE_CONCURRENCY : IMAGE_CONCURRENCY, async (seg) => {
     try {
       // The pack shot is not generated. Image models cannot write text, so a
       // generated label is always gibberish — the one thing a viewer checks
