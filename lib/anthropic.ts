@@ -1,5 +1,28 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { defaultAnthropicBase, keyBaseUrl, keyChain, keyedFetch } from './keys';
+import { getSetting } from './settings/general';
+
+export { CLAUDE_MODEL } from './claudeModel';
+
+/** The video pipeline's model (planner, analysis, prompt fixes, QC): Settings › General › Claude model · video. */
+export function claudeModel(): string {
+  return getSetting('CLAUDE_MODEL');
+}
+
+/** The model new chats start on: Settings › General › Claude model · chats. */
+export function chatModel(): string {
+  return getSetting('CHAT_MODEL');
+}
+
+/**
+ * The server-side refusal fallback for a request on `model`: a decline (a
+ * safety classifier's false positive on a product photo) is retried on a
+ * fallback model inside the same request. Haiku has no server-side fallback,
+ * so nothing is added for it.
+ */
+export function refusalFallback(model: string): { betas: string[]; fallbacks?: 'default' } {
+  return /haiku/i.test(model) ? { betas: [] } : { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' };
+}
 
 let rotating: Anthropic | null = null;
 let plain: Anthropic | null = null;

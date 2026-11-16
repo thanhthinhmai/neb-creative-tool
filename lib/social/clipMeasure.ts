@@ -81,6 +81,15 @@ export const MEASURE_LIMITS = {
   edgesStill: 5,
   /** The subject ends this much further across the frame than the reference's (fraction of the width). */
   drift: 0.1,
+  /**
+   * Drift is judged only against a reference whose camera stands still (its edges below
+   * this per second). When the reference zooms or is handheld, the centre of edges moves
+   * with where the zoom aims, not with a drifting camera: the Rays push-in (reference
+   * edges 108/s) measured 15–43% "drift" on 18 of 19 takes in all three arms, the best-
+   * judged take included, and the app spent 8 takes chasing it (QC arena 2026-11-15).
+   * Still references (edges ≈5/s) keep the check: their drifts were real sways.
+   */
+  driftRefMoving: 30,
 } as const;
 
 const mean = (a: number[]) => (a.length ? a.reduce((n, v) => n + v, 0) / a.length : 0);
@@ -311,6 +320,117 @@ export function compareTracks(ours: MotionTrack, theirs: MotionTrack | null, sec
   return res;
 }
 
+/** A moment where one area of the clip changes far more than the rest of the picture (localChanges). */
+export interface LocalChange {
+  atS: number;
+  /** The area, as fractions of the frame. */
+  box: { x0: number; y0: number; x1: number; y1: number };
+  /** How many times the area's usual change. */
+  score: number;
+}
+
+/** The detection grid: frames are read at GW×GH grey, in CELL×CELL cells. */
+const GW = 48;
+const GH = 84;
+const CELL = 6;
+export const LOCAL_LIMITS = {
+  /** A cell's change this many times its usual change around that moment… */
+  spike: 5,
+  /** …and at least this much (mean grey difference, 0–255)… */
+  floor: 14,
+  /** …and this many times the whole frame's change at that moment (a cut or a whip moves everything: frame_jump's job). */
+  overFrame: 3,
+  /** Moments kept at most, and how far apart. */
+  max: 3,
+  apartS: 0.3,
+} as const;
+
+/**
+ * The glitches that fall between the 12 moments the picture check sees:
+ * every frame of the clip, on a coarse grid, and the moments where one area
+ * changes suddenly while the rest of the picture does not (a finger popping
+ * in, lettering redrawing for two frames, a flash on the patch). Not judged
+ * here: the clip check crops these moments at full size and Claude decides
+ * (lib/social/clipQc.ts changesSheet). The last 0.05 s is left out (the cut).
+ */
+export async function localChanges(file: string, seconds: number): Promise<LocalChange[]> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'clip-local-'));
+  try {
+    const span = Math.max(0.3, seconds - 0.05);
+    await ffmpeg(['-t', span.toFixed(3), '-i', file, '-an', '-vf', `scale=${GW}:${GH}:flags=area,format=gray`, '-f', 'rawvideo', 'g.raw'], { cwd: dir });
+    const raw = await readFile(path.join(dir, 'g.raw'));
+    const size = GW * GH;
+    const n = Math.floor(raw.length / size);
+    if (n < 8) return [];
+    const cols = GW / CELL;
+    const rows = GH / CELL;
+    const cells = cols * rows;
+    // d[i][c]: mean difference of cell c between frame i-1 and frame i; g[i]: the whole frame's.
+    const d: Float32Array[] = [new Float32Array(cells)];
+    const g: number[] = [0];
+    for (let i = 1; i < n; i++) {
+      const a = (i - 1) * size;
+      const b = i * size;
+      const row = new Float32Array(cells);
+      let total = 0;
+      for (let y = 0; y < GH; y++) {
+        for (let x = 0; x < GW; x++) {
+          const v = Math.abs(raw[b + y * GW + x] - raw[a + y * GW + x]);
+          row[Math.floor(y / CELL) * cols + Math.floor(x / CELL)] += v;
+          total += v;
+        }
+      }
+      for (let c = 0; c < cells; c++) row[c] /= CELL * CELL;
+      d.push(row);
+      g.push(total / size);
+    }
+    const L = LOCAL_LIMITS;
+    const found: LocalChange[] = [];
+    for (let i = 1; i < n; i++) {
+      let best = -1;
+      let bestScore = 0;
+      const hot: number[] = [];
+      for (let c = 0; c < cells; c++) {
+        const v = d[i][c];
+        if (v < L.floor || v < L.overFrame * Math.max(g[i], 1)) continue;
+        const around: number[] = [];
+        for (let j = Math.max(1, i - 6); j <= Math.min(n - 1, i + 6); j++) if (Math.abs(j - i) > 1) around.push(d[j][c]);
+        const base = Math.max(median(around), 2.5);
+        const score = v / base;
+        if (score < L.spike) continue;
+        hot.push(c);
+        if (score > bestScore) {
+          bestScore = score;
+          best = c;
+        }
+      }
+      if (best < 0) continue;
+      // The area: the hot cells next to the best one (within 2 cells).
+      const bx = best % cols;
+      const by = Math.floor(best / cols);
+      const near = hot.filter((c) => Math.abs((c % cols) - bx) <= 2 && Math.abs(Math.floor(c / cols) - by) <= 2);
+      const xs = near.map((c) => c % cols);
+      const ys = near.map((c) => Math.floor(c / cols));
+      found.push({
+        atS: Math.round(((i / n) * span) * 100) / 100,
+        box: { x0: Math.min(...xs) / cols, y0: Math.min(...ys) / rows, x1: (Math.max(...xs) + 1) / cols, y1: (Math.max(...ys) + 1) / rows },
+        score: Math.round(bestScore * 10) / 10,
+      });
+    }
+    const kept: LocalChange[] = [];
+    for (const f of found.sort((a, b) => b.score - a.score)) {
+      if (kept.length >= L.max) break;
+      if (kept.some((k) => Math.abs(k.atS - f.atS) < L.apartS)) continue;
+      kept.push(f);
+    }
+    return kept.sort((a, b) => a.atS - b.atS);
+  } catch {
+    return [];
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 /** The measured faults as QC issues (the same list the picture check fills). */
 export function measureIssues(m: ClipMeasure): QcIssue[] {
   const L = MEASURE_LIMITS;
@@ -318,12 +438,10 @@ export function measureIssues(m: ClipMeasure): QcIssue[] {
   // Kind "other": reported, not chased by the auto-fix (no clip model draws the creator's drop-in).
   if (m.missingIntro) out.push({ kind: 'other', severity: 'minor', note: 'the reference opens with a quick move into frame (a drop-in) that ours does not have', atS: 0 });
   if (m.drift != null && Math.abs(m.drift) > L.drift) {
-    out.push({
-      kind: 'camera_mismatch',
-      severity: 'severe',
-      note: `the subject drifts ${Math.round(Math.abs(m.drift) * 100)}% of the width to the ${m.drift > 0 ? 'right' : 'left'} over the shot, unlike the reference`,
-      atS: null,
-    });
+    const note = `the subject drifts ${Math.round(Math.abs(m.drift) * 100)}% of the width to the ${m.drift > 0 ? 'right' : 'left'} over the shot, unlike the reference`;
+    // The reference's own camera moves (a zoom, a handheld rise): reported, not chased.
+    if (m.edgesRef != null && m.edgesRef > L.driftRefMoving) out.push({ kind: 'other', severity: 'minor', note: `${note} (the reference's camera moves too, so this is only a note)`, atS: null });
+    else out.push({ kind: 'camera_mismatch', severity: 'severe', note, atS: null });
   }
   for (const j of m.jumps.slice(0, 2)) {
     out.push({ kind: 'frame_jump', severity: 'severe', note: `the picture jumps at ${j.atS.toFixed(2)}s (that frame changes ${j.ratio}× more than the frames around it)`, atS: j.atS });

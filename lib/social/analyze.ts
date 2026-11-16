@@ -14,7 +14,7 @@ import {
 } from './schema';
 import type { DetectedShot } from './video';
 import { claudeCodeStructured, viaClaudeCode } from '../claudeCode/structured';
-import { anthropicClient } from '../anthropic';
+import { anthropicClient, claudeModel, refusalFallback } from '../anthropic';
 
 /**
  * The two Claude calls behind Social.
@@ -31,7 +31,15 @@ import { anthropicClient } from '../anthropic';
  * both are streamed (finalMessage) for the same timeout reason as the planner.
  */
 
-const MODEL = 'claude-opus-5';
+
+/**
+ * The quality checks (frames, clips, whole-run rounds, static ads): the
+ * video model (Settings › General) unless QC_MODEL in the environment names
+ * another. Effort stays explicit at high (Opus 5.5's own default is medium).
+ */
+export function qcModel(): string {
+  return process.env.QC_MODEL?.trim() || claudeModel();
+}
 
 function client(): Anthropic {
   return anthropicClient();
@@ -170,10 +178,13 @@ export async function structured<T>(args: {
   system: string;
   content: Anthropic.Beta.BetaContentBlockParam[];
   format: Parameters<typeof zodOutputFormat>[0];
+  /** The video model when not given; qcModel() for the checks. */
+  model?: string;
 }): Promise<T> {
+  const model = args.model ?? claudeModel();
   if (await viaClaudeCode()) {
     const { parsed } = await claudeCodeStructured<T>({
-      model: MODEL,
+      model,
       system: args.system,
       content: args.content,
       format: lenientFormat(args.format) as { schema: Record<string, unknown>; parse: (c: string) => T },
@@ -182,10 +193,9 @@ export async function structured<T>(args: {
   }
   const response = await client()
     .beta.messages.stream({
-      model: MODEL,
+      model,
       max_tokens: 32000,
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default',
+      ...refusalFallback(model),
       thinking: { type: 'adaptive' },
       output_config: { effort: 'high', format: lenientFormat(args.format) },
       system: args.system,
@@ -578,6 +588,15 @@ prominent people. Say "the name and number on the back" instead.
 overlayText: keep its wording, structure, language and emoji, swapping only
 product, team or brand names. Null stays null.
 
+lessons (when a shot has them): what earlier clones of this recipe shot got
+wrong and what fixed it, and what their checks missed. Apply each "Avoid" in
+the view / endView or motion you write — state from the start what it says
+must be stated (the product's own sleeves where the reference shows a vest;
+the lift finished by two-thirds and held still) — said for the NEW product as
+its photos show it. Never take a colour, name, number or detail of another
+product from a lesson. "Check" lines are for the checks; use them only where
+the words can prevent the defect. Lessons are not returned.
+
 framing / endFraming: the recipe's description of the reference frame's
 composition, which the image model must keep. Return null (keep it) unless
 the view you wrote moves to another part of the product than the framing
@@ -605,7 +624,7 @@ Return one entry per recipe shot, same indexes, same order.
 export async function adaptTemplate(args: {
   exampleProduct: string;
   /** framing: the recipe's composition; rewritten only when the view moves to another part (null = keep). */
-  shots: { index: number; view: string; endView: string | null; motion: string; overlayText: string | null; framing?: string | null; endFraming?: string | null }[];
+  shots: { index: number; view: string; endView: string | null; motion: string; overlayText: string | null; framing?: string | null; endFraming?: string | null; lessons?: string | null }[];
   productName: string;
   brief?: string | null;
   attributes?: string | null;

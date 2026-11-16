@@ -1,0 +1,53 @@
+[
+  {
+    "arm": "agent",
+    "run": "e7155d43-f72c-4d36-9b47-ccd02999b080",
+    "status": "ready",
+    "finished": "2026-11-15T08:16:47.040Z",
+    "note": "Exported 12.1 s video; export check passed. Shot 1: re-cut to 0.6–2.0 s of the vendor clip. The jersey rises and DÍAZ is correct, but it never reaches the reference's flat close-up on the number (later parts of the vendor clip turn the 2 into a 0). Its MLB collar logo is drawn red/navy, not the photos' colours (minor). Shot 2: good. Shot 3: the blur-to-sharp snap on the 2026 patch matches; the opening blur is weaker than the reference, and there's a faint texture strip along the collar piping. Shot 4: slow push-in matches; the R and the patch sit a little cropped at the frame edges. Shot 5: regenerated with new words, now a quick move in then hold, like the reference. The auto 'drift' flag is a false alarm from the zoom. Shot 6: three Flow takes all had faults (blank back, 'ADÍAZO', 'PLAYRNME 26'). I kept the first take and re-cut it to 4.25–8 s with interpolation. It now opens mid-turn (edge-on) and swings to DÍAZ 2, then holds, so the front 'RAYS' side shown in the start frame is no longer seen in this shot. Flow accounts were rate-limited when I finished.",
+    "generationsPerShot": [
+      4,
+      1,
+      1,
+      3,
+      9,
+      5
+    ],
+    "credits": 3.89,
+    "minutes": 80
+  },
+  {
+    "arm": "app",
+    "run": "7fa8b69e-818b-4b33-8367-2cbff5ec63ac",
+    "status": "ready",
+    "finished": null,
+    "note": "{\"at\":\"2026-11-15T03:52:18.505Z\",\"note\":\"still off: shot 1 kept its best of 7 takes (the subject drifts 25% of the width to the right over the shot, unlike the reference; Ends tighter and blurred: letter tops cut off, jersey tilted and seemingly) · shot 5 kept its best of 8 takes (the reference opens with a quick move into frame (a drop-in) that ours does not have; the subject drifts 30% of the width to the left over the shot, unlike the )\",\"spent\":4.02,\"state\":\"delivered\"}",
+    "generationsPerShot": [
+      10,
+      1,
+      3,
+      2,
+      8,
+      2
+    ],
+    "credits": 4.15,
+    "minutes": 78
+  },
+  {
+    "arm": "skill",
+    "run": "1bffad99-02f1-473f-a35f-a1be66cf3f8c",
+    "status": "ready",
+    "finished": "2026-11-15T11:20:55.060Z",
+    "note": "see docs\\qc-arena\\5e9a9523\\skill-finish.md",
+    "generationsPerShot": [
+      4,
+      2,
+      1,
+      3,
+      3,
+      8
+    ],
+    "credits": 3.41,
+    "minutes": 132
+  }
+]

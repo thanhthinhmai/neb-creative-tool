@@ -10,10 +10,12 @@ import { getStyle } from '../domain/styles';
 import { probeDuration, run as ffmpeg } from '../render/ffmpeg';
 import { localPath } from '../storage';
 import { namesFrom } from '../providers/promptSafety';
-import { imageBlock, isMock, photoQuarters, structured } from './analyze';
+import { imageBlock, isMock, photoQuarters, qcModel, structured } from './analyze';
 import { referenceFrame } from './build';
-import { measureClip, measureIssues } from './clipMeasure';
-import { FRAME_QC_KINDS, QC_KINDS, type ClipQc, type FrameQc, type FrameQcIssue, type PromptSuggestion, type QcIssue } from './clipQcTypes';
+import { localChanges, measureClip, measureIssues } from './clipMeasure';
+import { FRAME_QC_KINDS, QC_KINDS, type Box, type ClipQc, type FrameQc, type FrameQcIssue, type PromptSuggestion, type QcIssue, type QcMark } from './clipQcTypes';
+import { missesText } from './qcMisses';
+import { arenaOf } from './arena';
 
 /**
  * The automatic checks of a Social shot — the in-app half of the social-qc
@@ -44,6 +46,7 @@ const QcModel = z.object({
       severity: z.enum(['severe', 'minor']),
       note: z.string().describe('What is wrong and where, in a few words ("a second hand enters from the right at moment 7").'),
       moment: z.number().int().nullable().describe('The moment (1–12) where it shows, or null.'),
+      atS: z.number().nullable().describe('Seconds into the clip, for a finding seen in the MARK CLOSE-UPS or SUDDEN CHANGES sheets (their labels give the times); null otherwise.'),
     }),
   ),
   suggestion: z
@@ -111,6 +114,27 @@ earlier clones of this template: check the note's known mistakes first (a
 fade that lights the name up, a hand that covers the patch), and take the
 facts over what the photos seem to show.
 
+USER-REPORTED, when given: problems the user saw on this shot that an earlier
+check missed. Look for each one first, in every sheet; report it when the clip
+still has it.
+
+MARK CLOSE-UPS, when given: for each name, number, logo or patch of the
+product, one sheet of six crops at full resolution — top-left is that area of
+the START FRAME, then the same area of OUR CLIP at the times in its label. The
+crop stays fixed while the product moves, so the mark sliding out of the crop
+is not a change. Compare each crop with the start-frame crop: spelling, digits,
+font, outline, patch design. Lettering that reads differently, garbles or
+loses a part is product_changed — these crops show what the small tiles
+cannot, so judge lettering from them.
+
+SUDDEN CHANGES, when given: a detector marked up to three moments where one
+area of OUR CLIP changes far more than the rest of the picture for a frame or
+two — the kind of glitch that falls between the 12 moments. Each row is the
+frame before, at and after, cropped around that area. Most are harmless (a
+hand moving fast, a blink, a fold settling, a light flicker the reference also
+has). Report only a defect you can see in the row — something popping in or
+out, lettering morphing, a finger or hand appearing, a flash — with its time.
+
 Return an empty list when the clip is clean. Do not invent problems; when
 unsure whether something is a defect, leave it out.
 
@@ -141,30 +165,180 @@ const jpeg = (data: Buffer): Anthropic.ImageBlockParam => ({
 });
 
 /**
+ * The same 12 moments of the reference shot and of our clip, as two labelled
+ * pictures (for the auto-fix's motion rewrite). Empty when a file is missing.
+ */
+export async function clipStrips(args: { clipUrl: string; referenceUrl: string | null; startS: number; seconds: number }): Promise<Anthropic.Beta.BetaContentBlockParam[]> {
+  const file = localPath(args.clipUrl);
+  if (!file || !(args.seconds > 0)) return [];
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'clip-strips-'));
+  try {
+    const length = await probeDuration(file).catch(() => 0);
+    const seconds = length > 0 ? Math.min(args.seconds, length) : args.seconds;
+    const out: Anthropic.Beta.BetaContentBlockParam[] = [];
+    const ref = args.referenceUrl ? localPath(args.referenceUrl) : null;
+    const theirs = ref ? await strip(ref, args.startS, args.seconds, dir, 'ref').catch(() => null) : null;
+    if (theirs) out.push({ type: 'text', text: 'THE REFERENCE SHOT (12 moments, left to right, top to bottom):' }, jpeg(theirs));
+    const ours = await strip(file, 0, seconds, dir, 'ours').catch(() => null);
+    if (ours) out.push({ type: 'text', text: 'OUR CLIP WITH THE MISTAKE (the same 12 moments):' }, jpeg(ours));
+    return out;
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/** Boxes the frame check gave, kept only when they make sense (at most 4). */
+function cleanMarks(raw: { label: string; box: Box }[] | null | undefined): QcMark[] {
+  return (raw ?? [])
+    .filter((m) => {
+      const b = m?.box;
+      return b && [b.x0, b.y0, b.x1, b.y1].every((v) => Number.isFinite(v) && v >= 0 && v <= 1) && b.x1 - b.x0 > 0.01 && b.y1 - b.y0 > 0.01;
+    })
+    .slice(0, 4)
+    .map((m) => ({ label: String(m.label).slice(0, 60), box: m.box }));
+}
+
+/** A box grown by `grow` of its size on every side and to at least `min` of the frame, kept inside it. */
+function around(b: Box, grow: number, min: number): Box {
+  const cx = (b.x0 + b.x1) / 2;
+  const cy = (b.y0 + b.y1) / 2;
+  const w = Math.min(1, Math.max(min, (b.x1 - b.x0) * (1 + 2 * grow)));
+  const h = Math.min(1, Math.max(min, (b.y1 - b.y0) * (1 + 2 * grow)));
+  const x0 = Math.min(Math.max(0, cx - w / 2), 1 - w);
+  const y0 = Math.min(Math.max(0, cy - h / 2), 1 - h);
+  return { x0, y0, x1: x0 + w, y1: y0 + h };
+}
+
+const cropOf = (b: Box) =>
+  `crop=w=iw*${(b.x1 - b.x0).toFixed(4)}:h=ih*${(b.y1 - b.y0).toFixed(4)}:x=iw*${b.x0.toFixed(4)}:y=ih*${b.y0.toFixed(4)}`;
+/** One tile: the crop, fitted into TILE×TILE on white, so tiles of any shape line up. */
+const TILE = 400;
+const tileOf = (b: Box) =>
+  `${cropOf(b)},scale=${TILE}:${TILE}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${TILE}:${TILE}:(ow-iw)/2:(oh-ih)/2:white,setsar=1`;
+
+/** When in the clip the mark sheets look (fractions of its length). */
+const MARK_AT = [0.1, 0.3, 0.5, 0.7, 0.9];
+
+/**
+ * A mark's sheet: the start frame's crop, then the same area of the clip at
+ * MARK_AT, at full resolution, 3 × 2 tiles. Lettering that morphs between the
+ * 12 small moments shows here (the small tiles hide a plain vs ornate "34").
+ */
+async function markSheet(clip: string, frame: string, box: Box, seconds: number, dir: string, name: string): Promise<Buffer> {
+  const b = around(box, 0.25, 0.12);
+  const out = path.join(dir, `${name}.jpg`);
+  const inputs = MARK_AT.flatMap((f) => ['-ss', (seconds * f).toFixed(3), '-i', clip]);
+  const tiles = [`[0:v]${tileOf(b)}[t0]`, ...MARK_AT.map((_, k) => `[${k + 1}:v]${tileOf(b)}[t${k + 1}]`)];
+  await ffmpeg([
+    '-i', frame, ...inputs,
+    '-filter_complex', `${tiles.join(';')};[t0][t1][t2]hstack=3[top];[t3][t4][t5]hstack=3[bot];[top][bot]vstack=2`,
+    '-frames:v', '1', '-q:v', '3', out,
+  ]);
+  return readFile(out);
+}
+
+/**
+ * The sudden-changes sheet: for each moment the detector marked, the frame
+ * before, at and after, cropped around the area that changed. One row each.
+ */
+async function changesSheet(clip: string, changes: { atS: number; box: Box }[], dir: string): Promise<Buffer> {
+  const out = path.join(dir, 'changes.jpg');
+  const step = 1 / 24;
+  const inputs: string[] = [];
+  const tiles: string[] = [];
+  const rows: string[] = [];
+  changes.forEach((c, r) => {
+    const b = around(c.box, 0.5, 0.25);
+    const names: string[] = [];
+    [-step, 0, step].forEach((d, k) => {
+      const i = r * 3 + k;
+      inputs.push('-ss', Math.max(0, c.atS + d).toFixed(3), '-i', clip);
+      tiles.push(`[${i}:v]${tileOf(b)}[c${i}]`);
+      names.push(`[c${i}]`);
+    });
+    rows.push(`${names.join('')}hstack=3[r${r}]`);
+  });
+  const stack = changes.length > 1 ? `;${changes.map((_, r) => `[r${r}]`).join('')}vstack=${changes.length}` : '';
+  await ffmpeg([...inputs, '-filter_complex', `${tiles.join(';')};${rows.join(';')}${stack}`, '-frames:v', '1', '-q:v', '3', out]);
+  return readFile(out);
+}
+
+/**
+ * The close looks a clip check adds to its 12 small moments: each lettering
+ * mark the frame check found, at full size through the clip, and the moments
+ * where one area changes suddenly (lib/social/clipMeasure.ts localChanges).
+ * Never throws: a sheet that cannot be made is left out.
+ */
+async function closeUpBlocks(
+  clip: string,
+  frameUrl: string,
+  seconds: number,
+  shot: { runId: string; index: number } | null,
+  dir: string,
+  given?: QcMark[] | null,
+): Promise<Anthropic.Beta.BetaContentBlockParam[]> {
+  const out: Anthropic.Beta.BetaContentBlockParam[] = [];
+  const frame = localPath(frameUrl);
+  if (frame && (given || shot)) {
+    const marks = given
+      ? given
+      : ((
+          await db
+            .select({ frameQc: segments.frameQc })
+            .from(segments)
+            .where(and(eq(segments.runId, shot!.runId), eq(segments.index, shot!.index)))
+            .catch(() => [])
+        )[0]?.frameQc?.marks ?? []);
+    for (const [k, m] of marks.slice(0, 3).entries()) {
+      const sheet = await markSheet(clip, frame, m.box, seconds, dir, `mark${k}`).catch(() => null);
+      if (!sheet) continue;
+      const times = MARK_AT.map((f) => (seconds * f).toFixed(1) + 's').join(', ');
+      out.push({ type: 'text', text: `MARK CLOSE-UP ${k + 1} — ${m.label} (top-left: start frame; then our clip at ${times}):` }, jpeg(sheet));
+    }
+  }
+  const changes = await localChanges(clip, seconds).catch(() => [] as Awaited<ReturnType<typeof localChanges>>);
+  if (changes.length) {
+    const sheet = await changesSheet(clip, changes, dir).catch(() => null);
+    if (sheet) {
+      const rows = changes.map((c, r) => `row ${r + 1}: around ${c.atS.toFixed(2)}s`).join('; ');
+      out.push({ type: 'text', text: `SUDDEN CHANGES (each row: the frame before, at and after; ${rows}):` }, jpeg(sheet));
+    }
+  }
+  return out;
+}
+
+/**
  * What the checks are told beyond the pictures, for one shot of a run:
  * the template's notes (the whole template and this shot — what it must be,
  * the mistakes it invites) and the product facts the user confirmed on the
  * clone. Null parts when there are none (not a template run, nothing noted).
  */
-export async function qcNotesFor(shot?: { runId: string; index: number } | null): Promise<{ template: string | null; product: string | null }> {
+export async function qcNotesFor(
+  shot?: { runId: string; index: number } | null,
+  stage: 'frame' | 'clip' = 'clip',
+): Promise<{ template: string | null; product: string | null; missed?: string | null }> {
   if (!shot) return { template: null, product: null };
+  // A QC arena run is isolated: nothing learned on earlier runs is told to its checks.
+  const arena = await arenaOf(shot.runId).catch(() => null);
+  const missed = arena ? null : await missesText(shot.runId, shot.index, stage).catch(() => null);
   const [p] = await db
     .select({ facts: socialProjects.productFacts, templateId: socialProjects.templateId })
     .from(socialProjects)
     .where(eq(socialProjects.runId, shot.runId));
-  if (!p) return { template: null, product: null };
+  if (!p) return { template: null, product: null, missed };
   let template: string | null = null;
-  if (p.templateId) {
+  if (p.templateId && !arena) {
     const [t] = await db.select({ notes: socialTemplates.qcNotes, shots: socialTemplates.shots }).from(socialTemplates).where(eq(socialTemplates.id, p.templateId));
     const own = t ? [...t.shots].sort((a, b) => a.index - b.index)[shot.index]?.qcNotes : null;
     template = [t?.notes?.trim(), own?.trim() ? 'This shot: ' + own.trim() : null].filter(Boolean).join('\n') || null;
   }
-  return { template, product: p.facts?.trim() || null };
+  return { template, product: p.facts?.trim() || null, missed };
 }
 
 /** The notes as text for a check's request, or nothing. */
-export function notesText(notes: { template: string | null; product: string | null }): string {
+export function notesText(notes: { template: string | null; product: string | null; missed?: string | null }): string {
   return [
+    notes.missed ?? null,
     notes.product ? 'PRODUCT FACTS (confirmed by the user — true even where the photos are too small to show it):\n' + notes.product : null,
     notes.template ? 'TEMPLATE NOTES (what this shot must be, learned from earlier clones):\n' + notes.template : null,
   ]
@@ -198,6 +372,8 @@ export async function checkClip(args: {
   referenceUrl?: string | null;
   /** The shot's place, to look up the template notes and product facts. */
   shot?: { runId: string; index: number } | null;
+  /** The lettering marks to crop; read from the shot's saved frame check when not given (the QC eval passes them). */
+  marks?: QcMark[] | null;
   /** A script ad's shot (no reference video): checked against its own frame and motion, in its style. */
   ad?: { styleId: string | null } | null;
 }): Promise<ClipQc> {
@@ -229,6 +405,7 @@ export async function checkClip(args: {
       const ours = await strip(file, 0, Math.min(seconds, length || seconds), dir, 'ours');
       const ref = args.referenceUrl ? localPath(args.referenceUrl) : null;
       const theirs = ref ? await strip(ref, args.startS, seconds, dir, 'ref').catch(() => null) : null;
+      const closeUps = await closeUpBlocks(file, args.frameUrl, Math.min(seconds, length), args.shot ?? null, dir, args.marks);
       const content: Anthropic.Beta.BetaContentBlockParam[] = [
         { type: 'text', text: 'START FRAME:' },
         await imageBlock(args.frameUrl),
@@ -243,16 +420,17 @@ export async function checkClip(args: {
         { type: 'text', text: 'OUR CLIP (same 12 moments):' },
         jpeg(ours),
         { type: 'text', text: `Asked of the clip: ${args.motion}\nCamera fixed: ${args.cameraFixed ? 'yes' : 'no'}` },
-        ...(args.ad ? await adNotes(args.shot?.runId ?? '', args.ad.styleId) : await qcNotesFor(args.shot).then((n) => notesText(n)).then((t) => (t ? [{ type: 'text' as const, text: t }] : []))),
+        ...(args.ad ? await adNotes(args.shot?.runId ?? '', args.ad.styleId, args.shot?.index ?? null) : await qcNotesFor(args.shot, 'clip').then((n) => notesText(n)).then((t) => (t ? [{ type: 'text' as const, text: t }] : []))),
+        ...closeUps,
       );
-      const out = await structured<z.infer<typeof QcModel>>({ system: args.ad ? AD_QC_SYSTEM : QC_SYSTEM, content, format: QcModel });
+      const out = await structured<z.infer<typeof QcModel>>({ system: args.ad ? AD_QC_SYSTEM : QC_SYSTEM, content, format: QcModel, model: qcModel() });
       if (out.suggestion?.motion?.trim()) suggestion = { picture: null, motion: out.suggestion.motion.trim(), why: out.suggestion.why };
       for (const i of out.issues) {
         issues.push({
           kind: i.kind,
           severity: i.severity,
           note: i.note,
-          atS: i.moment ? Math.round(((i.moment - 0.5) / MOMENTS) * seconds * 100) / 100 : null,
+          atS: i.atS != null && i.atS >= 0 ? Math.round(Math.min(i.atS, seconds) * 100) / 100 : i.moment ? Math.round(((i.moment - 0.5) / MOMENTS) * seconds * 100) / 100 : null,
         });
       }
     } catch (err) {
@@ -295,6 +473,9 @@ const FrameQcModel = z.object({
     })
     .nullable()
     .describe('Only when a severe defect comes from the wording of PICTURE or MOTION; null otherwise.'),
+  marks: z
+    .array(z.object({ label: z.string().describe('What it is, in a few words ("back number 34", "chest patch", "label wordmark").'), box: BoxModel }))
+    .describe('Up to 4 names, numbers, logos, patches or label texts of OUR product visible in OUR START frame, each with a tight box (fractions 0..1). Empty when none is visible.'),
 });
 
 const FRAME_QC_SYSTEM = `
@@ -408,6 +589,14 @@ simply drifted) get no suggestion: return null.
 
 PICTURE is the START frame's text only; the END FRAME PICTURE is rewritten in
 endPicture. Never put one frame's text into the other's field.
+
+USER-REPORTED, when given: problems the user saw on this shot that an earlier
+check missed. Look for each one first; report it when the frame still has it.
+
+MARKS. Also list where our START frame shows the product's names, numbers,
+logos, patches or label text (at most 4, the largest first), each with a tight
+box. The clip check crops these areas at full size to see lettering change, so
+list them even when the frame is right.
 `.trim();
 
 /** Check a shot's drawn frames. Never throws: a check that fails says so in `error`. */
@@ -457,7 +646,7 @@ export async function checkFrames(args: {
         (args.endInstruction ? `\n\nEND FRAME PICTURE:\n${args.endInstruction}` : '') +
         (args.motion ? `\n\nMOTION:\n${args.motion}` : ''),
     });
-    const notes = notesText(await qcNotesFor(args.shot));
+    const notes = notesText(await qcNotesFor(args.shot, 'frame'));
     if (notes) content.push({ type: 'text', text: notes });
     if (args.talentUrl) {
       content.push(
@@ -465,7 +654,7 @@ export async function checkFrames(args: {
         await imageBlock(args.talentUrl),
       );
     }
-    const out = await structured<z.infer<typeof FrameQcModel>>({ system: FRAME_QC_SYSTEM, content, format: FrameQcModel });
+    const out = await structured<z.infer<typeof FrameQcModel>>({ system: FRAME_QC_SYSTEM, content, format: FrameQcModel, model: qcModel() });
     const okBox = (b: { x0: number; y0: number; x1: number; y1: number } | null) =>
       b && b.x1 > b.x0 && b.y1 > b.y0 && [b.x0, b.y0, b.x1, b.y1].every((v) => v >= 0 && v <= 1) ? b : null;
     const issues: FrameQcIssue[] = out.issues
@@ -483,7 +672,7 @@ export async function checkFrames(args: {
       s && verdict === 'fail' && (s.picture?.trim() || s.motion?.trim() || (args.endInstruction && s.endPicture?.trim()))
         ? { picture: s.picture?.trim() || null, endPicture: (args.endInstruction && s.endPicture?.trim()) || null, motion: s.motion?.trim() || null, why: s.why }
         : null;
-    return { verdict, issues, suggestion, checkedAt };
+    return { verdict, issues, suggestion, marks: cleanMarks(out.marks), checkedAt };
   } catch (err) {
     return { verdict: 'warn', issues: [], checkedAt, error: err instanceof Error ? err.message : String(err) };
   }
@@ -664,6 +853,14 @@ person is described differently from the character), rewrite the field(s) so
 redrawing would get it right, keep everything else word for word, and say why.
 A defect the image model made despite clear words gets no suggestion: return
 null — a redraw is the fix.
+
+USER-REPORTED, when given: problems the user saw on this shot that an earlier
+check missed. Look for each one first; report it when the frame still has it.
+
+MARKS. Also list where our START frame shows the product's names, numbers,
+logos, patches or label text (at most 4, the largest first), each with a tight
+box. The clip check crops these areas at full size to see lettering change, so
+list them even when the frame is right.
 `.trim();
 
 const AD_QC_SYSTEM = `
@@ -698,6 +895,27 @@ not read tile-size loss of detail as change. The style is intended.
 
 PRODUCT FACTS, when given, come from the user and win over the photos.
 
+USER-REPORTED, when given: problems the user saw on this shot that an earlier
+check missed. Look for each one first, in every sheet; report it when the clip
+still has it.
+
+MARK CLOSE-UPS, when given: for each name, number, logo or patch of the
+product, one sheet of six crops at full resolution — top-left is that area of
+the START FRAME, then the same area of OUR CLIP at the times in its label. The
+crop stays fixed while the product moves, so the mark sliding out of the crop
+is not a change. Compare each crop with the start-frame crop: spelling, digits,
+font, outline, patch design. Lettering that reads differently, garbles or
+loses a part is product_changed — these crops show what the small tiles
+cannot, so judge lettering from them.
+
+SUDDEN CHANGES, when given: a detector marked up to three moments where one
+area of OUR CLIP changes far more than the rest of the picture for a frame or
+two — the kind of glitch that falls between the 12 moments. Each row is the
+frame before, at and after, cropped around that area. Most are harmless (a
+hand moving fast, a blink, a fold settling, a light flicker the reference also
+has). Report only a defect you can see in the row — something popping in or
+out, lettering morphing, a finger or hand appearing, a flash — with its time.
+
 Return an empty list when the clip is clean. Do not invent problems; when
 unsure whether something is a defect, leave it out.
 
@@ -729,6 +947,8 @@ function styleLine(styleId: string | null | undefined): string {
  */
 export async function checkAdFrames(args: {
   runId: string;
+  /** The shot's place in the run (0-based), for the problems the user reported on it. */
+  index?: number | null;
   frameUrl: string;
   endFrameUrl?: string | null;
   /** The pictures the frame was drawn with, by role (the order the image model got them). */
@@ -762,7 +982,9 @@ export async function checkAdFrames(args: {
         (args.motion ? `\n\nMOTION:\n${args.motion}` : '') +
         (facts ? `\n\nPRODUCT FACTS (confirmed by the user):\n${facts}` : ''),
     });
-    const out = await structured<z.infer<typeof FrameQcModel>>({ system: AD_FRAME_QC_SYSTEM, content, format: FrameQcModel });
+    const missed = args.index != null ? await missesText(args.runId, args.index, 'frame').catch(() => null) : null;
+    if (missed) content.push({ type: 'text', text: missed });
+    const out = await structured<z.infer<typeof FrameQcModel>>({ system: AD_FRAME_QC_SYSTEM, content, format: FrameQcModel, model: qcModel() });
     // Kinds that only mean something against a reference video are dropped.
     const issues: FrameQcIssue[] = out.issues
       .filter((i) => (i.frame === 'start' || args.endFrameUrl) && i.kind !== 'framing' && i.kind !== 'wrong_side' && i.kind !== 'material_wrong')
@@ -773,16 +995,18 @@ export async function checkAdFrames(args: {
       s && verdict === 'fail' && (s.picture?.trim() || s.motion?.trim())
         ? { picture: s.picture?.trim() || null, endPicture: null, motion: s.motion?.trim() || null, why: s.why }
         : null;
-    return { verdict, issues, suggestion, checkedAt };
+    return { verdict, issues, suggestion, marks: cleanMarks(out.marks), checkedAt };
   } catch (err) {
     return { verdict: 'warn', issues: [], checkedAt, error: err instanceof Error ? err.message : String(err) };
   }
 }
 
 /** The style and the user's facts, as the clip check of a script ad is told them. */
-async function adNotes(runId: string, styleId: string | null): Promise<Anthropic.Beta.BetaContentBlockParam[]> {
+async function adNotes(runId: string, styleId: string | null, index: number | null): Promise<Anthropic.Beta.BetaContentBlockParam[]> {
   const facts = await adFactsFor(runId).catch(() => null);
-  return [{ type: 'text', text: styleLine(styleId) + (facts ? '\n\nPRODUCT FACTS (confirmed by the user):\n' + facts : '') }];
+  const isolated = runId ? Boolean(await arenaOf(runId).catch(() => null)) : false;
+  const missed = runId && index != null && !isolated ? await missesText(runId, index, 'clip').catch(() => null) : null;
+  return [{ type: 'text', text: styleLine(styleId) + (facts ? '\n\nPRODUCT FACTS (confirmed by the user):\n' + facts : '') + (missed ? '\n\n' + missed : '') }];
 }
 
 /** The pictures a script-ad shot is drawn against: its product photos and its character's. */
@@ -808,6 +1032,7 @@ export async function adRefsFor(seg: {
 export async function checkAdShotFrames(
   seg: {
     runId: string;
+    index?: number | null;
     refUrls: string[] | null;
     productInShot: boolean;
     characterKey: string | null;
@@ -821,6 +1046,7 @@ export async function checkAdShotFrames(
 ): Promise<FrameQc> {
   return checkAdFrames({
     runId: seg.runId,
+    index: seg.index ?? null,
     ...frames,
     refs: await adRefsFor(seg),
     instruction: seg.frameSubject || seg.framePrompt,

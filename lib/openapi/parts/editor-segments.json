@@ -843,7 +843,7 @@
     "/api/segments/{id}/generate": {
       "post": {
         "summary": "Regenerate, replace, edit or check one shot",
-        "description": "One endpoint for every single-shot operation, chosen by action (default \"regenerate\"; an unknown action is refused with 400 \"Unknown action.\"). The timeline (startS/endS/genLength) is never changed. Paid actions charge, insert a jobs row of kind \"regenerate_segment\", set the segment state to \"queued\" and return 202; the worker then moves it queued → frame_working → video_working → video_ready (or failed / needs_review). They are refused while the shot is already queued, frame_working or video_working. Paid generation: the worker calls outside image/video vendors (fal, Google Flow/Veo, OpenAI/ChatGPT, Grok, depending on the run's models) and an LLM, which costs money or plan credits. Billing rule: a paid job that has started is never sent again to another account; only refusals before the job runs rotate to another account, and an error after submission fails the job instead of resending it. Credits are charged up front (vendor price × PRICE_MARKUP) only when BILLING=on; with billing off the same figure is still computed and returned as an estimate. If the job dies before any vendor call (jobs.vendorCalls = 0), or is cancelled before that, the charge is refunded; once a vendor call has been made it stands. Paid (202): \"regenerate\" with mode video_only (keep the starter frame, new video; upgraded to frame_and_video and priced so when the shot has no frame), frame_and_video (new frame from the same prompts, then video), edit_prompts (framePrompt/animationPrompt from the body, then frame + video), fix_with_ai (note required; an LLM rewrites the prompts, then frame + video; price is an upper bound); \"redraw_frame\" (new starter frame, and end frame when the shot has one, from the saved prompts, no video); \"zoom_out\" (the start or end frame of a copied Social shot redrawn stepped back, then checked again; priced as one copied frame); \"continue\" (the last shown frame of the previous shot's clip becomes this shot's starter frame, only the video is made; refused when the previous shot has no clip). Free and synchronous (200, credits 0): \"replace\" (point the slot at a ready clip asset of the same run; the old clip goes into videoHistory, the QC result is cleared); \"still\" (the starter frame as the clip, a slow 1.05 push made with local ffmpeg); \"restore_frames\" (put back frameHistory[index]); \"crop_in\" (crop a frame the frame check found too far to the reference size, local, then check again); \"preview_clip\" / \"edit_clip\" (cut the vendor's raw clip again with post: trim, push in, fade, interpolation; preview only makes the file, edit makes it the shot's clip and clears QC); \"restore_clip\" (put back videoHistory[index] with its frames and motion). \"recheck_frames\" and \"recheck_clip\" run the automatic frame or clip check again with Claude: no image or video is made and no credits are charged, but the Claude call is an LLM call on the configured Claude account. All results write the segments row and set updatedAt. The segment (and its run's brand) is checked before anything else, so nothing is charged or called for a shot that is not found.",
+        "description": "One endpoint for every single-shot operation, chosen by action (default \"regenerate\"; an unknown action is refused with 400 \"Unknown action.\"). The timeline (startS/endS/genLength) is never changed. Paid actions charge, insert a jobs row of kind \"regenerate_segment\", set the segment state to \"queued\" and return 202; the worker then moves it queued → frame_working → video_working → video_ready (or failed / needs_review). They are refused while the shot is already queued, frame_working or video_working. Paid generation: the worker calls outside image/video vendors (fal, Google Flow/Veo, OpenAI/ChatGPT, Grok, depending on the run's models) and an LLM, which costs money or plan credits. Billing rule: a paid job that has started is never sent again to another account; only refusals before the job runs rotate to another account, and an error after submission fails the job instead of resending it. Credits are charged up front (vendor price × PRICE_MARKUP) only when BILLING=on; with billing off the same figure is still computed and returned as an estimate. If the job dies before any vendor call (jobs.vendorCalls = 0), or is cancelled before that, the charge is refunded; once a vendor call has been made it stands. Paid (202): \"regenerate\" with mode video_only (keep the starter frame, new video; upgraded to frame_and_video and priced so when the shot has no frame), frame_and_video (new frame from the same prompts, then video), edit_prompts (framePrompt/animationPrompt from the body, then frame + video), fix_with_ai (note required; an LLM rewrites the prompts, then frame + video; price is an upper bound); \"redraw_frame\" (new starter frame, and end frame when the shot has one, from the saved prompts, no video); \"zoom_out\" (the start or end frame of a copied Social shot redrawn stepped back, then checked again; priced as one copied frame); \"continue\" (the last shown frame of the previous shot's clip becomes this shot's starter frame, only the video is made; refused when the previous shot has no clip). Free and synchronous (200, credits 0): \"replace\" (point the slot at a ready clip asset of the same run; the old clip goes into videoHistory, the QC result is cleared); \"still\" (the starter frame as the clip, a slow 1.05 push made with local ffmpeg); \"restore_frames\" (put back frameHistory[index]); \"crop_in\" (crop a frame the frame check found too far to the reference size, local, then check again); \"preview_clip\" / \"edit_clip\" (cut the vendor's raw clip again with post: trim, push in, fade, interpolation; preview only makes the file, edit makes it the shot's clip and clears QC); \"restore_clip\" (put back videoHistory[index] with its frames and motion). \"recheck_frames\" and \"recheck_clip\" run the automatic frame or clip check again with Claude: no image or video is made and no credits are charged, but the Claude call is an LLM call on the configured Claude account. \"report_miss\" (note and stage required) saves a problem the user saw that the check had passed: it is kept in the run's qcRounds.misses and given to every later frame or clip check of this shot, and on a run made from a Social template it is also appended to that template shot's QC notes (so later clones of the template are checked for it); then the frame (stage \"frame\") or clip (stage \"clip\", the default) check runs again — same Claude call and cost as recheck_frames / recheck_clip. All results write the segments row and set updatedAt. The segment (and its run's brand) is checked before anything else, so nothing is charged or called for a shot that is not found.",
         "operationId": "Segments_generate",
         "tags": [
           "Segments"
@@ -893,7 +893,7 @@
             }
           },
           "400": {
-            "description": "Bad input. Messages: \"Unknown action.\", \"assetId is required\" (replace), \"unknown regenerate mode \"<mode>\"\", \"Describe what is wrong with the clip.\" (fix_with_ai without a note), \"Clip belongs to a different run\" (replace), \"The stretch kept must be at least 0.2s.\" (preview_clip / edit_clip).",
+            "description": "Bad input. Messages: \"Unknown action.\", \"assetId is required\" (replace), \"unknown regenerate mode \"<mode>\"\", \"Describe what is wrong with the clip.\" (fix_with_ai without a note), \"Describe what is wrong (a few words).\" (report_miss with a note under 3 characters), \"Clip belongs to a different run\" (replace), \"The stretch kept must be at least 0.2s.\" (preview_clip / edit_clip).",
             "content": {
               "application/json": {
                 "schema": {
@@ -933,7 +933,7 @@
             }
           },
           "409": {
-            "description": "The shot is not in a state that allows the action. Messages: \"This shot is already being generated.\", \"This shot is being generated.\", \"This shot is being generated — wait for it to finish.\", \"That clip has not finished generating\" (replace), \"There is no clip before this shot to continue from.\" (continue), \"This shot has no starter frame to use.\" (still), \"This shot has no frame to check.\" (recheck_frames), \"This shot has no clip to check.\" (recheck_clip), \"The frame check did not find this frame too far, so there is nothing to crop to.\" (crop_in), \"This clip was made before the original was kept: regenerate it once, then it can be edited.\" (preview_clip / edit_clip).",
+            "description": "The shot is not in a state that allows the action. Messages: \"This shot is already being generated.\", \"This shot is being generated.\", \"This shot is being generated — wait for it to finish.\", \"That clip has not finished generating\" (replace), \"There is no clip before this shot to continue from.\" (continue), \"This shot has no starter frame to use.\" (still), \"This shot has no frame to check.\" (recheck_frames), \"This shot has no clip to check.\" (recheck_clip, report_miss with stage clip), \"The frame check did not find this frame too far, so there is nothing to crop to.\" (crop_in), \"This clip was made before the original was kept: regenerate it once, then it can be edited.\" (preview_clip / edit_clip).",
             "content": {
               "application/json": {
                 "schema": {
@@ -953,7 +953,7 @@
             }
           },
           "502": {
-            "description": "recheck_frames / recheck_clip only: the Claude check failed with an error not listed above.",
+            "description": "recheck_frames / recheck_clip / report_miss only: the Claude check failed with an error not listed above.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1849,7 +1849,7 @@
             "llm": {
               "type": "string",
               "description": "LLM.",
-              "example": "claude-opus-5"
+              "example": "claude-opus-5-5"
             }
           }
         }
@@ -2328,7 +2328,8 @@
             "edit_clip",
             "restore_clip",
             "recheck_clip",
-            "continue"
+            "continue",
+            "report_miss"
           ]
         },
         "mode": {
@@ -2344,7 +2345,7 @@
         },
         "note": {
           "type": "string",
-          "description": "fix_with_ai: what is wrong with the clip, in plain words.",
+          "description": "fix_with_ai: what is wrong with the clip, in plain words. report_miss, required (3–400 characters): the problem the check missed, where and when.",
           "example": "The jersey spins all the way round"
         },
         "framePrompt": {
@@ -2362,6 +2363,15 @@
           "description": "replace, required: a ready clip asset of the same run.",
           "example": "7c6b5a49-3e2d-4c1b-9a08-f7e6d5c4b3a2",
           "format": "uuid"
+        },
+        "stage": {
+          "type": "string",
+          "description": "report_miss: what the problem is in — the frame or the clip; anything but \"frame\" means clip.",
+          "example": "clip",
+          "enum": [
+            "frame",
+            "clip"
+          ]
         },
         "frame": {
           "type": "string",

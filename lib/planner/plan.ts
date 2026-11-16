@@ -12,9 +12,8 @@ import {
 } from '../domain/styles';
 import type { PlannedSegment } from '../domain/segmenter';
 import { claudeCodeStructured, viaClaudeCode } from '../claudeCode/structured';
-import { anthropicClient } from '../anthropic';
+import { anthropicClient, claudeModel, refusalFallback } from '../anthropic';
 
-const MODEL = 'claude-opus-5';
 
 function client(): Anthropic {
   // Resolves ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or an `ant auth login` profile.
@@ -237,9 +236,10 @@ export async function planScenes(req: PlanRequest): Promise<PlanResult> {
     };
   }
 
+  const model = claudeModel();
   if (await viaClaudeCode()) {
     const { parsed: plan, usage } = await claudeCodeStructured({
-      model: MODEL,
+      model,
       system: `${SYSTEM_RULES}
 
 STYLE LIBRARY
@@ -257,9 +257,10 @@ ${styleLibraryBlock()}`,
   // request whose max_tokens could outlive the HTTP timeout. finalMessage()
   // still carries parsed_output, so structured output is unaffected.
   const response = await client()
-    .messages.stream({
-      model: MODEL,
+    .beta.messages.stream({
+      model,
       max_tokens: 32000,
+      ...refusalFallback(model),
       thinking: { type: 'adaptive' },
       output_config: { effort: 'high', format: zodOutputFormat(ScenePlan) },
       system: [
@@ -275,7 +276,8 @@ ${styleLibraryBlock()}`,
     })
     .finalMessage();
 
-  const plan = response.parsed_output;
+  if (response.stop_reason === 'refusal') throw new Error('The planner declined this request.');
+  const plan = (response as unknown as { parsed_output?: ScenePlan | null }).parsed_output;
   if (!plan) throw new Error('Planner returned no parseable plan');
 
   validatePlan(plan, req);

@@ -1,5 +1,6 @@
 import { and, eq, inArray, ne, sql } from 'drizzle-orm';
 import { isCancelled, runCancellable, throwIfCancelled, watchForStop } from '../providers/cancel';
+import { AllAccountsResting } from '../accounts/health';
 import { classifyVendorError } from '../domain/vendorErrors';
 import { db } from '../db';
 import { runs, segments, clipAssets, characters, jobs, references } from '../db/schema';
@@ -16,6 +17,7 @@ import { makeKenBurnsClip, KENBURNS_VERSION } from '../render/kenburns';
 import { actionWindow, composeReplicaMotion, cropFrameToReference, drawReplicaFrames, fitClipToShot, framingOf, zoomOutFrame } from '../social/replica';
 import { adRefsFor, avoidNamesFor, checkAdShotFrames, checkClip, checkFrames, checkShotFrames, qcFlags, qcReferenceFor } from '../social/clipQc';
 import { withClipHistory } from '../social/clipHistory';
+import { assertArenaGen } from '../social/arena';
 import type { ClipPost } from '../social/templateTypes';
 import type { AutoFixAttempt, FrameQc, FrameQcIssue, FrameVersion } from '../social/clipQcTypes';
 import { removeLetterbox } from '../render/letterbox';
@@ -81,6 +83,8 @@ export async function enqueueRegenerate(args: {
   if (['queued', 'frame_working', 'video_working'].includes(seg.state)) {
     throw new Error('This shot is already being generated.');
   }
+  // A QC arena run: every arm has the same number of generations per shot.
+  await assertArenaGen(run.id, seg.id, seg.index);
 
   // "Video only" means "keep the frame". A segment whose frame failed has no
   // frame to keep, so the worker makes one anyway — and must be paid for it.
@@ -527,6 +531,13 @@ export async function stillFromFrame(segmentId: string): Promise<void> {
  * Recorded immediately BEFORE every vendor call, so the refund rule can tell a
  * job that died in our code from one that died after the vendor billed us.
  */
+/** The vendor was never asked: every account busy (pace) or resting (lib/accounts/health.ts orderOrWait). */
+export function notSent(err: unknown): boolean {
+  if (err instanceof AllAccountsResting) return true;
+  const m = err instanceof Error ? err.message : String(err);
+  return /^Every .+ account is (busy \(pace\)|resting)|^No .+ account can be used|No eligible video accounts/.test(m);
+}
+
 async function markVendorCall(jobId: string): Promise<void> {
   await db
     .update(jobs)
@@ -635,6 +646,14 @@ export async function runJob(jobId: string): Promise<void> {
       .where(eq(jobs.id, jobId));
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
+    // Every account busy or resting: the call was counted just before it, but it never left
+    // this machine — nobody billed us, and it is not a try (the auto-fix and the arena count tries by it).
+    if (notSent(err)) {
+      await db
+        .update(jobs)
+        .set({ vendorCalls: sql`GREATEST(${jobs.vendorCalls} - 1, 0)`, payload: sql`${jobs.payload} || '{"notSent": true}'::jsonb` })
+        .where(eq(jobs.id, jobId));
+    }
     const [current] = await db.select({ vendorCalls: jobs.vendorCalls }).from(jobs).where(eq(jobs.id, jobId));
 
     // Stopped by the user: the job stays "cancelled", the shot keeps what it

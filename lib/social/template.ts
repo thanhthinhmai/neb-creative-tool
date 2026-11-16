@@ -281,6 +281,8 @@ export async function startFromTemplate(args: {
           overlayText: s.overlayText,
           framing: s.framing ?? null,
           endFraming: s.endFraming ?? null,
+          // What earlier clones of this shot got wrong (lib/social/lessons.ts, the user's notes).
+          lessons: s.qcNotes?.trim() || null,
         })),
         productName: args.productName,
         brief: args.brief,

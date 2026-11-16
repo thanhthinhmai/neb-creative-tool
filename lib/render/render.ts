@@ -153,8 +153,13 @@ export async function renderRun(
       const source = seg.videoUrl ? (sharp.get(seg.videoUrl) ?? seg.videoUrl) : null;
       const clip = source ? localPath(source) : null;
 
+      // A shot with no clip (refused, failed) shows its start frame, held, rather than a blank slate.
+      const still = !clip && seg.frameUrl ? localPath(seg.frameUrl) : null;
       if (clip) {
         inputs.push('-i', clip);
+      } else if (still) {
+        placeholders++;
+        inputs.push('-loop', '1', '-framerate', '30', '-t', String(duration), '-i', still);
       } else {
         placeholders++;
         inputs.push('-f', 'lavfi', '-i', `color=c=0x1c1c1a:s=${w}x${h}:d=${duration}`);

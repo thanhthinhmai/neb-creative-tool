@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { and, eq, inArray, lt } from 'drizzle-orm';
 import { db } from '../db';
+import { chatModel } from '../anthropic';
 import { conversations, editProjects, runs } from '../db/schema';
 import { transcribe } from '../providers/transcribe';
 import { detectShots } from '../social/video';
@@ -87,7 +88,7 @@ async function analyse(id: string, brandId: string, name: string, sourceUrl: str
       stages: { planning: ready, voiceover: ready, images: ready, videos: ready, building_editor: ready, opening_editor: ready },
     })
     .returning({ id: runs.id });
-  const [convo] = await db.insert(conversations).values({ brandId, title: `Edit · ${name}`.slice(0, 120) }).returning({ id: conversations.id });
+  const [convo] = await db.insert(conversations).values({ brandId, model: chatModel(), title: `Edit · ${name}`.slice(0, 120) }).returning({ id: conversations.id });
   await db.update(editProjects).set({ state, runId: run.id, conversationId: convo.id, updatedAt: new Date() }).where(eq(editProjects.id, id));
   await buildPreview(id);
   await db.update(editProjects).set({ status: 'ready', error: null, updatedAt: new Date() }).where(eq(editProjects.id, id));

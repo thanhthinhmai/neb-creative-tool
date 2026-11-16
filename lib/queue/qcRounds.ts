@@ -9,7 +9,7 @@ import { runs, segments } from '../db/schema';
 import { clipSecondsFor } from '../providers';
 import { probeDuration, run as ffmpeg } from '../render/ffmpeg';
 import { localPath } from '../storage';
-import { imageBlock, isMock, structured } from '../social/analyze';
+import { imageBlock, isMock, qcModel, structured } from '../social/analyze';
 import { notesText, qcNotesFor, qcReferenceFor } from '../social/clipQc';
 import type { QcRound, QcRounds, SpeedRow } from '../social/clipQcTypes';
 
@@ -109,7 +109,7 @@ export async function framesRound(runId: string, segs: Seg[]): Promise<QcRound> 
       if (s.endFrameUrl) content.push({ type: 'text', text: `SHOT ${s.index + 1} (end frame):` }, await imageBlock(s.endFrameUrl));
     }
     content.push(...(await notesFor(runId)));
-    const out = await structured<z.infer<typeof RoundModel>>({ system: FRAMES_SYSTEM, content, format: RoundModel });
+    const out = await structured<z.infer<typeof RoundModel>>({ system: FRAMES_SYSTEM, content, format: RoundModel, model: qcModel() });
     const issues = out.issues.filter((i) => i.shot >= 1 && i.shot <= segs.length);
     return { key, verdict: verdictOf(issues), issues, checkedAt };
   } catch (err) {
@@ -148,7 +148,7 @@ export async function clipsRound(runId: string, segs: Seg[]): Promise<QcRound> {
       );
     }
     content.push(...(await notesFor(runId)));
-    const res = await structured<z.infer<typeof RoundModel>>({ system: CLIPS_SYSTEM, content, format: RoundModel });
+    const res = await structured<z.infer<typeof RoundModel>>({ system: CLIPS_SYSTEM, content, format: RoundModel, model: qcModel() });
     const issues = res.issues.filter((i) => i.shot >= 1 && i.shot <= segs.length);
     return { key, verdict: verdictOf(issues), issues, checkedAt };
   } catch (err) {

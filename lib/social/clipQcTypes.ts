@@ -127,8 +127,30 @@ export interface FrameQc {
   fixNote?: string | null;
   /** Rewritten Picture / Motion when the defect comes from the prompt — applied only when the user chooses to. */
   suggestion?: PromptSuggestion | null;
+  /**
+   * Where our start frame shows the product's names, numbers, logos and
+   * patches: the clip check crops these at full size from the clip to see
+   * lettering change (lib/social/clipQc.ts markSheet).
+   */
+  marks?: QcMark[];
   checkedAt: string;
   error?: string;
+}
+
+export interface QcMark {
+  /** What it is, in a few words ("back number 34", "chest patch"). */
+  label: string;
+  box: Box;
+}
+
+/** A problem the user saw that a check had passed, kept so every later check of that shot looks for it (lib/social/qcMisses.ts). */
+export interface QcMiss {
+  segmentId: string;
+  /** 1-based shot number. */
+  shot: number;
+  stage: 'frame' | 'clip';
+  note: string;
+  at: string;
 }
 
 /**
@@ -253,6 +275,53 @@ export interface QcRounds {
   bestTakes?: BestTake[];
   /** Autopilot's check of the exported video (lib/social/exportQc.ts). */
   export?: ExportQc | null;
+  /** Problems the user reported that the checks had missed; told to every later check of that shot. */
+  misses?: QcMiss[];
+  /** Part of a QC arena (lib/social/arena.ts): which arm finishes this run, isolated, with its generation limit. */
+  arena?: QcArena | null;
+  /** Autopilot's QC agent review before export (lib/social/qcReview.ts). */
+  agentReview?: AgentReview | null;
+  /** Autopilot's QC agent review of the frames, before the clips are made. */
+  agentFrameReview?: AgentReview | null;
+  /** What this run taught the next one (lib/social/lessons.ts), once it was delivered. */
+  lessons?: RunLessons | null;
+}
+
+export interface RunLessons {
+  at: string;
+  /** avoid = what the shot's instructions must state from the start; check = what the app's check missed. */
+  shots: { shot: number; kind: 'avoid' | 'check'; stage: 'frame' | 'clip'; note: string }[];
+  /** About the image or video model itself, beyond this template (logged to qc-lessons.jsonl). */
+  general: string[];
+  /** A few lines for the owner. */
+  report: string;
+  /** The template the shot lessons went into, if any. */
+  templateId: string | null;
+}
+
+export interface AgentReview {
+  state: 'working' | 'done' | 'failed';
+  startedAt: string;
+  finishedAt?: string | null;
+  /** The agent's own words: what it fixed and what is still off. */
+  note?: string | null;
+  /** Generations it spent, per shot number. */
+  gens?: Record<string, number>;
+}
+
+export interface QcArena {
+  /** The base run's id: every run of one test shares it. */
+  group: string;
+  arm: 'base' | 'app' | 'skill' | 'agent';
+  /** Whether the app's auto-fix/autopilot also works on this run (round 1: every arm; round 2: the app arm only). */
+  autoFix?: boolean;
+  /** Generations (frame redraws + clips) allowed per shot after the shared start. */
+  maxGens: number;
+  baseRunId?: string;
+  startedAt: string;
+  /** Set by the arm when it says the video is finished (or gives up), with its own words. */
+  finishedAt?: string | null;
+  finishNote?: string | null;
 }
 
 export interface BestTake {

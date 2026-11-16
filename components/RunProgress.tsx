@@ -1136,6 +1136,8 @@ function ShotCard(props: {
               qc={s.frameQc}
               hasEndFrame={Boolean(s.endFrameUrl)}
               busy={busy || pending !== null}
+              segmentId={s.id}
+              onReported={props.onChanged}
               onZoomOut={props.editable ? (f) => void onZoomOut(f) : undefined}
               onCropIn={props.editable ? (f) => void onCropIn(f) : undefined}
               onRedraw={props.editable && props.canRedraw ? () => void onRedraw() : undefined}
@@ -1169,6 +1171,8 @@ function ShotCard(props: {
             <QcNote
               qc={s.qc}
               busy={busy || pending !== null}
+              segmentId={s.id}
+              onReported={props.onChanged}
               onRegenerate={props.canRegenerate && s.qc && s.qc.verdict !== 'pass' ? () => void onRegenerateClip() : undefined}
               onApplySuggestion={props.canRegenerate && s.qc?.suggestion ? () => void applyClipSuggestion(s.qc!.suggestion!) : undefined}
             />

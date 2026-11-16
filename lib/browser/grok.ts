@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import os from 'node:os';
+import path from 'node:path';
 import type { Page } from 'playwright-core';
 import { accountInfo, attach, BrowserBusy, busyHere, exclusive, type BrowserAccount } from './chrome';
 import { knownAccounts, rememberAccount, rememberBlocked } from './known';
@@ -38,7 +40,7 @@ const POLL_MS = 2500;
 export const GROK_NOT_SIGNED_IN = 'Grok is not signed in.';
 /** The start of the error when the account is at its video limit for now. */
 export const GROK_AT_LIMIT = 'Grok: video limit reached';
-const LIMIT_TEXT = /limit reached|reached (your|the) .*limit|out of (free )?(generations|credits)|upgrade to (supergrok|premium)|try again (in|later|after)|rate limit/i;
+const LIMIT_TEXT = /usage limit reached|limit reached|reached (your|the) .*limit|out of (free )?(generations|credits)|upgrade to (supergrok|premium)|try again (in|later|after)|rate limit/i;
 const REFUSED_TEXT = /content moderated|moderat(ed|ion)|violat|not allowed|can'?t (generate|create) (this|that)|unable to generate/i;
 
 export interface GrokResult {
@@ -145,6 +147,13 @@ async function pageNotice(page: Page): Promise<string | null> {
     .catch(() => [] as string[]);
   const all = text.join(' · ').replace(/\s+/g, ' ').trim();
   if (LIMIT_TEXT.test(all) || REFUSED_TEXT.test(all)) return all.slice(0, 300);
+  // The limit shows as an overlay on the post ("Usage limit reached" + Upgrade / Add credits), not a toast.
+  const overlay = await page
+    .getByText(/usage limit reached/i)
+    .first()
+    .innerText({ timeout: 300 })
+    .catch(() => '');
+  if (overlay) return overlay.slice(0, 300);
   const inline = await page
     .getByText(REFUSED_TEXT)
     .first()
@@ -308,7 +317,13 @@ function videoOn(account: BrowserAccount, args: GrokVideoArgs, signal: AbortSign
           if (await isSignedOut(page)) throw new Error(`${GROK_NOT_SIGNED_IN} Open Accounts and connect ${accountInfo(account).name}.`);
           postId ??= /\/imagine\/post\/([0-9a-f-]{36})/.exec(page.url())?.[1] ?? null;
           if (!postId) {
-            if (Date.now() - sentAt > 60_000) throw new Error('Grok: the clip did not start (the page stayed on the composer).');
+            if (Date.now() - sentAt > 60_000) {
+              // What the page shows, for the error: a notice we do not know yet, a dialog, a changed composer.
+              const shot = path.join(os.tmpdir(), `grok-nostart-${Date.now()}.png`);
+              await page.screenshot({ path: shot, fullPage: true }).catch(() => {});
+              const text = (await page.locator('body').innerText().catch(() => '')).replace(/s+/g, ' ').slice(0, 300);
+              throw new Error(`Grok: the clip did not start (the page stayed on the composer). Screenshot ${shot}. Page: ${text}`);
+            }
             continue;
           }
           const src = await postVideo(page, postId, Math.max(1, length - 1.5));

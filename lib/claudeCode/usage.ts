@@ -69,7 +69,7 @@ export function familyOfWindow(rateLimitType: string | undefined): string | null
   return /^seven_day_(opus|sonnet|haiku)$/.exec(rateLimitType ?? '')?.[1] ?? null;
 }
 
-/** The model family of a model id ("claude-opus-5" → "opus"). */
+/** The model family of a model id ("claude-opus-5-5" → "opus"). */
 export function claudeFamily(model: string): 'opus' | 'sonnet' | 'haiku' | null {
   return (/(opus|sonnet|haiku)/i.exec(model)?.[1]?.toLowerCase() as 'opus' | 'sonnet' | 'haiku' | undefined) ?? null;
 }

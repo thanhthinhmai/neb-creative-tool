@@ -24,14 +24,20 @@ interface Settings {
   freeFixes: boolean;
   fallbackVideo: string;
   bestTake: boolean;
+  agentReview: boolean;
+  agentGens: number;
+  agentFrameReview: boolean;
+  agentFrameGens: number;
 }
 
-type NumKey = 'maxTries' | 'sameFault' | 'refusals' | 'budget' | 'speedMin' | 'speedMax' | 'motionMin' | 'motionMax';
+type NumKey = 'agentFrameGens' | 'agentGens' | 'maxTries' | 'sameFault' | 'refusals' | 'budget' | 'speedMin' | 'speedMax' | 'motionMin' | 'motionMax';
 
 const NUMBERS: { key: NumKey; label: string; hint: string; motion?: boolean }[] = [
   { key: 'maxTries', label: 'Tries per frame or clip', hint: 'The first generation included. After this the shot stops and you are told.' },
   { key: 'sameFault', label: 'Same fault before changing approach', hint: 'Then: the QC’s rewritten prompt, no end frame, a new start frame — not the same take again.' },
   { key: 'refusals', label: 'Refusals before changing approach', hint: 'Flow “prominent people” and other refusals.' },
+  { key: 'agentFrameGens', label: 'QC agent redraws per frame', hint: 'What the QC agent may spend on the frames of one shot in its frame review, before the clips are made. 0 = earlier versions only.' },
+  { key: 'agentGens', label: 'QC agent generations per shot', hint: 'What the QC agent may spend on one shot in its review, besides free cuts and earlier takes. 0 = free fixes only.' },
   { key: 'budget', label: 'Auto-fix budget per video (credits)', hint: 'What the fixes of one video may cost in all. 0 = no limit.' },
   { key: 'speedMin', label: 'Slowest speed for a person', hint: '1 = real time. Product shots may be squeezed.' },
   { key: 'speedMax', label: 'Fastest speed for a person', hint: 'A clip at 1.9× between clips at 1.0× reads as fast-forward.' },
@@ -139,6 +145,18 @@ export function AutoFixSection() {
             disabled={busy}
             onChange={(on) => void save({ bestTake: on })}
             label="Autopilot: a shot out of tries keeps its best take and the video goes on"
+          />
+          <Switch
+            checked={s.agentFrameReview}
+            disabled={busy || !s.autopilot}
+            onChange={(on) => void save({ agentFrameReview: on })}
+            label="Autopilot: before the clips are made, the QC agent reviews every frame against the reference and the photos and redraws what is wrong (uses the Claude plan)"
+          />
+          <Switch
+            checked={s.agentReview}
+            disabled={busy || !s.autopilot}
+            onChange={(on) => void save({ agentReview: on })}
+            label="Autopilot: before export, the QC agent reviews every clip against the reference and fixes what a viewer would see (uses the Claude plan)"
           />
           <Field label="Video model after refusals" hint="A shot refused this many times (Refusals, below) is made with this model instead — e.g. grok. Empty = never switch.">
             <Input

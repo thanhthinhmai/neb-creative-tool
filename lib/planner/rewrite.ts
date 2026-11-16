@@ -4,9 +4,8 @@ import { z } from 'zod';
 import { getStyle } from '../domain/styles';
 import { MOTION_RULES } from '../domain/motion';
 import { claudeCodeStructured, viaClaudeCode } from '../claudeCode/structured';
-import { anthropicClient } from '../anthropic';
+import { anthropicClient, claudeModel, refusalFallback } from '../anthropic';
 
-const MODEL = 'claude-opus-5';
 
 function client(): Anthropic {
   return anthropicClient();
@@ -82,9 +81,10 @@ export async function rewritePrompts(req: RewriteRequest): Promise<RewrittenProm
     `WHAT IS WRONG:\n${req.complaint}`,
   ].join('\n');
 
+  const model = claudeModel();
   if (await viaClaudeCode()) {
     const { parsed } = await claudeCodeStructured({
-      model: MODEL,
+      model,
       system: SYSTEM,
       content: user,
       format: zodOutputFormat(RewrittenPrompts),
@@ -94,9 +94,10 @@ export async function rewritePrompts(req: RewriteRequest): Promise<RewrittenProm
   }
 
   const message = await client()
-    .messages.stream({
-      model: MODEL,
+    .beta.messages.stream({
+      model,
       max_tokens: 8000,
+      ...refusalFallback(model),
       thinking: { type: 'adaptive' },
       output_config: { effort: 'medium', format: zodOutputFormat(RewrittenPrompts) },
       system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral', ttl: '1h' } }],
@@ -104,7 +105,8 @@ export async function rewritePrompts(req: RewriteRequest): Promise<RewrittenProm
     })
     .finalMessage();
 
-  const out = message.parsed_output;
+  if (message.stop_reason === 'refusal') throw new Error('The prompt rewrite was declined.');
+  const out = (message as unknown as { parsed_output?: z.infer<typeof RewrittenPrompts> | null }).parsed_output;
   if (!out) throw new Error('Prompt rewrite returned nothing parseable');
   return out;
 }

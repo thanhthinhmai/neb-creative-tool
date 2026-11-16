@@ -262,14 +262,14 @@ export function noteStart(id: string): void {
  */
 export function noteFailure(
   id: string,
-  f: { kind: FailureKind; reason: string; status?: number; resetAt?: number | null; retryAfterMs?: number | null; model?: string | null },
+  f: { kind: FailureKind; reason: string; status?: number; resetAt?: number | null; retryAfterMs?: number | null; model?: string | null; /** Longest rest allowed, over the usual 6 h cap (a flagged account rests a day). */ maxMs?: number },
 ): number {
   const now = Date.now();
   let until = 0;
   update(id, (h) => {
     let backoff = h.backoff ?? 0;
     let ms: number;
-    if (f.resetAt && f.resetAt > now) ms = Math.min(f.resetAt - now, MAX_RESET_MS);
+    if (f.resetAt && f.resetAt > now) ms = Math.min(f.resetAt - now, f.maxMs ?? MAX_RESET_MS);
     else if (f.retryAfterMs && f.retryAfterMs > 0) ms = Math.min(f.retryAfterMs, MAX_RESET_MS);
     else if (f.kind === 'rate') {
       backoff = Math.min(backoff + 1, RATE_MAX_LEVEL);

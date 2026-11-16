@@ -13,7 +13,7 @@
  */
 import Anthropic from '@anthropic-ai/sdk';
 
-const MODEL = process.env.FLO_CHECK_MODEL ?? 'claude-opus-5';
+const MODEL = process.env.FLO_CHECK_MODEL ?? 'claude-opus-5-5';
 
 function keyShape(): string {
   const k = process.env.ANTHROPIC_API_KEY;

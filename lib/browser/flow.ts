@@ -6,6 +6,9 @@ import type { Locator, Page } from 'playwright-core';
 import { accountInfo, attach, BrowserBusy, busyHere, exclusive, profileDir, type BrowserAccount } from './chrome';
 import { knownAccounts, rememberAccount, rememberBlocked, rememberCredits } from './known';
 import { clearNeedsLogin, markNeedsLogin, noteFailure, noteStart, noteSuccess, orderOrWait } from '../accounts/health';
+
+/** How long an account Flow flagged for unusual activity is left alone. */
+const FLAGGED_REST_MS = 24 * 60 * 60_000;
 import { applyPriority } from '../accounts/priority';
 import { logSwitch } from '../accounts/events';
 
@@ -142,7 +145,18 @@ async function openProject(page: Page, account: BrowserAccount): Promise<void> {
   if (await staysOffFlow(page)) {
     throw new Error(`${FLOW_NOT_SIGNED_IN} Open Accounts and connect ${accountInfo(account).name}.`);
   }
-  await page.locator('button:has-text("New project")').click({ timeout: 20_000 });
+  const create = page.locator('button:has-text("New project")');
+  if (!(await create.waitFor({ timeout: 20_000 }).then(() => true, () => false))) {
+    // Every step here reads Flow's English labels: an account in another language
+    // (a Vietnamese one showed "Dự án mới") cannot be driven. Neither can a first-visit
+    // welcome card, which waits for its owner (never answered for them).
+    const name = accountInfo(account).name;
+    if (await page.locator('[role=dialog], mat-dialog-container').filter({ has: page.locator('input[type=checkbox], mat-checkbox') }).first().isVisible().catch(() => false))
+      throw new Error(`${FLOW_NEEDS_CONSENT} ${name}'s Flow window shows a first-visit welcome card. Open it, answer it yourself, then retry.`);
+    if (!(await page.getByText(/New project|Get started|Sign out/).first().isVisible().catch(() => false)))
+      throw new Error(`${FLOW_NEEDS_CONSENT} ${name}'s Flow is not in English. Set that Google account's language to English (myaccount.google.com › Personal info › Language), then retry.`);
+  }
+  await create.click({ timeout: 20_000 });
   await page.waitForURL(/\/project\//, { timeout: 30_000 });
   const url = page.url().split('?')[0];
   const title = page.locator('input[aria-label="Editable text"]').first();
@@ -789,6 +803,13 @@ async function runOn<T>(account: BrowserAccount, signal: AbortSignal | undefined
           await rememberBlocked(account, message).catch(() => {});
           // It needs the account holder: jobs go to the other accounts meanwhile.
           noteFailure(id, { kind: 'quota', reason: 'a notice in the Flow window waits for you' });
+        }
+        // Google flagged the account ("We noticed some unusual activity"): more jobs now
+        // would look worse. Rest it a day; the owner checks the Flow window (never clicked for them).
+        if (/unusual activity/i.test(message)) {
+          const note = `${accountInfo(account).name}: Flow flagged unusual activity — resting 24 h. Open its Flow window and check it yourself.`;
+          await rememberBlocked(account, note).catch(() => {});
+          noteFailure(id, { kind: 'quota', reason: 'Flow flagged unusual activity (resting 24 h)', resetAt: Date.now() + FLAGGED_REST_MS, maxMs: FLAGGED_REST_MS });
         }
         if (message.startsWith(FLOW_NOT_SIGNED_IN)) {
           await rememberAccount(account, false, null).catch(() => {});

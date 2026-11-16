@@ -799,7 +799,11 @@ export function Editor({ runId }: { runId: string }) {
               {selected.error && (selected.state === 'needs_review' || selected.state === 'failed') && (
                 <VendorErrorNote error={selected.error} />
               )}
-              {selected.videoUrl ? <QcNote qc={selected.qc} /> : selected.frameUrl && <FrameQcNote qc={selected.frameQc} hasEndFrame={Boolean(selected.endFrameUrl)} />}
+              {selected.videoUrl ? (
+                <QcNote qc={selected.qc} segmentId={selected.id} onReported={load} />
+              ) : (
+                selected.frameUrl && <FrameQcNote qc={selected.frameQc} hasEndFrame={Boolean(selected.endFrameUrl)} segmentId={selected.id} onReported={load} />
+              )}
               <ClipTools
                 key={`${selected.id}|${selected.videoUrl}`}
                 seg={selected}

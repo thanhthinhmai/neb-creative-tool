@@ -3,6 +3,7 @@ import path from 'node:path';
 import { envFile as envFilePath } from '../paths';
 import { readJson, writeJson } from '../accounts/jsonFile';
 import { profileDir } from '../browser/chrome';
+import { CLAUDE_MODEL } from '../claudeModel';
 
 /**
  * The app's general choices — which service draws images, makes clips, reads
@@ -36,7 +37,7 @@ export interface SettingDef {
   fallback: () => string;
 }
 
-export type GeneralSetting = 'IMAGE_PROVIDER' | 'VIDEO_PROVIDER' | 'TTS_PROVIDER' | 'CLAUDE_BACKEND' | 'SOCIAL_PIPELINE';
+export type GeneralSetting = 'IMAGE_PROVIDER' | 'VIDEO_PROVIDER' | 'TTS_PROVIDER' | 'CLAUDE_BACKEND' | 'CLAUDE_MODEL' | 'CHAT_MODEL' | 'SOCIAL_PIPELINE';
 
 const media = () => process.env.MEDIA_PROVIDERS ?? 'mock';
 
@@ -87,6 +88,28 @@ export const GENERAL_SETTINGS: SettingDef[] = [
       { value: 'auto', label: 'Auto', detail: 'Claude · plan when it is signed in, else the API key' },
       { value: 'claude-code', label: 'Claude · plan only', detail: 'always the Pro/Max plan (fails when not signed in)' },
       { value: 'api', label: 'Claude API only', detail: 'always the API key, billed per token' },
+    ],
+  },
+  {
+    name: 'CLAUDE_MODEL',
+    label: 'Claude model · video',
+    about: 'The model the planner, Social analysis, prompt fixes and every QC check use (QC_MODEL in the environment can give QC its own).',
+    fallback: () => CLAUDE_MODEL,
+    options: [
+      { value: 'claude-opus-5-5', label: 'Claude Opus 5.5', detail: 'the most careful; on the plan it uses the weekly Opus window' },
+      { value: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', detail: 'faster and cheaper per token; spares the Opus window' },
+      { value: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', detail: 'fastest and cheapest; weakest at judging pictures' },
+    ],
+  },
+  {
+    name: 'CHAT_MODEL',
+    label: 'Claude model · chats',
+    about: 'The model new AI Copywriter chats start on, and the Edit video chat uses. A chat can still switch in its own model menu.',
+    fallback: () => CLAUDE_MODEL,
+    options: [
+      { value: 'claude-opus-5-5', label: 'Claude Opus 5.5', detail: 'the most careful; on the plan it uses the weekly Opus window' },
+      { value: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', detail: 'faster and cheaper per token; spares the Opus window' },
+      { value: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', detail: 'fastest and cheapest; weakest at judging pictures' },
     ],
   },
   {

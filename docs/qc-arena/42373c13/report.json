@@ -1,0 +1,53 @@
+[
+  {
+    "arm": "skill",
+    "run": "6b6ffa8b-3a9d-4f05-9532-297f033b0a35",
+    "status": "ready",
+    "finished": "2026-11-14T12:41:41.007Z",
+    "note": "see docs\\qc-arena\\42373c13\\skill-finish.md",
+    "generationsPerShot": [
+      4,
+      4,
+      8,
+      3,
+      10
+    ],
+    "credits": 6.69,
+    "minutes": 98,
+    "export": "X.mp4"
+  },
+  {
+    "arm": "agent",
+    "run": "b20ed206-59d8-437f-93c8-62a8328aa60f",
+    "status": "ready",
+    "finished": "2026-11-14T12:06:11.445Z",
+    "note": "Shots 1–4 are OK; shot 5 is broken, so the video is not deliverable as is.\nS1: the jersey drops in, settles and stays on the front; the product is correct. Unlike the reference it does not show the back first. Small background redraws in the last 0.1 s.\nS2: fast pull-back from the chest close-up to the upper jersey. The end frame was redrawn to give it short sleeves and the 2026 patch. There is one dissolve-looking frame mid-move, and a faint yellow mark on the left sleeve edge at the end.\nS3: the autopilot trimmed it to a smooth pull-back on a still jersey (check passes). It ends slightly wider than the reference: the hem is visible.\nS4: I trimmed it (vendor 1.5–6.6 s) to one quick turn to the back that then holds, as in the reference. \"DÍAZ 2\" and the MLB logo are sharp. The start frame has the ray logo on the wrong sleeve, but only for about 0.2 s of blur.\nS5: FAILED, with no clip at all. Flow refused it (\"prominent people\"), grok was down twice (503), Flow then hit its hourly limit, and an autopilot frame redraw used the last tries. That redraw brought the reference's red vest back. All 10 generations are used. I put back the good start frame (the man in our jersey), but the export shows a text placeholder from 7.3 to 13.35 s (frozen picture plus jumps). This shot needs more generations: make the clip from the restored start frame only, no end frame, because the end frame shows a woman.",
+    "generationsPerShot": [
+      2,
+      3,
+      1,
+      6,
+      10
+    ],
+    "credits": 6.11,
+    "minutes": 64,
+    "export": "Y.mp4"
+  },
+  {
+    "arm": "app",
+    "run": "a84cb0eb-ae0c-40f4-ba8e-e1c351819d36",
+    "status": "ready",
+    "finished": null,
+    "note": "{\"at\":\"2026-11-14T12:07:52.882Z\",\"note\":\"shot 5: the same fault keeps coming back and every approach was tried (grok video 503: No eligible video accounts)\",\"spent\":5.17,\"state\":\"stopped\"}",
+    "generationsPerShot": [
+      2,
+      8,
+      0,
+      2,
+      10
+    ],
+    "credits": 5.17,
+    "minutes": 66,
+    "export": null
+  }
+]

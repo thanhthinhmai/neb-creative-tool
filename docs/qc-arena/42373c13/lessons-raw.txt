@@ -1,0 +1,122 @@
+
+######## app
+
+== shot 1
+  PICTURE CHANGED: Image 1 is a real photograph. Recreate image 1 exactly — same camera position, lens, framing and crop, same lighting, same background and props, the same hands and arms in the same places — and above all the product must have exactly the same size and position in the frame, the same shape and proportions and the same natural fabric drape, folds and creases as in image 1. Framing to keep exactly as in image 1: The garment hangs blurred and out of focus across the top of the frame. It is cut off by the top edge and its hem ends at about 31% of the frame height, spanning about 13% to 90% of the w
+  POST: null -> {"toS":3.64,"fromS":0.4}
+  job 11:02:06 AUTOFIX suggestion (other) mode=frame_and_video frameOnly -> done
+  job 11:04:47 AUTOFIX suggestion (other) mode=frame_and_video frameOnly -> done
+  frames (old→new): ?@11:03:44:fail[other] | ?@11:09:04:fail[other] | CURRENT:pass[]
+  clips (old→new): ?@11:31:19:warn[] | CURRENT:pass[]
+
+== shot 2
+  MOTION CHANGED: A fast pull-back over the 1.1 seconds: the camera zooms out quickly from the neckline and placket. It stops when the whole upper front of the jersey shows: full 'RAYS' wordmark, swoosh, the complete World Series patch, both shoulders and short sleeves with the small navy ray-shaped logo (a manta-ray silhouette only, no circle, no lettering, no other logo on the sleeve) on the right-hand sleeve, and blurred wooden lockers at the sides. The hem stays out of frame. The hand in a black sleeve holding the hanger hook appears at the top right. The jersey itself stays still.
+  job 11:02:06 AUTOFIX same (proportions) mode=frame_and_video frameOnly -> done
+  job 11:04:47 AUTOFIX same (proportions) mode=frame_and_video frameOnly -> done
+  job 11:33:55 AUTOFIX suggestion (camera_mismatch) mode=video_only vp=flow:Veo 3.1 - Fast -> done
+  job 11:56:02 AUTOFIX same (camera_mismatch) mode=video_only vp=flow:Veo 3.1 - Fast -> done
+  job 12:06:20 AUTOFIX drop_end_frame (camera_mismatch) mode=video_only vp=flow:Veo 3.1 - Fast -> failed Every Google Flow account is busy (pace); the first is free again in 1
+  job 12:06:24 AUTOFIX same (failed) mode=video_only vp=flow:Veo 3.1 - Fast -> failed Every Google Flow account is busy (pace); the first is free again in 1
+  job 12:06:25 AUTOFIX same (failed) mode=video_only vp=flow:Veo 3.1 - Fast -> failed Every Google Flow account is busy (pace); the first is free again in 1
+  job 12:06:25 AUTOFIX redraw_frame (failed) mode=frame_and_video vp=flow:Veo 3.1 - Fast -> failed Every Google Flow account is busy (pace); the first is free again in 1
+  frames (old→new): ?@11:04:24:fail[proportions,design_wrong] | ?@11:10:18:fail[proportions,design_wrong] | ?@12:07:19:fail[proportions] | CURRENT:fail[design_wrong,added_text,added_text,design_wrong,material_wrong]
+  clips (old→new): ?@11:51:50:fail[camera_mismatch,product_changed] | ?@12:04:48:fail[camera_mismatch,product_changed] | CURRENT:fail[camera_mismatch,product_changed]
+
+== shot 3
+  POST: null -> {"toS":7.6,"fromS":6.2}
+  frames (old→new): CURRENT:warn[]
+  clips (old→new): ?@11:33:27:fail[camera_mismatch] | CURRENT:pass[]
+
+== shot 4
+  PICTURE CHANGED: Image 1 is a real photograph. Recreate image 1 exactly — same camera position, lens, framing and crop, same lighting, same background and props, the same hands and arms in the same places — and above all the product must have exactly the same size and position in the frame, the same shape and proportions and the same natural fabric drape, folds and creases as in image 1. Framing to keep exactly as in image 1: The whole vest hangs turned in three-quarter profile facing right. The collar top is at about 21% of the frame height and the hem at about 91%, and the vest spans about 26% to 67% of the 
+  END PICTURE CHANGED: Image 1 is a real photograph. Recreate image 1 exactly — same camera position, lens, framing and crop, same lighting, same background and props, the same hands and arms in the same places — and above all the product must have exactly the same size and position in the frame, the same shape and proportions and the same natural fabric drape, folds and creases as in image 1. Framing to keep exactly as in image 1: The whole vest faces the camera flat, showing its back. The hanger hook is at about 13% of the frame height, the collar top at about 23%, and the hem at about 85%, spanning about 13% to 8
+  POST: null -> {"toS":6.26,"fromS":4.4}
+  job 11:02:06 AUTOFIX suggestion (wrong_side) mode=frame_and_video frameOnly -> done
+  job 11:04:47 AUTOFIX suggestion (design_wrong) mode=frame_and_video frameOnly -> done
+  frames (old→new): ?@11:04:25:fail[wrong_side,design_wrong,design_wrong] | ?@11:09:40:fail[design_wrong,design_wrong] | CURRENT:warn[]
+  clips (old→new): ?@11:33:55:fail[camera_mismatch,timing_mismatch,camera_mismatch,motion_mismatch,product_changed] | CURRENT:pass[]
+
+######## skill
+
+== shot 1
+  PICTURE CHANGED: Image 1 is a real photograph. Recreate image 1 exactly — same camera position, lens, framing and crop, same lighting, same background and props, the same hands and arms in the same places — and above all the product must have exactly the same size and position in the frame, the same shape and proportions and the same natural fabric drape, folds and creases as in image 1. Framing to keep exactly as in image 1: The garment hangs blurred and out of focus across the top of the frame. It is cut off by the top edge and its hem ends at about 31% of the frame height, spanning about 13% to 90% of the w
+  MOTION CHANGED: Over the first second the jersey drops down fast with motion blur into the centre of the frame, moving straight down from where it starts at the top of the frame; it stays in view the whole time, with no cut and no jump. It hangs on a dark wooden hanger whose metal hook is held by a man's hand in a black long sleeve, reaching in from the top right. The jersey bobs once and settles still by about 1.5 seconds, full front to camera, and does not twist or turn after that: 'RAYS' wordmark, navy swoosh on the left chest as viewed, World Series patch on the right, ray patch on the right-hand sleeve, 
+  job 11:02:06 AUTOFIX suggestion (other) mode=frame_and_video frameOnly -> done
+  job 11:06:40 AUTOFIX same (design_wrong) mode=frame_and_video frameOnly -> failed The worker stopped while this video was being made (closed or crashed)
+  job 11:15:35 AUTOFIX same (design_wrong) mode=frame_and_video frameOnly -> done
+  job 11:51:51 AUTOFIX suggestion (frame_jump) mode=video_only vp=flow:Veo 3.1 - Fast -> done
+  frames (old→new): ?@11:05:34:fail[other] | ?@11:20:01:warn[] | CURRENT:warn[]
+  clips (old→new): ?@12:01:49:fail[frame_jump,object_appeared] | CURRENT:warn[]
+
+== shot 2
+  END PICTURE CHANGED: Image 1 is a real photograph. Recreate image 1 exactly — same camera position, lens, framing and crop, same lighting, same background and props, the same hand and arm in the same place. Framing to keep exactly as in image 1: close medium shot of the garment's front on a dark wooden hanger. The hanger hook is at the very top edge, the collar starts at about 12% of the height, and the garment runs past the bottom edge, cut off at the same height as in image 1. The shoulders sit near the left and right edges, so the garment fills almost the full width. A hand holds the hook at the top centre-righ
+  MOTION CHANGED: The camera starts on the close-up of the neckline, placket and the top of the World Series patch and holds it, creeping back only very slightly, for the first three quarters of the action. Then, in the last quarter, it pulls back quickly in one smooth move and stops when the whole upper front of the jersey shows: full RAYS wordmark, swoosh, the complete World Series patch with its gold year 2026, both shoulders and short sleeves with the ray patch on the right-hand sleeve, and blurred wooden lockers at the sides. The hand in a black sleeve holding the hanger hook comes into view at the top rig
+  POST: {"toS":3.4,"fromS":0,"actionInWindow":true} -> {"toS":2.1,"actionInWindow":true}
+  job 11:02:06 AUTOFIX same (proportions) mode=frame_and_video frameOnly -> done
+  job 11:06:40 AUTOFIX same (proportions) mode=frame_and_video frameOnly -> failed The worker stopped while this video was being made (closed or crashed)
+  job 11:17:14 MANUAL  mode=edit_prompts frameOnly -> done
+  job 11:51:27 MANUAL  mode=frame_and_video -> done
+  frames (old→new): ?@11:06:07:fail[proportions,design_wrong] | ?@11:20:01:fail[proportions,design_wrong] | ?@11:57:28:warn[] | CURRENT:fail[proportions]
+  clips (old→new): ?@12:00:15:fail[camera_mismatch,product_changed] | ?@12:02:29:fail[camera_mismatch,added_text] | CURRENT:fail[camera_mismatch,camera_mismatch]
+
+== shot 3
+  MOTION CHANGED: The camera pulls back quickly in the first quarter of the action, then the pull-back eases out and the camera stays still for the rest. It stops when the whole jersey, down to its curved shirttail hem, sits centred in the clubhouse: wooden lockers with nameplates, navy caps, jerseys in the stalls, and the black folding chair below the hem. The hand holds the hanger perfectly still: the jersey does not sway, swing or turn, it faces the camera squarely the whole time. The lockers, nameplates and caps behind stay exactly as they are; only the camera distance changes.
+  job 11:51:51 AUTOFIX same (camera_mismatch) mode=video_only vp=flow:Veo 3.1 - Fast -> done
+  job 12:06:04 AUTOFIX same (camera_mismatch) mode=video_only vp=flow:Veo 3.1 - Fast -> failed Every Google Flow account is busy (pace); the first is free again in 1
+  job 12:06:05 AUTOFIX same (failed) mode=video_only vp=flow:Veo 3.1 - Fast -> failed Every Google Flow account is busy (pace); the first is free again in 1
+  job 12:06:05 AUTOFIX same (failed) mode=video_only vp=flow:Veo 3.1 - Fast -> failed Every Google Flow account is busy (pace); the first is free again in 1
+  job 12:06:05 AUTOFIX drop_end_frame (failed) mode=video_only vp=flow:Veo 3.1 - Fast -> failed Every Google Flow account is busy (pace); the first is free again in 1
+  job 12:07:37 AUTOFIX redraw_frame (failed) mode=frame_and_video vp=flow:Veo 3.1 - Fast -> cancelled Cancelled by user
+  job 12:23:11 AUTOFIX redraw_frame (camera_mismatch) mode=frame_and_video vp=flow:Veo 3.1 - Fast -> done
+  job 12:28:49 AUTOFIX suggestion (camera_mismatch) mode=video_only vp=flow:Veo 3.1 - Fast -> done
+  job 12:34:52 MANUAL  mode=video_only -> done
+  frames (old→new): ?@12:08:43:warn[] | ?@12:24:00:fail[prompt_mismatch,design_wrong,material_wrong,proportions,added_text] | ?@12:31:48:fail[prompt_mismatch,material_wrong,proportions,added_text,added_text] | CURRENT:-
+  clips (old→new): ?@12:27:22:fail[camera_mismatch,product_changed,product_changed] | ?@12:30:48:fail[camera_mismatch,product_changed,frame_jump,fabric_glitch,product_changed,object_appeared,added_text] | ?@12:31:48:fail[camera_mismatch,product_changed,object_appeared] | ?@12:34:13:fail[camera_mismatch] | ?@12:38:05:fail[camera_mismatch] | CURRENT:fail[camera_mismatch]
+
+== shot 4
+  PICTURE CHANGED: Image 1 is a real photograph. Recreate image 1 exactly — same camera position, lens, framing and crop, same lighting, same background and props, the same hands and arms in the same places — and above all the product must have exactly the same size and position in the frame, the same shape and proportions and the same natural fabric drape, folds and creases as in image 1. Framing to keep exactly as in image 1: The whole vest hangs turned in three-quarter profile facing right. The collar top is at about 21% of the frame height and the hem at about 91%, and the vest spans about 26% to 67% of the 
+  END PICTURE CHANGED: Image 1 is a real photograph. Recreate image 1 exactly — same camera position, lens, framing and crop, same lighting, same background and props, the same hands and arms in the same places — and above all the product must have exactly the same size and position in the frame, the same shape and proportions and the same natural fabric drape, folds and creases as in image 1. Framing to keep exactly as in image 1: The whole vest faces the camera flat, showing its back. The hanger hook is at about 13% of the frame height, the collar top at about 23%, and the hem at about 85%, spanning about 13% to 8
+  POST: null -> {"toS":7.5,"fromS":4.05}
+  job 11:02:06 AUTOFIX suggestion (wrong_side) mode=frame_and_video frameOnly -> done
+  job 11:06:40 AUTOFIX same (added_text) mode=frame_and_video frameOnly -> failed The worker stopped while this video was being made (closed or crashed)
+  job 11:15:35 AUTOFIX same (added_text) mode=frame_and_video frameOnly -> done
+  frames (old→new): ?@11:05:59:fail[wrong_side,design_wrong,design_wrong] | ?@11:19:26:fail[added_text] | CURRENT:pass[]
+  clips (old→new): ?@11:47:41:fail[camera_mismatch,camera_mismatch,motion_mismatch,product_changed] | ?@11:48:50:fail[camera_mismatch,frame_jump,product_changed] | CURRENT:fail[product_changed]
+
+######## agent
+
+== shot 1
+  PICTURE CHANGED: Image 1 is a real photograph. Recreate image 1 exactly — same camera position, lens, framing and crop, same lighting, same background and props, the same hands and arms in the same places — and above all the product must have exactly the same size and position in the frame, the same shape and proportions and the same natural fabric drape, folds and creases as in image 1. Framing to keep exactly as in image 1: The garment hangs blurred and out of focus across the top of the frame. It is cut off by the top edge and its hem ends at about 31% of the frame height, spanning about 13% to 90% of the w
+  job 11:02:06 AUTOFIX suggestion (other) mode=frame_and_video frameOnly -> done
+  job 11:08:36 AUTOFIX same (design_wrong) mode=frame_and_video frameOnly -> done
+  frames (old→new): ?@11:08:06:fail[other] | ?@11:15:16:warn[] | CURRENT:warn[]
+  clips (old→new): CURRENT:warn[]
+
+== shot 2
+  END PICTURE CHANGED: Image 1 is a real photograph. Recreate image 1's camera position, framing, lighting and background: close medium shot of the garment's front on a dark wooden hanger, the hanger hook at the very top edge, the collar starting at about 12% of the height, the garment running past the bottom edge. A hand in a black long sleeve holds the hook at the top centre-right, the arm leaving the right edge in the top 20%. Camera straight-on at eye level, blurred wooden lockers behind. Image 2 shows our product: replace the red puffer vest with our white Tampa Bay Rays baseball jersey exactly as in image 2. I
+  job 11:02:06 AUTOFIX same (proportions) mode=frame_and_video frameOnly -> done
+  job 11:08:36 AUTOFIX same (proportions) mode=frame_and_video frameOnly -> done
+  job 11:24:27 MANUAL QC agent: redraw mode=frame_and_video -> done
+  frames (old→new): ?@11:07:21:fail[proportions,design_wrong] | ?@11:15:29:fail[proportions,material_wrong,design_wrong] | ?@11:36:08:fail[proportions,design_wrong] | CURRENT:pass[]
+  clips (old→new): CURRENT:warn[]
+
+== shot 3
+  MOTION CHANGED: One continuous smooth camera pull-back (dolly out) over 1.4 seconds, fastest at the start and easing to a stop. The jersey hangs perfectly still on its hanger the whole time — it does not swing, twist, turn or sway; always full front to camera. The hand holding the hook does not move. The background is the same locker room throughout, simply revealed wider as the camera moves back — no cut, no change of set. It ends with the whole jersey down to its curved hem centred, lockers and the black folding chair below.
+  POST: null -> {"toS":6.6,"fromS":5.2}
+  job 11:39:18 MANUAL QC agent: regenerate clip mode=video_only -> done
+  frames (old→new): CURRENT:warn[]
+  clips (old→new): ?@11:58:27:fail[camera_mismatch,frame_jump,frame_jump] | ?@12:03:47:fail[camera_mismatch] | CURRENT:pass[]
+
+== shot 4
+  PICTURE CHANGED: Image 1 is a real photograph. Recreate image 1 exactly — same camera position, lens, framing and crop, same lighting, same background and props, the same hands and arms in the same places — and above all the product must have exactly the same size and position in the frame, the same shape and proportions and the same natural fabric drape, folds and creases as in image 1. Framing to keep exactly as in image 1: The whole vest hangs turned in three-quarter profile facing right. The collar top is at about 21% of the frame height and the hem at about 91%, and the vest spans about 26% to 67% of the 
+  END PICTURE CHANGED: Image 1 is a real photograph. Recreate image 1 exactly — same camera position, lens, framing and crop, same lighting, same background and props, the same hands and arms in the same places — and above all the product must have exactly the same size and position in the frame, the same shape and proportions and the same natural fabric drape, folds and creases as in image 1. Framing to keep exactly as in image 1: The whole vest faces the camera flat, showing its back. The hanger hook is at about 13% of the frame height, the collar top at about 23%, and the hem at about 85%, spanning about 13% to 8
+  MOTION CHANGED: Static camera. In the first half second the hand gives the hanger hook one quick quarter-twist and the jersey swings round ONCE, a single smooth turn in one direction, until its back faces the camera squarely. From about 0.6 seconds it hangs still on the back for the rest of the shot with only a tiny settling sway — no second turn, no turning back to the front. The back shows the navy name 'DÍAZ' (accent on the I) clear and sharp across the shoulders, the large navy '2' below, the small MLB logo at the back neck. The background lockers, nameplates and caps stay exactly the same throughout.
+  POST: null -> {"toS":6.6,"fromS":1.5}
+  job 11:02:06 AUTOFIX suggestion (wrong_side) mode=frame_and_video frameOnly -> done
+  job 11:08:36 AUTOFIX same (design_wrong) mode=frame_and_video frameOnly -> done
+  job 11:17:41 AUTOFIX same (design_wrong) mode=frame_and_video frameOnly -> done
+  job 11:20:43 AUTOFIX suggestion (design_wrong) mode=frame_and_video frameOnly -> done
+  job 11:22:48 AUTOFIX suggestion (proportions) mode=frame_and_video frameOnly -> done
+  job 11:39:30 MANUAL QC agent: regenerate clip mode=video_only -> done
+  frames (old→new): ?@11:08:33:fail[wrong_side,design_wrong,design_wrong] | ?@11:16:36:warn[] | ?@11:22:48:fail[design_wrong] | ?@11:24:00:fail[proportions,added_text,added_text] | ?@11:24:00:fail[design_wrong] | CURRENT:warn[]
+  clips (old→new): ?@11:56:30:fail[camera_mismatch,timing_mismatch,camera_mismatch,motion_mismatch,product_changed] | ?@11:56:59:fail[timing_mismatch,camera_mismatch,motion_mismatch,product_changed,product_changed,motion_mismatch] | CURRENT:-

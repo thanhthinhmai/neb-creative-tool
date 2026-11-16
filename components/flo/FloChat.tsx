@@ -128,6 +128,8 @@ export function FloChat() {
         if (!alive) return;
         if (list) setConversations(list.conversations ?? []);
         if (st) setStatus(st);
+        // A new chat starts on the model chosen in Settings; an opened chat keeps its own.
+        if (st?.defaultModel) setModel((m) => (m === DEFAULT_MODEL ? normaliseModel(st.defaultModel) : m));
       })
       .catch(() => {});
     return () => {

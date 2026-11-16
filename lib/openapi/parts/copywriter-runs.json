@@ -2219,7 +2219,7 @@
         },
         "model": {
           "type": "string",
-          "description": "Claude model. Unknown values fall back to the default (claude-sonnet-5-5); legacy ids claude-opus-5, claude-sonnet-5 and claude-haiku-4-5 map to claude-opus-5-5, claude-sonnet-5-5 and claude-haiku-5-5. Written onto the conversation. Haiku runs without adaptive thinking.",
+          "description": "Claude model. Missing or unknown values fall back to Settings › General › Claude model · chats (CHAT_MODEL, default claude-opus-5-5); legacy ids claude-opus-5, claude-sonnet-5 and claude-haiku-4-5 map to claude-opus-5-5, claude-sonnet-5-5 and claude-haiku-5-5. Written onto the conversation. Haiku runs without adaptive thinking.",
           "example": "claude-sonnet-5-5",
           "enum": [
             "claude-sonnet-5-5",
@@ -2314,13 +2314,19 @@
             "documents",
             "projects"
           ]
+        },
+        "defaultModel": {
+          "type": "string",
+          "description": "The model a new chat starts on: Settings › General › Claude model · chats (CHAT_MODEL), default claude-opus-5-5. POST /api/flo/chat uses it when the request names no model.",
+          "example": "claude-opus-5-5"
         }
       },
       "required": [
         "backend",
         "ready",
         "message",
-        "context"
+        "context",
+        "defaultModel"
       ]
     },
     "CopywriterDocumentListItemDto": {

@@ -54,6 +54,22 @@ export interface AutoFixSettings {
   fallbackVideo: string;
   /** A shot out of tries keeps its best take (fewest faults) and the run goes on, instead of stopping for a person. */
   bestTake: boolean;
+  /**
+   * Autopilot, before delivering: the QC agent (lib/social/qcReview.ts) looks at every clip
+   * against the reference once, fixes what a viewer would see (free cuts and takes first),
+   * then the app exports. QC arena 2026-11-15: app QC + agent 7.9 vs app QC alone 7.1.
+   */
+  agentReview: boolean;
+  /** Generations the QC agent may spend per shot in that review (0 = free fixes only). */
+  agentGens: number;
+  /**
+   * Autopilot, before the clips are paid for: the QC agent looks at every frame against
+   * the reference and the photos once and redraws what is wrong (a wrong frame makes
+   * every clip from it wrong — the arena's sleeveless shot 2). Then the app approves them.
+   */
+  agentFrameReview: boolean;
+  /** Redraws the QC agent may spend per shot in that frame review (0 = earlier versions only). */
+  agentFrameGens: number;
 }
 
 export const AUTO_FIX_DEFAULTS: AutoFixSettings = {
@@ -78,6 +94,10 @@ export const AUTO_FIX_DEFAULTS: AutoFixSettings = {
   freeFixes: false,
   fallbackVideo: 'grok',
   bestTake: true,
+  agentReview: true,
+  agentGens: 3,
+  agentFrameReview: true,
+  agentFrameGens: 2,
 };
 
 const file = () => path.join(path.dirname(profileDir('flow')), 'auto-fix-settings.json');
@@ -100,7 +120,7 @@ function num(v: unknown, label: string, min: number, max: number): number {
 
 export function saveAutoFixSettings(input: Partial<AutoFixSettings>): AutoFixSettings {
   const next = { ...readAutoFixSettings() };
-  for (const k of ['enabled', 'frames', 'clips', 'rounds', 'motion', 'skipStillReference', 'motionPlan', 'autopilot', 'strict', 'freeFixes', 'bestTake'] as const) if (input[k] !== undefined) next[k] = Boolean(input[k]);
+  for (const k of ['enabled', 'frames', 'clips', 'rounds', 'motion', 'skipStillReference', 'motionPlan', 'autopilot', 'strict', 'freeFixes', 'bestTake', 'agentReview', 'agentFrameReview'] as const) if (input[k] !== undefined) next[k] = Boolean(input[k]);
   if (input.fallbackVideo !== undefined) {
     const v = String(input.fallbackVideo ?? '').trim();
     if (v.length > 80) throw new Error('Fallback video model: at most 80 characters.');
@@ -108,6 +128,8 @@ export function saveAutoFixSettings(input: Partial<AutoFixSettings>): AutoFixSet
   }
   if (input.maxTries !== undefined) next.maxTries = int(input.maxTries, 'Tries per frame or clip', 1, 20);
   if (input.sameFault !== undefined) next.sameFault = int(input.sameFault, 'Same fault before changing approach', 1, 20);
+  if (input.agentFrameGens !== undefined) next.agentFrameGens = int(input.agentFrameGens, 'QC agent redraws per frame', 0, 10);
+  if (input.agentGens !== undefined) next.agentGens = int(input.agentGens, 'QC agent generations per shot', 0, 10);
   if (input.refusals !== undefined) next.refusals = int(input.refusals, 'Refusals before changing approach', 1, 20);
   if (input.budget !== undefined) next.budget = num(input.budget, 'Budget per run', 0, 100000);
   if (input.speedMin !== undefined) next.speedMin = num(input.speedMin, 'Slowest speed', 0.1, 1);

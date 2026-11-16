@@ -1,3 +1,4 @@
+import { claudeModel } from '../anthropic';
 import { FAL_IMAGE_MODEL, FAL_IMAGE_EDIT_MODEL, FAL_REPLICA_IMAGE_MODEL, FAL_VIDEO_MODEL, FAL_VIDEO_RESOLUTION } from '../providers/fal';
 import { GROK_VIDEO_RESOLUTION } from '../providers/grok';
 import type { PriceSheet } from './pricing';
@@ -59,7 +60,13 @@ const TTS_USD_PER_1K_CHARS: Record<string, number> = {
   eleven_multilingual_v2: 0.1,
 };
 
-const OPUS_5 = { inputPerM: 5, outputPerM: 25, cacheWritePerM: 6.25, cacheReadPerM: 0.5 };
+/** Claude, $ per million tokens; cache writes at 1.25× input. The video model in force (Settings › General) is used. */
+const CLAUDE_RATES: Record<string, { inputPerM: number; outputPerM: number; cacheWritePerM: number; cacheReadPerM: number }> = {
+  'claude-opus-5-5': { inputPerM: 4, outputPerM: 20, cacheWritePerM: 5, cacheReadPerM: 0.2 },
+  'claude-sonnet-5-5': { inputPerM: 2, outputPerM: 10, cacheWritePerM: 2.5, cacheReadPerM: 0.1 },
+  'claude-haiku-5-5': { inputPerM: 0.1, outputPerM: 0.5, cacheWritePerM: 0.125, cacheReadPerM: 0.01 },
+};
+const ratesOf = (model: string) => CLAUDE_RATES[model] ?? CLAUDE_RATES['claude-opus-5-5'];
 
 function priced<T>(table: Record<string, T>, key: string, what: string): T {
   const v = table[key];
@@ -100,7 +107,7 @@ export function currentPriceSheet(): PriceSheet {
       getSetting('VIDEO_PROVIDER') === 'grok'
         ? priced(GROK_USD_PER_SEC, GROK_VIDEO_RESOLUTION, 'Grok video resolution')
         : videoUsdPerSecond(FAL_VIDEO_MODEL, FAL_VIDEO_RESOLUTION),
-    llm: OPUS_5,
+    llm: ratesOf(claudeModel()),
     // Planner: a ~6k-token cached system prompt plus the script in, a scene
     // plan and adaptive thinking out. Replaced by the measured figure at
     // settlement; only sizes the hold.
@@ -111,7 +118,7 @@ export function currentPriceSheet(): PriceSheet {
       tts: ttsModel,
       image: FAL_IMAGE_MODEL,
       video: `${FAL_VIDEO_MODEL} @ ${FAL_VIDEO_RESOLUTION}`,
-      llm: 'claude-opus-5',
+      llm: claudeModel(),
     },
   };
 }

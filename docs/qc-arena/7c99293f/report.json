@@ -1,0 +1,50 @@
+[
+  {
+    "arm": "app",
+    "run": "976880c5-371f-4006-b284-95ac2f50545d",
+    "status": "ready",
+    "finished": null,
+    "note": "{\"at\":\"2026-11-14T16:33:04.414Z\",\"note\":\"still off: shot 4 kept its best of 10 takes (the small tag at the lower front is missing; the product photo and the reference both show it near the hem at image right) · shot 3 kept its best of 5 takes (the motion happens at other moments than in the reference (0.26s apart; at most 0.32s); Hand enters at moment 2 (reference moment 3) already over the ray logo a)\",\"spent\":3.97,\"state\":\"delivered\"}",
+    "generationsPerShot": [
+      3,
+      1,
+      5,
+      9
+    ],
+    "credits": 3.97,
+    "minutes": 47,
+    "export": "X.mp4"
+  },
+  {
+    "arm": "skill",
+    "run": "9b4b1bae-1998-4445-86a5-eee50d3d9477",
+    "status": "ready",
+    "finished": "2026-11-14T17:47:06.081Z",
+    "note": "see docs\\qc-arena\\7c99293f\\skill-finish.md",
+    "generationsPerShot": [
+      4,
+      2,
+      2,
+      6
+    ],
+    "credits": 3,
+    "minutes": 170,
+    "export": "Z.mp4"
+  },
+  {
+    "arm": "agent",
+    "run": "fef14881-07d1-4ebc-801b-49693cd01a8b",
+    "status": "ready",
+    "finished": "2026-11-14T17:01:20.345Z",
+    "note": "Exported, export check passes. Shot 1: cut to a short stretch of the vendor clip to stop it moving 4.6× too much; motion and timing now close to the reference. Shot 2: good, timing off 0.19 s (minor). Shot 3: kept my edited take (push-in, later start) over the autopilot's regeneration; the resting fingers cover the middle of the small ray logo, about as much as the reference hand covers its patch. Shot 4: regenerated from the plain-banner frame with new motion words; the Rays-logo banners and the banner jump are gone. Still off: the small jock tag at the front hem is missing in shots 2 and 4, and the back lettering may look stitched rather than flat at full size. Neither is noticeable at viewing size.",
+    "generationsPerShot": [
+      3,
+      1,
+      2,
+      4
+    ],
+    "credits": 1.96,
+    "minutes": 75,
+    "export": "Y.mp4"
+  }
+]

@@ -1,4 +1,5 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { imageDifference, UNCHANGED_BELOW } from './sameImage';
 import os from 'node:os';
 import path from 'node:path';
 import type { ImageProvider } from '../providers';
@@ -344,10 +345,21 @@ export async function drawReplicaFrames(args: {
     // or Redraw — every new image is their call.
     return removeLetterbox(await persistRemote(out.imageUrl, 'jpg'));
   };
+  // The model sometimes hands the reference frame back untouched (its product, its caption):
+  // drawn again once, then refused, so no clip is ever made from the reference itself.
+  const drawChecked = async (scene: string, instruction: string) => {
+    for (let attempt = 1; ; attempt++) {
+      const url = await draw(scene, instruction);
+      const diff = await imageDifference(scene, url);
+      if (diff == null || diff >= UNCHANGED_BELOW) return url;
+      console.warn(`[replica] the image model returned the reference frame unchanged (difference ${diff.toFixed(1)})${attempt < 2 ? ': drawing again' : ''}`);
+      if (attempt >= 2) throw new Error('The image model returned the reference frame unchanged (our product was never drawn in). Redraw again, or change the picture text.');
+    }
+  };
   // Independent of each other, so drawn side by side.
   const [frameUrl, endFrameUrl] = await Promise.all([
-    draw(shot.sceneUrl, shot.framePrompt),
-    shot.needsEndFrame && shot.sceneEndUrl ? draw(shot.sceneEndUrl, shot.endFramePrompt || shot.framePrompt) : Promise.resolve(null),
+    drawChecked(shot.sceneUrl, shot.framePrompt),
+    shot.needsEndFrame && shot.sceneEndUrl ? drawChecked(shot.sceneEndUrl, shot.endFramePrompt || shot.framePrompt) : Promise.resolve(null),
   ]);
   return { frameUrl, endFrameUrl };
 }

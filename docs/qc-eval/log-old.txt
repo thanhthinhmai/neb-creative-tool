@@ -1,0 +1,74 @@
+variant old (claude-opus-5): 60 cases
+[1/60] ok   frame bad → red · redraw: denim shorts, no tattoos
+[2/60] MISS frame ok  → red · kept after "redraw: denim shorts, no tattoos" (exported)
+[3/60] ok   frame bad → red · redraw: denim shorts, no tattoos
+[4/60] MISS frame ok  → red · kept after "redraw: denim shorts, no tattoos" (exported)
+[5/60] MISS frame bad → not red · redraw: denim shorts, no tattoos
+[6/60] ok   frame bad → red · redraw: denim shorts, no tattoos
+[7/60] ok   frame ok  → not red · kept after "redraw: denim shorts, no tattoos" (exported)
+[8/60] ok   frame ok  → not red · kept after "redraw: denim shorts, no tattoos" (exported)
+[9/60] ok   frame bad → red · redraw: jersey length, C patch, sleeve numbers
+[10/60] ok   frame bad → red · redraw: jersey length, C patch, sleeve numbers
+[11/60] ok   frame bad → red · redraw: jersey length, C patch, sleeve numbers
+[12/60] ok   frame bad → red · redraw with our talent
+[13/60] ok   frame ok  → not red · kept after "redraw with our talent" (exported)
+[14/60] ok   frame bad → red · redraw: jersey length, C patch, sleeve numbers
+[15/60] ok   frame ok  → not red · kept after "redraw with our talent" (exported)
+[16/60] ok   frame bad → red · redraw with our talent
+[17/60] ok   frame bad → red · redraw with our talent
+[18/60] ok   frame ok  → not red · kept after "redraw with our talent" (exported)
+[19/60] ok   frame bad → red · redraw with our talent
+[20/60] ok   frame ok  → not red · kept after "redraw with our talent" (exported)
+[21/60] MISS frame ok  → red · kept after "hands outside the jersey (no pockets)" (exported
+[22/60] ok   frame bad → red · hands outside the jersey (no pockets)
+[23/60] MISS frame ok  → red · accepted run d0094b1d
+[24/60] MISS frame ok  → red · accepted run d0094b1d
+[25/60] ok   frame bad → red · sleeve numbers on the upper arms
+[26/60] ok   frame ok  → not red · accepted run d0094b1d
+[27/60] ok   frame ok  → not red · accepted run d0094b1d
+[28/60] MISS frame ok  → red · accepted run d0094b1d
+[29/60] ok   frame ok  → not red · accepted run cc8052dc
+[30/60] ok   frame ok  → not red · accepted run cc8052dc
+[31/60] MISS frame ok  → red · accepted run cc8052dc
+[32/60] ok   frame ok  → not red · accepted run cc8052dc
+[33/60] MISS frame ok  → red · accepted run cc8052dc
+[34/60] ok   frame ok  → not red · accepted run cc5269cc
+[35/60] MISS frame ok  → red · accepted run cc5269cc
+[36/60] MISS frame ok  → red · accepted run cc5269cc
+[37/60] MISS frame ok  → red · accepted run cc5269cc
+[38/60] ok   clip ok  → not red · accepted run d0094b1d
+[39/60] MISS clip ok  → red · accepted run d0094b1d
+[40/60] MISS clip ok  → red · accepted run d0094b1d
+[41/60] MISS clip ok  → red · accepted run d0094b1d
+[42/60] MISS clip ok  → red · accepted run d0094b1d
+[43/60] MISS clip ok  → red · accepted run cc8052dc
+[44/60] MISS clip ok  → red · accepted run cc8052dc
+[45/60] ok   clip ok  → not red · accepted run cc8052dc
+[46/60] MISS clip ok  → red · accepted run cc8052dc
+[47/60] MISS clip ok  → red · accepted run cc8052dc
+[48/60] MISS clip ok  → red · accepted run cc5269cc
+[49/60] MISS clip ok  → red · accepted run cc5269cc
+[50/60] ok   clip ok  → not red · accepted run cc5269cc
+[51/60] MISS clip ok  → red · accepted run cc5269cc
+[52/60] MISS clip ok  → red · back drops in, turns to the front
+[53/60] ok   clip bad → red · hardly moves
+[54/60] ok   clip ok  → not red · seconds 1.6–2.7 of the vendor clip
+[55/60] ok   clip bad → red · squeezed 3×: far too fast
+[56/60] ok   clip bad → red · keeps moving after the pull-back
+[57/60] ok   clip ok  → not red · pull-back, then hold
+[58/60] ok   clip ok  → not red · turn stitched to a still stretch
+[59/60] ok   clip bad → red · wobbles back and jumps to another background
+[60/60] ok   clip ok  → not red · Grok take with the drift shifted back
+
+=== old ===
+frame: caught 13/14 bad · false alarms 11/23 ok · errors 0
+clip: caught 4/4 bad · false alarms 12/19 ok · errors 0
+  3/4  redraw: denim shorts, no tattoos
+  4/4  redraw: jersey length, C patch, sleeve numbers
+  4/4  redraw with our talent
+  1/1  hands outside the jersey (no pockets)
+  1/1  sleeve numbers on the upper arms
+  1/1  hardly moves
+  1/1  squeezed 3×: far too fast
+  1/1  keeps moving after the pull-back
+  1/1  wobbles back and jumps to another background

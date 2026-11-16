@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../db';
 import { staticAds } from '../db/schema';
-import { imageBlock, isMock, structured } from '../social/analyze';
+import { imageBlock, isMock, qcModel, structured } from '../social/analyze';
 import { languageName } from './language';
 
 /**
@@ -70,7 +70,7 @@ export async function checkStaticAd(adId: string): Promise<ReportT | null> {
       text: `PRODUCT: ${ad.product.title}\nFACTS:\n${ad.product.facts || '(none given)'}\nTHE AD'S LANGUAGE: ${languageName(ad.language)}\n\nCheck the rendered ad.`,
     });
     try {
-      report = await structured<ReportT>({ system: SYSTEM, content, format: Report });
+      report = await structured<ReportT>({ system: SYSTEM, content, format: Report, model: qcModel() });
     } catch (err) {
       await noteCheckFailed(adId, err);
       throw err;

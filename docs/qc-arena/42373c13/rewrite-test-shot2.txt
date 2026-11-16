@@ -1,0 +1,15 @@
+FINDINGS: [
+  'The jersey is drawn as a sleeveless padded vest with armholes. The product is a short-sleeved baseball jersey with navy-piped sleeve ends and a ray logo on the ',
+  'Two vertical slit pockets with navy piping were added on the lower front, kept from the reference vest. The product has no pockets.',
+  'The body looks thick and padded, like a puffer. The product is a thin, smooth performance knit.'
+]
+CHANGED: Swapped "copy image 1's shape and drape" for our jersey's thin, short-sleeved shape. Said plainly that the sleeves end in navy piping and carry a ray logo, the body is flat with no padding, and the lower front has no pockets. Each point names the vest's armholes, padding and slit pockets as things NOT to copy. The framing notes now say how the vest landmarks apply to the jersey.
+NEW TEXT (tail): ite 22 numerals become the tops of the navy 'RAYS' letters with the gold sunburst. The red quilted nylon becomes smooth matte white polyester. Exactly one jersey, no zipper, no hood. Keep the set, but every logo, letter, team name or emblem of the brand or team of the product in image 1 that appears in the set (on banners, signs, props) becomes the matching logo of OUR product's team or brand as image 2 shows it, at the same size and place; other garments in the background carry no logos. Nothing of the product in image 1's brand may remain anywhere in the picture. It must look like a real photograph of a real full-size product, not an illustration. No on-screen text, captions or watermarks.
+
+[old] /generated/b086055602deecf620af60a5.png end-frame verdict: warn :: minor prompt_mismatch: MOTION says the ray patch on the right-hand sleeve shows at the end, but the end frame crops both sleeves at the edges a | minor hands_or_set: The red football helmet in the lockers at left is a carry-over from the reference team. It has no logo showing, but it i
+
+[old] /generated/04b9e6a43e0a943be71e5c2b.png end-frame verdict: FAIL :: severe proportions: Jersey drawn sleeveless like the reference vest; our product has short set-in sleeves with navy-piped cuffs and the navy | minor hands_or_set: Red football helmet (from the reference's Georgia set) still on the locker shelf at top left. It doesn't fit a Rays base
+
+[new] /generated/9e68da51db81221dff67951d.png end-frame verdict: pass :: no end findings
+
+[new] /generated/057f24306f7a1b9509da6537.png end-frame verdict: pass :: no end findings

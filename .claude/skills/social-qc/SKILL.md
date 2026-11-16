@@ -23,6 +23,23 @@ on the run page and in the editor. Read them first (query the two columns),
 then do the full review below; the automatic checks see small tiles and miss
 subtle things.
 
+What the automatic checks see (Opus 5.5, `QC_MODEL` in lib/social/analyze.ts):
+the 12 small moments, plus two close looks — **mark close-ups** (the frame
+check lists where the start frame shows names, numbers, logos, patches:
+`frameQc.marks`; the clip check crops each at full size from the clip at
+10–90 %) and **sudden changes** (lib/social/clipMeasure.ts `localChanges`:
+every frame on a coarse grid, up to 3 moments where one area changes far more
+than the rest — rows of before/at/after crops for Claude to judge). Still
+missed by them: anything outside the marks that changes slowly, sound, and
+whole-frame feel — that is this review's job.
+
+**When the user finds a problem the check passed:** record it with the shot's
+"Report a problem the check missed" (or POST /api/segments/<id>/generate
+`{action:"report_miss", stage:"clip"|"frame", note}`) — it is kept in
+`runs.qc_rounds.misses`, told to every later check of that shot, appended to
+the template shot's QC notes on a template run, and the shot is checked again.
+Do this for each miss you confirm in a review too, so the app learns it.
+
 When a severe defect comes from the wording of the prompt (two parts that
 disagree — a framing sentence about the sleeve with a view of the chest), the
 checks also store a rewritten Picture / Motion (`suggestion`), shown with "Use
@@ -180,9 +197,11 @@ Never "fix" by:
   accepted recipe is `cameraFixed` + the planner-style prompt;
 - writing "hand-held" in a motion prompt (Veo adds hands);
 
-Choices the user already made are not defects: the squeeze, the Veo
-watermark, shots they approved even where they differ from the reference
-(say so once if the numbers differ a lot, then leave it).
+Choices the user already made are not defects: the squeeze, shots they
+approved even where they differ from the reference (say so once if the
+numbers differ a lot, then leave it). The Veo watermark is painted over when
+a Flow clip is saved (lib/render/veoWatermark.ts); a clip made before that
+may still carry it — say so, it is not a reason to regenerate on its own.
 
 ## 6. After
 

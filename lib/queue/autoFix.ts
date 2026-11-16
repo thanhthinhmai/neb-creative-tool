@@ -1,16 +1,17 @@
 import { existsSync } from 'node:fs';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, gt, inArray } from 'drizzle-orm';
 import { db } from '../db';
-import { jobs, projects, runs, segments } from '../db/schema';
+import { jobs, projects, runs, segments, socialProjects } from '../db/schema';
 import { currentPriceSheet } from '../domain/priceSheet';
 import { estimateFrameRedraw, estimateRegen } from '../domain/pricing';
 import type { GenLength } from '../domain/types';
 import { notifyEvent } from '../notify';
 import { readAutoFixSettings, type AutoFixSettings } from '../settings/autoFix';
 import { bestWindows } from '../social/autoWindow';
-import { checkClip, markSuggestionsTaken, qcFlags, qcReferenceFor, recheckFrames } from '../social/clipQc';
+import { checkClip, clipStrips, markSuggestionsTaken, qcFlags, qcReferenceFor, recheckFrames } from '../social/clipQc';
 import type { AutoFixAttempt, AutoFixState, BestTake, ClipQc, FrameQc, QcRounds } from '../social/clipQcTypes';
 import { checkExport } from '../social/exportQc';
+import { rewriteFrameText, rewriteMotionText, type TriedMotion } from '../social/fixRewrite';
 import { localPath } from '../storage';
 import { editClip, enqueueExport, enqueueRegenerate, recheckClip, restoreClip, restoreFrames } from './editorOps';
 import { clipsKey, clipsRound, framesKey, framesRound, loadRun, saveRounds, speedKey, speedRound, type SpeedLimits } from './qcRounds';
@@ -89,6 +90,31 @@ const REFUSED = /prominent people|policy|violat|not allowed|refus/i;
 const STRICT_CLIP_KINDS = new Set(['motion_mismatch', 'camera_mismatch', 'ending_wrong', 'frame_jump', 'extra_hands', 'hand_deformed', 'face_changed', 'object_appeared']);
 const STRICT_FRAME_KINDS = new Set(['wrong_side', 'design_wrong', 'character_wrong', 'proportions', 'material_wrong']);
 
+/** A job that failed before reaching the vendor: every account busy or resting (lib/queue/editorOps.ts runJob marks it). */
+const notSentJob = (j: Job) => j.status === 'failed' && (j.payload?.notSent === true || j.vendorCalls === 0);
+
+/** How long to wait after "every account is busy … free again in 17 min": that time, else 5 minutes (at most 30). */
+function busyWaitMs(error: string | null): number {
+  const m = /in (\d+) ?(min|minutes?|s|sec|seconds?|h|hours?)\b/i.exec(error ?? '');
+  const n = m ? Number(m[1]) : 5;
+  const unit = m ? m[2].toLowerCase() : 'min';
+  const ms = unit.startsWith('h') ? n * 3_600_000 : unit.startsWith('s') ? n * 1000 : n * 60_000;
+  return Math.min(30 * 60_000, ms + 20_000);
+}
+
+/** One timer per run: sweep it again when an account should be free (this process only, e.g. the worker). */
+const timers = new Map<string, ReturnType<typeof setTimeout>>();
+function sweepLater(runId: string, at: number): void {
+  const old = timers.get(runId);
+  if (old) clearTimeout(old);
+  const t = setTimeout(() => {
+    timers.delete(runId);
+    void autoFixRun(runId);
+  }, Math.max(5_000, at - Date.now()));
+  t.unref?.();
+  timers.set(runId, t);
+}
+
 const autoOf = (j: Job): AutoFixAttempt | null => (j.payload?.autoFix as AutoFixAttempt | undefined) ?? null;
 
 /** Charged unless refunded (cancelled, or failed before reaching the vendor) — as lib/queue/shotCosts.ts counts it. */
@@ -151,26 +177,48 @@ function clipFaults(segs: Seg[], strict: boolean): Fault[] {
 }
 
 /** The approach for this try, or null when every approach was tried for this fault. */
-function approachFor(fault: Fault, history: AutoFixAttempt[], s: AutoFixSettings, provider: string | null): string | null {
+function approachFor(fault: Fault, history: AutoFixAttempt[], s: AutoFixSettings, provider: string | null, fallbackDead = false): string | null {
   const same = history.filter((h) => h.signal === fault.signal);
   const limit = fault.signal === 'refused' ? s.refusals : s.sameFault;
   const used = new Set(same.map((h) => h.approach));
   const seg = fault.seg;
+  const rewrites = same.filter((h) => h.approach === 'rewrite' || h.approach === 'rewrite_frame' || h.approach === 'rewrite_motion').length;
   if (fault.stage === 'frame') {
+    if (fault.tooClose && !used.has('zoom_out')) return 'zoom_out';
     const picture = seg.frameQc?.suggestion?.picture && !seg.frameQc.suggestion.appliedAt ? 'suggestion' : null;
-    const ladder = [fault.tooClose ? 'zoom_out' : null, picture, 'same'].filter(Boolean) as string[];
-    // Before the limit: the first fitting approach. At the limit: one not tried yet for this fault.
-    if (same.length + 1 < limit) return ladder[0];
-    return ladder.find((a) => a !== 'same' && !used.has(a)) ?? null;
+    // First try: the check's own rewrite, else the same words (a one-off glitch often goes away).
+    if (!same.length) return picture ?? 'same';
+    // The same fault came back: new words written from the findings, each time from the latest
+    // (QC arena 2026-11-14: the same words 0 of 4, a rewrite 2 of 2 on the sleeveless shot).
+    if (picture && !used.has('suggestion')) return 'suggestion';
+    return rewrites < limit ? 'rewrite' : null;
   }
   // Refused again and again (Flow "prominent people" on a real team's jersey worn by a
   // person — 5 refusals on the Rays clone, Grok made it first try): another video model.
   const fallback = s.fallbackVideo.trim();
-  if (fault.signal === 'refused' && fallback && provider !== fallback && same.length + 1 >= limit) return 'switch_provider';
+  // A fallback whose accounts are all spent (Grok's limit, its key out of credits) would
+  // only waste the try (Rays shot 6, QC arena 2026-11-15): left out until it works again.
+  if (fault.signal === 'refused' && fallback && !fallbackDead && provider !== fallback && same.length + 1 >= limit) return 'switch_provider';
+  // Refused ("prominent people"): the same words would be refused again. New words first,
+  // without names, teams or lettering (the jersey in the frame stays as drawn).
+  if (fault.signal === 'refused' && !used.has('rewrite_motion')) return 'rewrite_motion';
   if (fault.needsFrame) return same.length + 1 < limit || !used.has('redraw_frame') ? 'redraw_frame' : null;
+  // The frame itself is still red (kept as a best take): every clip made from it inherits the
+  // fault (the arena's shot 2: clip after clip "product changed" from a sleeveless frame).
+  // Redraw it, with new words, before another clip.
+  if (frameRed(seg.frameQc, s.strict).length && !used.has('rewrite_frame')) return 'rewrite_frame';
   const motion = seg.qc?.suggestion?.motion && !seg.qc.suggestion.appliedAt ? 'suggestion' : null;
-  if (same.length + 1 < limit) return motion ?? 'same';
-  const ladder = [motion, seg.endFrameUrl ? 'drop_end_frame' : null, 'redraw_frame'].filter(Boolean) as string[];
+  // The same words once at most per shot: the fault's name changes from take to take
+  // (drift, then a jump, then a wrong number), and counting per name gave the Rays
+  // shot 1 four blind retakes out of ten (QC arena 2026-11-15). After one, new motion
+  // words from the latest findings, as the agent and Claude arms did.
+  const blind = history.filter((h) => h.approach === 'same').length;
+  const rewritesAll = history.filter((h) => h.approach === 'rewrite_motion').length;
+  const fresh = blind < 1 ? 'same' : rewritesAll < 3 ? 'rewrite_motion' : 'same';
+  if (!same.length) return motion ?? fresh;
+  if (motion && !used.has('suggestion')) return 'suggestion';
+  if (same.length + 1 < limit) return rewrites < 2 ? 'rewrite_motion' : fresh;
+  const ladder = [rewrites < 2 ? 'rewrite_motion' : null, seg.endFrameUrl ? 'drop_end_frame' : null, 'redraw_frame'].filter(Boolean) as string[];
   return ladder.find((a) => !used.has(a)) ?? null;
 }
 
@@ -179,13 +227,93 @@ function costOf(fault: Fault, approach: string): number {
   const seg = fault.seg;
   const kind = { copied: Boolean(seg.sceneUrl), needsEndFrame: seg.needsEndFrame && approach !== 'drop_end_frame' };
   if (fault.stage === 'frame') return estimateFrameRedraw(approach === 'zoom_out' ? false : seg.needsEndFrame, prices, Boolean(seg.sceneUrl));
-  return estimateRegen(approach === 'redraw_frame' ? 'frame_and_video' : 'video_only', seg.genLength as GenLength, prices, kind);
+  return estimateRegen(approach === 'redraw_frame' || approach === 'rewrite_frame' ? 'frame_and_video' : 'video_only', seg.genLength as GenLength, prices, kind);
 }
 
 /** The video model this shot's takes are made with: the last one the auto-fix switched it to, else the run's. */
 function providerOf(segJobs: Job[], runProvider: string | null): string | null {
   const last = [...segJobs].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).find((j) => typeof j.payload?.videoProvider === 'string');
   return (last?.payload.videoProvider as string | undefined) ?? runProvider;
+}
+
+/** Account errors: the fallback model cannot take a job now (limit reached, key out of credits, no account). */
+const SPENT = /No eligible|limit reached|Usage limit|out of credits|spending-limit|40[13]|503|account is resting|can be used/i;
+
+/** Did the fallback model's last job, in any run in the last 6 hours, fail on its accounts? */
+async function fallbackSpent(fallback: string): Promise<boolean> {
+  if (!fallback) return false;
+  const recent = await db
+    .select({ status: jobs.status, error: jobs.error, payload: jobs.payload, at: jobs.createdAt })
+    .from(jobs)
+    .where(and(eq(jobs.kind, 'regenerate_segment'), gt(jobs.createdAt, new Date(Date.now() - 6 * 3_600_000))));
+  const last = recent.filter((j) => j.payload?.videoProvider === fallback && (j.status === 'done' || j.status === 'failed')).sort((a, b) => b.at.getTime() - a.at.getTime())[0];
+  return Boolean(last && last.status === 'failed' && SPENT.test(last.error ?? ''));
+}
+
+/** The owner's product facts for a run's checks and rewrites. */
+async function factsOf(runId: string): Promise<string | null> {
+  const [p] = await db.select({ facts: socialProjects.productFacts }).from(socialProjects).where(eq(socialProjects.runId, runId));
+  return p?.facts?.trim() || null;
+}
+
+/**
+ * New words for the frame(s) the check marked wrong, from its findings
+ * (lib/social/fixRewrite.ts): the start frame's picture and/or the end
+ * frame's, each only when its own frame has findings.
+ */
+async function rewriteFrames(seg: Seg): Promise<void> {
+  const issues = (seg.frameQc?.issues ?? []).filter((i) => i.severity === 'severe' || STRICT_FRAME_KINDS.has(i.kind));
+  if (!issues.length) return;
+  const facts = await factsOf(seg.runId);
+  const patch: Partial<Seg> = {};
+  const start = issues.filter((i) => i.frame !== 'end').map((i) => i.note);
+  const end = issues.filter((i) => i.frame === 'end').map((i) => i.note);
+  const picture = seg.frameSubject || seg.framePrompt;
+  if (start.length && picture) {
+    const r = await rewriteFrameText({ text: picture, findings: start, facts, referenceUrl: seg.sceneUrl, drawnUrl: seg.frameUrl, photos: seg.refUrls ?? [] });
+    patch.frameSubject = r.text;
+    console.log(`[auto-fix] shot ${seg.index + 1}: picture rewritten — ${r.changed}`);
+  }
+  if (end.length && seg.needsEndFrame) {
+    const r = await rewriteFrameText({ text: seg.endFramePrompt || picture, findings: end, facts, referenceUrl: seg.sceneEndUrl, drawnUrl: seg.endFrameUrl, photos: seg.refUrls ?? [] });
+    patch.endFramePrompt = r.text;
+    console.log(`[auto-fix] shot ${seg.index + 1}: end picture rewritten — ${r.changed}`);
+  }
+  if (Object.keys(patch).length) await db.update(segments).set(patch).where(eq(segments.id, seg.id));
+}
+
+/** New motion words from the clip check's findings and its measured numbers. */
+async function rewriteMotion(seg: Seg, refusal?: string): Promise<void> {
+  const text = seg.animationSubject || seg.animationPrompt;
+  if (refusal && text) {
+    const r = await rewriteMotionText({
+      text,
+      findings: [
+        `The video model refused these words before making anything: "${refusal.slice(0, 200)}". Describe the same motion without any person's, player's or team's name, without quoting the lettering or numbers on the garment, and without words that suggest a famous or real person.`,
+      ],
+    });
+    await db.update(segments).set({ animationSubject: r.text }).where(eq(segments.id, seg.id));
+    console.log(`[auto-fix] shot ${seg.index + 1}: motion rewritten after a refusal — ${r.changed}`);
+    return;
+  }
+  const issues = (seg.qc?.issues ?? []).filter((i) => i.severity === 'severe' || STRICT_CLIP_KINDS.has(i.kind));
+  if (!issues.length || !text) return;
+  const m = seg.qc?.measure;
+  const measured = m ? `motion amount ×${m.amount ?? '?'} of the reference, timing off ${m.timingS ?? '?'} s, drift ${m.drift ?? '?'}, ${m.jumps.length} jumps${m.tailRef != null ? `, still moving at the end: ours ${m.tailOurs} vs reference ${m.tailRef}` : ''}` : null;
+  // What the check saw, not only its words: the frame rewrite looks at the pictures and fixed
+  // the sleeveless shot first time; the motion rewrite read words only. And the texts that
+  // already failed on this shot, so a rewrite changes approach instead of rewording.
+  const referenceUrl = await qcReferenceFor(seg.runId).catch(() => null);
+  const pictures = seg.videoUrl ? await clipStrips({ clipUrl: seg.videoUrl, referenceUrl, startS: seg.startS, seconds: seg.endS - seg.startS }).catch(() => []) : [];
+  const tried: TriedMotion[] = (seg.videoHistory ?? [])
+    .filter((v) => v.motion)
+    .map((v) => {
+      const bad = (v.qc?.issues ?? []).filter((i) => i.severity === 'severe').map((i) => i.note);
+      return { text: v.motion!, outcome: bad.length ? bad.join('; ').slice(0, 300) : `${v.qc?.verdict ?? 'not checked'}` };
+    });
+  const r = await rewriteMotionText({ text, findings: issues.map((i) => i.note), measured, pictures, tried });
+  await db.update(segments).set({ animationSubject: r.text }).where(eq(segments.id, seg.id));
+  console.log(`[auto-fix] shot ${seg.index + 1}: motion rewritten — ${r.changed}`);
 }
 
 async function queueFix(fault: Fault, approach: string, attempt: number, provider: string | null, fallback: string): Promise<number> {
@@ -209,6 +337,8 @@ async function queueFix(fault: Fault, approach: string, attempt: number, provide
   if (approach === 'drop_end_frame') {
     await db.update(segments).set({ endFrameUrl: null, needsEndFrame: false }).where(eq(segments.id, seg.id));
   }
+  if (approach === 'rewrite' || approach === 'rewrite_frame') await rewriteFrames(seg).catch((err) => console.error(`[auto-fix] shot ${seg.index + 1}: rewrite failed, redrawing as is:`, err instanceof Error ? err.message : err));
+  if (approach === 'rewrite_motion') await rewriteMotion(seg, fault.signal === 'refused' ? fault.reason : undefined).catch((err) => console.error(`[auto-fix] shot ${seg.index + 1}: motion rewrite failed, regenerating as is:`, err instanceof Error ? err.message : err));
   const videoProvider = approach === 'switch_provider' ? fallback : provider;
   const res =
     fault.stage === 'frame'
@@ -222,7 +352,7 @@ async function queueFix(fault: Fault, approach: string, attempt: number, provide
         })
       : await enqueueRegenerate({
           segmentId: seg.id,
-          mode: approach === 'redraw_frame' ? 'frame_and_video' : 'video_only',
+          mode: approach === 'redraw_frame' || approach === 'rewrite_frame' ? 'frame_and_video' : 'video_only',
           note,
           autoFix,
           ...(videoProvider ? { videoProvider } : {}),
@@ -236,11 +366,21 @@ async function queueFix(fault: Fault, approach: string, attempt: number, provide
  * Searched once per vendor clip. Returns the stretch used, or null.
  */
 async function tryWindow(seg: Seg, referenceUrl: string, s: AutoFixSettings): Promise<string | null> {
-  const picks = await bestWindows(seg, referenceUrl, { speedMin: s.speedMin, speedMax: s.speedMax }, 3);
+  // A fault in the picture (a wrong number drawn late in the clip, a hand flying out)
+  // is not in the motion numbers: the stretch in use can move best and still be wrong.
+  // Then stretches that move about as well are tried too, and the picture check decides
+  // (Rays shot 1: the clip drew "25" from 1.75 s on; Claude used 3.4–4.3 s, free).
+  const red = clipRed(seg.qc, s.strict);
+  const picture = red.some((i) => !MEASURED_KINDS.has(i.kind) || i.kind === 'frame_jump');
+  const picks = await bestWindows(seg, referenceUrl, { speedMin: s.speedMin, speedMax: s.speedMax }, picture ? 5 : 3);
+  const cur = { fromS: seg.post?.fromS ?? 0, toS: seg.post?.toS ?? null };
   for (const p of picks) {
-    // Only a stretch that measures clearly better than the one in use, and clean.
-    if (p.score >= p.currentScore - 0.3) break;
     if (p.issues.some((i) => i.severity === 'severe' && i.kind !== 'other')) break;
+    if (picture) {
+      // About as good in motion, and other frames than the ones in use.
+      if (p.score > p.currentScore + 1.5) break;
+      if (Math.abs(p.fromS - cur.fromS) < 0.3 && (cur.toS == null || Math.abs(p.toS - cur.toS) < 0.3)) continue;
+    } else if (p.score >= p.currentScore - 0.3) break; // clearly better motion only
     const post = { ...(seg.post ?? {}), fromS: p.fromS, toS: p.toS };
     const { videoUrl } = await editClip(seg.id, post, false);
     // The picture check too: the stretch that moves best was once the one where Veo
@@ -267,10 +407,29 @@ async function tryWindow(seg: Seg, referenceUrl: string, s: AutoFixSettings): Pr
   return null;
 }
 
+/** Kinds the motion numbers (lib/social/clipMeasure.ts) can find; the rest only the picture check sees. */
+const MEASURED_KINDS = new Set(['timing_mismatch', 'camera_mismatch', 'motion_mismatch', 'frame_jump']);
+
 /** A take's faults as one number: lower is better. Unchecked takes rank last. */
 function takeScore(issues: { severity: string; kind: string }[] | null, strictKinds: Set<string>): number {
   if (!issues) return 1000;
   return issues.reduce((n, i) => n + (i.severity === 'severe' ? 10 : strictKinds.has(i.kind) ? 3 : 1), 0);
+}
+
+/** Takes after which a shot that has not improved stops (and keeps its best take). */
+const PLATEAU = 3;
+
+/**
+ * Are new takes still getting better? False once the last PLATEAU checked takes
+ * all score no better than the best take before them. The app arm spent takes
+ * 6–10 of the Rays shot 1 and 5–8 of shot 5 without beating take 3 (QC arena
+ * 2026-11-15); the agent and Claude arms stopped earlier and cut a stretch instead.
+ */
+function improving(seg: Seg): boolean {
+  // Newest first (lib/social/clipHistory.ts).
+  const scores = [seg.qc, ...(seg.videoHistory ?? []).map((h) => h.qc)].filter((q) => q && !q.error).map((q) => takeScore(q!.issues, STRICT_CLIP_KINDS));
+  if (scores.length < PLATEAU + 1) return true;
+  return Math.min(...scores.slice(0, PLATEAU)) < Math.min(...scores.slice(PLATEAU));
 }
 
 const playable = (url: string | null | undefined) => {
@@ -402,6 +561,7 @@ async function deliver(runId: string, segs: Seg[], rounds: QcRounds | null, spen
   const key = clipsKey(segs);
   const ex = rounds?.export;
   const note = (rounds?.bestTakes ?? []).filter((b) => segs.some((g) => g.id === b.segmentId)).map((b) => `shot ${b.shot} kept its best of ${b.of} takes (${b.note.slice(0, 160)})`);
+  if (rounds?.agentReview?.note) note.push(`QC agent: ${rounds.agentReview.note.slice(0, 400)}`);
   if (ex?.key === key && ex.state === 'checked') return;
   if (ex?.key === key && ex.state === 'rendering' && ex.jobId) {
     const [job] = await db.select().from(jobs).where(eq(jobs.id, ex.jobId));
@@ -430,7 +590,15 @@ async function deliver(runId: string, segs: Seg[], rounds: QcRounds | null, spen
       return;
     }
     const left = [...note, ...res.issues.map((i) => i.note)];
-    await setState(runId, next, { state: 'delivered', note: left.length ? `still off: ${left.join(' · ')}` : null, spent }, runName);
+    // What this video teaches the next one (lib/social/lessons.ts): into the template's shot notes.
+    const { learnFromRun } = await import('../social/lessons');
+    const lessons = await learnFromRun(runId).catch((err) => {
+      console.error(`[auto-fix] ${runName}: lessons failed:`, err instanceof Error ? err.message : err);
+      return null;
+    });
+    const learned = lessons?.shots.length ? `${lessons.shots.length} lesson${lessons.shots.length === 1 ? '' : 's'} saved${lessons.templateId ? ' to the template' : ''}` : null;
+    const parts = [left.length ? `still off: ${left.join(' · ')}` : null, learned].filter(Boolean);
+    await setState(runId, next, { state: 'delivered', note: parts.length ? parts.join(' — ') : null, spent }, runName);
     return;
   }
   // An export already made (or on its way) from these very clips — one the user asked for — is the one checked.
@@ -452,6 +620,8 @@ async function sweep(runId: string, dry: boolean, depth = 0): Promise<{ stage: S
   const run = loaded.run;
   let segs = loaded.segs;
   if (!run) return none;
+  // A QC arena's shared start stays as drawn: it is copied, never fixed. Every arm runs the auto-fix.
+  if (run.qcRounds?.arena?.arm === 'base' || run.qcRounds?.arena?.autoFix === false) return none;
   const stage: Stage | null = run.status === 'awaiting_frame_review' ? 'frame' : run.status === 'ready' ? 'clip' : null;
   if (!stage || (stage === 'frame' && !s.frames) || (stage === 'clip' && !s.clips)) return { ...none, stage };
   const autopilot = s.autopilot && !dry;
@@ -464,6 +634,16 @@ async function sweep(runId: string, dry: boolean, depth = 0): Promise<{ stage: S
   }
 
   let rounds = run.qcRounds ?? null;
+  // The QC agent is reviewing this stage (autopilot: the frames before the clips, the clips
+  // before export): its own fixes, left alone.
+  const review = stage === 'frame' ? rounds?.agentFrameReview : rounds?.agentReview;
+  if (review?.state === 'working' && Date.now() - new Date(review.startedAt).getTime() < 3 * 3_600_000) return { stage, plan: [], waiting: true };
+  // It finished the frames: its judgment stands (it saw what the checks flagged) — make the clips.
+  if (autopilot && stage === 'frame' && review?.state === 'done') {
+    await setState(runId, rounds, { state: 'working', note: `the QC agent reviewed the frames — making the clips${review.note ? ` (${review.note.slice(0, 300)})` : ''}`, spent: +segJobs.filter((j) => autoOf(j)).reduce((n, j) => n + charged(j), 0).toFixed(2) }, run.name);
+    await db.update(runs).set({ status: 'approved', updatedAt: new Date() }).where(and(eq(runs.id, runId), eq(runs.status, 'awaiting_frame_review')));
+    return { stage, plan: [], waiting: false };
+  }
   let spent = segJobs.filter((j) => autoOf(j)).reduce((n, j) => n + charged(j), 0);
   const keep = new Set(rounds?.keep ?? []);
 
@@ -536,12 +716,28 @@ async function sweep(runId: string, dry: boolean, depth = 0): Promise<{ stage: S
   if (!faults.length) {
     if (dry) return { stage, plan: [], waiting: false };
     if (autopilot && stage === 'frame') {
+      // Before any clip is paid for, once: the QC agent's look at the frames. Not in a QC
+      // arena; a review that failed or went stale lets the frames through as they pass.
+      if (s.agentFrameReview && !run.qcRounds?.arena && (!review || review.state === 'working')) {
+        const { startAgentReview } = await import('../social/qcReview');
+        await setState(runId, rounds, { state: 'working', note: 'every frame passed the checks — the QC agent is reviewing the frames before the clips are made', spent: +spent.toFixed(2) }, run.name);
+        await startAgentReview(runId, s.agentFrameGens, (id) => autoFixRun(id), 'frame');
+        return { stage, plan: [], waiting: true };
+      }
       await setState(runId, rounds, { state: 'working', note: 'every frame passed — making the clips', spent: +spent.toFixed(2) }, run.name);
       // As POST /api/runs/:id/approve does: the worker resumes the run and makes the clips.
       await db.update(runs).set({ status: 'approved', updatedAt: new Date() }).where(and(eq(runs.id, runId), eq(runs.status, 'awaiting_frame_review')));
       return { stage, plan: [], waiting: false };
     }
     if (autopilot && stage === 'clip') {
+      // Before export, once: the QC agent's look (lib/social/qcReview.ts). Not in a QC
+      // arena, whose arms are compared without it; not when it already ran (or died).
+      if (s.agentReview && !run.qcRounds?.arena && (!review || review.state === 'working')) {
+        const { startAgentReview } = await import('../social/qcReview');
+        await setState(runId, rounds, { state: 'working', note: 'every shot passed the checks — the QC agent is reviewing the clips before export', spent: +spent.toFixed(2) }, run.name);
+        await startAgentReview(runId, s.agentGens, (id) => autoFixRun(id));
+        return { stage, plan: [], waiting: true };
+      }
       await deliver(runId, segs, rounds, +spent.toFixed(2), run.name, run.speed ?? 1);
       return { stage, plan: [], waiting: false };
     }
@@ -549,12 +745,27 @@ async function sweep(runId: string, dry: boolean, depth = 0): Promise<{ stage: S
     return { stage, plan: [], waiting: false };
   }
 
+  const fallbackDead = await fallbackSpent(s.fallbackVideo.trim());
   const stopped: string[] = [];
   const stoppedFaults: Fault[] = [];
   const plan: AutoFixPlan[] = [];
   let queued = 0;
+  const waiting: string[] = [];
+  let waitUntil = Infinity;
   for (const fault of faults) {
-    const mine = segJobs.filter((j) => j.segmentId === fault.seg.id && j.status !== 'cancelled');
+    const all = segJobs.filter((j) => j.segmentId === fault.seg.id && j.status !== 'cancelled');
+    // A take that never reached the vendor (every account busy or resting) is not a try.
+    const mine = all.filter((j) => !notSentJob(j));
+    // Accounts busy: wait for them rather than queue again at once (each would fail the same second).
+    const last = [...all].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+    if (!dry && last && notSentJob(last)) {
+      const until = (last.finishedAt ?? last.createdAt).getTime() + busyWaitMs(last.error);
+      if (Date.now() < until) {
+        waiting.push(`shot ${fault.seg.index + 1}`);
+        waitUntil = Math.min(waitUntil, until);
+        continue;
+      }
+    }
     const ofStage = mine.filter((j) => Boolean(j.payload?.frameOnly) === (fault.stage === 'frame'));
     const attempt = ofStage.length + 2; // the first generation was try 1
     const shot = `shot ${fault.seg.index + 1}`;
@@ -569,13 +780,19 @@ async function sweep(runId: string, dry: boolean, depth = 0): Promise<{ stage: S
       stop(fault.reason);
       continue;
     }
-    if (attempt > s.maxTries) {
-      stop(`${s.maxTries} tries used (${fault.reason.slice(0, 120)})`);
+    // In a QC arena the limit is the arena's: generations after the first, per shot (also enforced in enqueueRegenerate).
+    const maxTries = run.qcRounds?.arena ? run.qcRounds.arena.maxGens + 1 : s.maxTries;
+    if (attempt > maxTries) {
+      stop(`${maxTries} tries used (${fault.reason.slice(0, 120)})`);
+      continue;
+    }
+    if (fault.stage === 'clip' && !improving(fault.seg)) {
+      stop(`the last ${PLATEAU} takes were no better than an earlier one (${fault.reason.slice(0, 120)})`);
       continue;
     }
     const history = ofStage.map(autoOf).filter((a): a is AutoFixAttempt => Boolean(a));
     const provider = providerOf(mine, run.videoProvider);
-    const approach = approachFor(fault, history, s, provider);
+    const approach = approachFor(fault, history, s, provider, fallbackDead);
     if (!approach) {
       stop(`the same fault keeps coming back and every approach was tried (${fault.reason.slice(0, 120)})`);
       continue;
@@ -622,6 +839,12 @@ async function sweep(runId: string, dry: boolean, depth = 0): Promise<{ stage: S
     }
   }
 
+  if (waiting.length) {
+    sweepLater(runId, waitUntil);
+    const note = [`${waiting.join(', ')}: waiting for a free account`, ...stopped].join(' · ');
+    await setState(runId, rounds, { state: 'working', note, spent: +spent.toFixed(2) }, run.name);
+    return { stage, plan, waiting: true };
+  }
   if (queued) await setState(runId, rounds, { state: 'working', note: stopped.length ? stopped.join(' · ') : null, spent: +spent.toFixed(2) }, run.name);
   else await setState(runId, rounds, { state: 'stopped', note: stopped.join(' · '), spent: +spent.toFixed(2) }, run.name);
   return { stage, plan, waiting: false };

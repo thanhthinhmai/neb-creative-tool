@@ -29,7 +29,7 @@
     "/api/settings/general": {
       "get": {
         "summary": "List the general settings",
-        "description": "Returns every choice of Settings › General (IMAGE_PROVIDER, VIDEO_PROVIDER, TTS_PROVIDER, CLAUDE_BACKEND, SOCIAL_PIPELINE) with its options, the value in force and where it comes from. Precedence: a value a script put into the process environment that differs from .env.local (\"runtime\") wins; else the value chosen on the page (\"here\", stored in app-settings.json next to the browser profiles folder) when it is one of the options; else the environment / .env.local (\"env\"); else the built-in default (\"default\": MEDIA_PROVIDERS or \"mock\" for the three media settings, \"auto\" for CLAUDE_BACKEND, \"prompt\" for SOCIAL_PIPELINE). Read-only. Owner only.",
+        "description": "Returns every choice of Settings › General (IMAGE_PROVIDER, VIDEO_PROVIDER, TTS_PROVIDER, CLAUDE_BACKEND, CLAUDE_MODEL, CHAT_MODEL, SOCIAL_PIPELINE) with its options, the value in force and where it comes from. Precedence: a value a script put into the process environment that differs from .env.local (\"runtime\") wins; else the value chosen on the page (\"here\", stored in app-settings.json next to the browser profiles folder) when it is one of the options; else the environment / .env.local (\"env\"); else the built-in default (\"default\": MEDIA_PROVIDERS or \"mock\" for the three media settings, \"auto\" for CLAUDE_BACKEND, \"claude-opus-5-5\" for CLAUDE_MODEL (the model of the planner, Social analysis, prompt fixes and every QC check; the environment variable QC_MODEL can give QC its own) and CHAT_MODEL (the model new AI Copywriter chats start on and the Edit video chat uses when a request names none), \"prompt\" for SOCIAL_PIPELINE). Read-only. Owner only.",
         "operationId": "Settings_getGeneral",
         "tags": [
           "Settings"
@@ -765,6 +765,8 @@
             "VIDEO_PROVIDER",
             "TTS_PROVIDER",
             "CLAUDE_BACKEND",
+            "CLAUDE_MODEL",
+            "CHAT_MODEL",
             "SOCIAL_PIPELINE"
           ]
         },
@@ -780,7 +782,7 @@
         },
         "options": {
           "type": "array",
-          "description": "The values that can be chosen. IMAGE_PROVIDER: flow, codex, chatgpt, openai, fal, mock. VIDEO_PROVIDER: flow, grok, fal, mock. TTS_PROVIDER: elevenlabs, mock. CLAUDE_BACKEND: auto, claude-code, api. SOCIAL_PIPELINE: prompt, copy.",
+          "description": "The values that can be chosen. IMAGE_PROVIDER: flow, codex, chatgpt, openai, fal, mock. VIDEO_PROVIDER: flow, grok, fal, mock. TTS_PROVIDER: elevenlabs, mock. CLAUDE_BACKEND: auto, claude-code, api. CLAUDE_MODEL and CHAT_MODEL: claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5. SOCIAL_PIPELINE: prompt, copy.",
           "items": {
             "$ref": "#/components/schemas/SettingsGeneralOptionDto"
           }
@@ -840,6 +842,8 @@
             "VIDEO_PROVIDER",
             "TTS_PROVIDER",
             "CLAUDE_BACKEND",
+            "CLAUDE_MODEL",
+            "CHAT_MODEL",
             "SOCIAL_PIPELINE"
           ]
         },

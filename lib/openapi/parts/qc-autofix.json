@@ -390,7 +390,11 @@
         "strict",
         "freeFixes",
         "fallbackVideo",
-        "bestTake"
+        "bestTake",
+        "agentReview",
+        "agentGens",
+        "agentFrameReview",
+        "agentFrameGens"
       ],
       "properties": {
         "enabled": {
@@ -492,6 +496,26 @@
         "bestTake": {
           "type": "boolean",
           "description": "Autopilot: a shot out of tries or budget keeps its best take (fewest findings) and the run goes on instead of stopping. Default true."
+        },
+        "agentReview": {
+          "type": "boolean",
+          "description": "Autopilot: before export, the QC agent (Claude plan) reviews every clip against the reference once and fixes what a viewer would see; then the app exports. Not in QC arena runs. Default true."
+        },
+        "agentGens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10,
+          "description": "Generations the QC agent may spend per shot in that review, besides free cuts and earlier takes. Default 3."
+        },
+        "agentFrameReview": {
+          "type": "boolean",
+          "description": "Autopilot: before the clips are made, the QC agent (Claude plan) reviews every frame against the reference and the photos once and redraws what is wrong; then the app approves the frames. Not in QC arena runs. Default true."
+        },
+        "agentFrameGens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10,
+          "description": "Redraws the QC agent may spend per shot in that frame review. Default 2."
         }
       }
     },
@@ -558,6 +582,22 @@
         },
         "bestTake": {
           "type": "boolean"
+        },
+        "agentReview": {
+          "type": "boolean"
+        },
+        "agentGens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "agentFrameReview": {
+          "type": "boolean"
+        },
+        "agentFrameGens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
         }
       }
     },
@@ -921,6 +961,132 @@
             },
             "error": {
               "type": "string"
+            }
+          }
+        },
+        "agentReview": {
+          "type": "object",
+          "nullable": true,
+          "description": "Autopilot: the QC agent review before export.",
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "working",
+                "done",
+                "failed"
+              ]
+            },
+            "startedAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "finishedAt": {
+              "type": "string",
+              "format": "date-time",
+              "nullable": true
+            },
+            "note": {
+              "type": "string",
+              "nullable": true,
+              "description": "What the agent changed and what is still off."
+            },
+            "gens": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "integer"
+              },
+              "description": "Generations it spent, by shot number."
+            }
+          }
+        },
+        "agentFrameReview": {
+          "type": "object",
+          "nullable": true,
+          "description": "Autopilot: the QC agent review of the frames, before the clips are made.",
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "working",
+                "done",
+                "failed"
+              ]
+            },
+            "startedAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "finishedAt": {
+              "type": "string",
+              "format": "date-time",
+              "nullable": true
+            },
+            "note": {
+              "type": "string",
+              "nullable": true,
+              "description": "What the agent changed and what is still off."
+            },
+            "gens": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "integer"
+              },
+              "description": "Generations it spent, by shot number."
+            }
+          }
+        },
+        "lessons": {
+          "type": "object",
+          "nullable": true,
+          "description": "What this run taught the next one, written once it was delivered (lib/social/lessons.ts). Shot lessons go into the template's shot QC notes.",
+          "properties": {
+            "at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "shots": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "shot": {
+                    "type": "integer"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "avoid",
+                      "check"
+                    ],
+                    "description": "avoid = what the instructions must state from the start; check = what the app check missed."
+                  },
+                  "stage": {
+                    "type": "string",
+                    "enum": [
+                      "frame",
+                      "clip"
+                    ]
+                  },
+                  "note": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "general": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "About the image or video model itself, logged to qc-lessons.jsonl."
+            },
+            "report": {
+              "type": "string"
+            },
+            "templateId": {
+              "type": "string",
+              "nullable": true
             }
           }
         }

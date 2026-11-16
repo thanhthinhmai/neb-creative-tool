@@ -6,13 +6,14 @@
  * agent → tools → db → `pg` → node:dns — into the browser bundle, which
  * TypeScript is perfectly happy with and the bundler is not.
  *
- * Sonnet is the default: it writes copy as well as Opus for this work, and on
- * the Claude plan every turn counts against the same windows the video
- * pipeline uses — Opus would eat the weekly Opus window.
+ * Opus 5.5 is the default everywhere. Settings › General chooses the model
+ * for new chats (CHAT_MODEL) and for the video pipeline (CLAUDE_MODEL); on the
+ * Claude plan, Opus turns count against the weekly Opus window — pick Sonnet
+ * there to spare it.
  */
 export const FLO_MODELS = [
-  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', context: '1M' },
   { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', context: '1M' },
+  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', context: '1M' },
   { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', context: '200K' },
 ] as const;
 
@@ -25,11 +26,11 @@ const LEGACY: Record<string, string> = {
   'claude-haiku-4-5': 'claude-haiku-5-5',
 };
 
-/** A model id this app sends: today's list, or an older id mapped onto it; else the default. */
-export function normaliseModel(id: unknown): string {
+/** A model id this app sends: today's list, or an older id mapped onto it; else `fallback` (the default). */
+export function normaliseModel(id: unknown, fallback: string = DEFAULT_MODEL): string {
   const s = String(id ?? '');
   if (FLO_MODELS.some((m) => m.id === s)) return s;
-  return LEGACY[s] ?? DEFAULT_MODEL;
+  return LEGACY[s] ?? (FLO_MODELS.some((m) => m.id === fallback) ? fallback : DEFAULT_MODEL);
 }
 
 export function isSupportedModel(id: string): boolean {

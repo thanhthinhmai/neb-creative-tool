@@ -3,6 +3,7 @@ import { db } from '@/lib/db';
 import { currentBrand } from '@/lib/db/brand';
 import { conversations, chatMessages } from '@/lib/db/schema';
 import { runFlo, titleFrom, normaliseModel } from '@/lib/flo/agent';
+import { chatModel } from '@/lib/anthropic';
 import { extractSkill, getSkill } from '@/lib/flo/skills';
 import { buildHistory, buildTranscript } from '@/lib/flo/history';
 import { endTurn, startTurn } from '@/lib/flo/running';
@@ -43,7 +44,7 @@ async function postHandler(req: Request) {
     : undefined;
   if (conversation && conversation.brandId !== brand.id) return json({ error: 'not found' }, 404);
 
-  const wantedModel = normaliseModel(body?.model);
+  const wantedModel = normaliseModel(body?.model, chatModel());
   const isNew = !conversation;
   if (!conversation) {
     [conversation] = await db.insert(conversations).values({ brandId: brand.id, model: wantedModel, title: titleFrom(rawText) }).returning();

@@ -4,6 +4,7 @@ import { currentBrand } from '@/lib/db/brand';
 import { chatMessages, conversations } from '@/lib/db/schema';
 import { editInBrand } from '@/lib/api/guard';
 import { runFlo, normaliseModel } from '@/lib/flo/agent';
+import { chatModel } from '@/lib/anthropic';
 import { buildHistory, buildTranscript } from '@/lib/flo/history';
 import { endTurn, startTurn } from '@/lib/flo/running';
 import { videoEditKit } from '@/lib/videoEdit/agent';
@@ -32,7 +33,7 @@ async function postHandler(req: Request, ctx: { params: Promise<{ id: string }> 
   const body = await req.json().catch(() => null);
   const text = String(body?.message ?? '').trim();
   if (!text) return json({ error: 'message is required' }, 400);
-  const model = normaliseModel(body?.model);
+  const model = normaliseModel(body?.model, chatModel());
   const conversationId = edit.conversationId;
 
   const [userRow] = await db.insert(chatMessages).values({ conversationId, role: 'user', content: [{ type: 'text', text }] }).returning({ id: chatMessages.id });

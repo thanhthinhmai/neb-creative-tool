@@ -1,5 +1,8 @@
+'use client';
+
+import { useState } from 'react';
 import { FRAME_QC_LABEL, QC_LABEL, type ClipQc, type FrameQc, type PromptSuggestion } from '@/lib/social/clipQcTypes';
-import { buttonClass } from '@/components/ui';
+import { buttonClass, Textarea } from '@/components/ui';
 
 /**
  * What the automatic checks found (lib/social/clipQc.ts), with the fixes as
@@ -22,15 +25,22 @@ export function FrameQcNote(props: {
   onRedraw?: () => void;
   onEditSuggestion?: () => void;
   onApplySuggestion?: () => void;
+  /** Offers "Report a problem the check missed" for this shot (lib/social/qcMisses.ts). */
+  segmentId?: string;
+  onReported?: () => void;
   className?: string;
 }) {
   const { qc } = props;
   if (!qc) return null;
+  const report = props.segmentId ? <ReportMiss segmentId={props.segmentId} stage="frame" busy={props.busy} onDone={props.onReported} /> : null;
   if (qc.verdict === 'pass' && !qc.error) {
     return (
-      <p className={`text-caption text-success ${props.className ?? ''}`}>
-        ✓ Frame checked: matches the reference and the product{qc.fixNote ? ` — ${qc.fixNote}` : ''}
-      </p>
+      <div className={props.className}>
+        <p className="text-caption text-success">
+          ✓ Frame checked: matches the reference and the product{qc.fixNote ? ` — ${qc.fixNote}` : ''}
+        </p>
+        {report}
+      </div>
     );
   }
   // Which fix fits each frame. Zoom out only makes the product smaller, and it
@@ -112,6 +122,7 @@ export function FrameQcNote(props: {
         />
       )}
       <p className="mt-2 text-caption opacity-80">Nothing is redrawn until you choose a fix.</p>
+      {report}
     </div>
   );
 }
@@ -121,12 +132,21 @@ export function QcNote(props: {
   busy?: boolean;
   onRegenerate?: () => void;
   onApplySuggestion?: () => void;
+  /** Offers "Report a problem the check missed" for this shot (lib/social/qcMisses.ts). */
+  segmentId?: string;
+  onReported?: () => void;
   className?: string;
 }) {
   const { qc } = props;
   if (!qc) return null;
+  const report = props.segmentId ? <ReportMiss segmentId={props.segmentId} stage="clip" busy={props.busy} onDone={props.onReported} /> : null;
   if (qc.verdict === 'pass' && !qc.error) {
-    return <p className={`text-caption text-success ${props.className ?? ''}`}>✓ Clip checked: no problems found</p>;
+    return (
+      <div className={props.className}>
+        <p className="text-caption text-success">✓ Clip checked: no problems found</p>
+        {report}
+      </div>
+    );
   }
   return (
     <div className={`break-words rounded-control border px-3 py-2 text-secondary ${tone(qc.verdict)} ${props.className ?? ''}`}>
@@ -153,6 +173,69 @@ export function QcNote(props: {
           <span className="text-caption opacity-80">Nothing is regenerated until you press it.</span>
         </div>
       )}
+      {report}
+    </div>
+  );
+}
+
+/**
+ * A problem the user sees that the check passed: saved for every later check
+ * of this shot (and the template's next clones), then the check runs again on
+ * what the shot has now. Free: nothing is redrawn or regenerated.
+ */
+function ReportMiss(props: { segmentId: string; stage: 'frame' | 'clip'; busy?: boolean; onDone?: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState('');
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState(false);
+  const send = async () => {
+    setSending(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/segments/${props.segmentId}/generate`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'report_miss', stage: props.stage, note }),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(body?.error ?? `HTTP ${res.status}`);
+      setDone(true);
+      setOpen(false);
+      setNote('');
+      props.onDone?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSending(false);
+    }
+  };
+  if (!open) {
+    return (
+      <p className="mt-1.5 text-caption">
+        {done && <span className="mr-2 text-success">✓ Saved — checked again with it.</span>}
+        <button type="button" className="underline opacity-80 hover:opacity-100" disabled={props.busy} onClick={() => setOpen(true)}>
+          Report a problem the check missed
+        </button>
+      </p>
+    );
+  }
+  return (
+    <div className="mt-2 rounded-control border border-line bg-white/70 px-3 py-2 text-secondary text-ink">
+      <p className="font-medium">What is wrong in this {props.stage === 'frame' ? 'frame' : 'clip'}?</p>
+      <p className="mt-0.5 text-caption opacity-80">
+        Where and when, in a few words (“the 34 on the back turns plain at ~1.2s”). Every later check of this shot looks for it first — on a template run, the next clones too. Then this {props.stage} is checked again. Free.
+      </p>
+      <Textarea className="mt-2" rows={2} maxLength={400} value={note} onChange={(e) => setNote(e.target.value)} disabled={sending} />
+      {error && <p className="mt-1 text-danger">{error}</p>}
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button type="button" className={button} disabled={sending || note.trim().length < 3} onClick={() => void send()}>
+          {sending ? 'Checking again…' : 'Save and check again'}
+        </button>
+        <button type="button" className={button} disabled={sending} onClick={() => setOpen(false)}>
+          Cancel
+        </button>
+      </div>
     </div>
   );
 }

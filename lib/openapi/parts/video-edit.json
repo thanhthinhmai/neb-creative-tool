@@ -797,7 +797,7 @@
         },
         "model": {
           "type": "string",
-          "description": "A Claude model id (the AI Copywriter's list); its default otherwise."
+          "description": "A Claude model id (the AI Copywriter's list); otherwise Settings › General › Claude model · chats (CHAT_MODEL, default claude-opus-5-5)."
         }
       }
     },

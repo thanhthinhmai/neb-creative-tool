@@ -3,6 +3,7 @@ import { keepShot } from '@/lib/queue/autoFix';
 import { cropInFrame, editClip, enqueueRegenerate, recheckClip, replaceSegmentVideo, restoreClip, restoreFrames, stillFromFrame } from '@/lib/queue/editorOps';
 import { InsufficientCredits } from '@/lib/db/credits';
 import { recheckFrames } from '@/lib/social/clipQc';
+import { recordMiss } from '@/lib/social/qcMisses';
 import { REGEN_MODES, type RegenMode } from '@/lib/domain/pricing';
 import { isUuid, notFound, segmentInBrand } from '@/lib/api/guard';
 import { withIdempotency } from '@/lib/api/idempotency';
@@ -11,11 +12,11 @@ const VALID = new Set<RegenMode>(REGEN_MODES.map((m) => m.mode));
 
 const ACTIONS = new Set([
   'regenerate', 'replace', 'still', 'redraw_frame', 'zoom_out', 'restore_frames', 'recheck_frames',
-  'crop_in', 'preview_clip', 'edit_clip', 'restore_clip', 'recheck_clip', 'continue',
+  'crop_in', 'preview_clip', 'edit_clip', 'restore_clip', 'recheck_clip', 'continue', 'report_miss',
 ]);
 
 /** The actions that call Claude: a failure they do not name is the vendor's (502). */
-const VENDOR_ACTIONS = new Set(['recheck_frames', 'recheck_clip']);
+const VENDOR_ACTIONS = new Set(['recheck_frames', 'recheck_clip', 'report_miss']);
 
 /**
  * What lib/queue/editorOps.ts and lib/social/clipQc.ts throw, by the start of
@@ -38,6 +39,9 @@ const KNOWN: Array<[string, number]> = [
   ['This clip was made before the original was kept', 409],
   ['The frame check did not find this frame too far', 409],
   ['Clip belongs to a different run', 400],
+  ['Describe what is wrong', 400],
+  ['Out of tries', 409],
+  ['This run is a QC test', 400],
   ['The stretch kept must be at least', 400],
 ];
 
@@ -128,6 +132,16 @@ async function postHandler(req: Request, ctx: { params: Promise<{ id: string }> 
     if (action === 'recheck_clip') {
       // The clip check again, on the clip the shot has now. Claude only.
       await recheckClip(id);
+      return NextResponse.json({ ok: true, credits: 0 });
+    }
+
+    if (action === 'report_miss') {
+      // A problem the user saw that the check passed: kept for every later check of
+      // this shot (and the template's next clones), then the check runs again. Claude only.
+      const stage = body?.stage === 'frame' ? 'frame' : 'clip';
+      await recordMiss(id, stage, String(body?.note ?? ''));
+      if (stage === 'clip') await recheckClip(id);
+      else await recheckFrames(id);
       return NextResponse.json({ ok: true, credits: 0 });
     }
 

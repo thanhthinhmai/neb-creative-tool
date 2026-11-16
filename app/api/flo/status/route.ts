@@ -4,6 +4,7 @@ import { db } from '@/lib/db';
 import { currentBrand } from '@/lib/db/brand';
 import { documents, runs } from '@/lib/db/schema';
 import { floBackend, NO_CREDENTIALS_MESSAGE } from '@/lib/flo/agent';
+import { chatModel } from '@/lib/anthropic';
 
 /**
  * Before anyone types: can the AI Copywriter answer (and on which Claude), and
@@ -33,5 +34,7 @@ export async function GET() {
     ready: Boolean(backend),
     message: backend ? null : NO_CREDENTIALS_MESSAGE,
     context: { brief, documents: docs, projects },
+    /** The model a new chat starts on (Settings › General › Claude model · chats). */
+    defaultModel: chatModel(),
   });
 }

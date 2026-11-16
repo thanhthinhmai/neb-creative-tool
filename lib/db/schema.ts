@@ -348,7 +348,7 @@ export const conversations = pgTable(
       .notNull()
       .references(() => brands.id, { onDelete: 'cascade' }),
     title: text('title').notNull().default('New chat'),
-    model: text('model').notNull().default('claude-opus-5'),
+    model: text('model').notNull().default('claude-opus-5-5'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
