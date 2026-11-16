@@ -141,7 +141,10 @@ export async function clipsRound(runId: string, segs: Seg[]): Promise<QcRound> {
       for (const [n, f] of [0.05, 0.5, 0.95].entries()) parts.push(await grab(file, len * f, path.join(dir, `o${s.index}-${n}.jpg`)));
       const ok = parts.filter(Boolean);
       const out = path.join(dir, `s${s.index}.jpg`);
-      await ffmpeg([...ok.flatMap((p) => ['-i', p]), '-filter_complex', `${ok.map((_, i) => `[${i}:v]`).join('')}hstack=inputs=${ok.length}`, '-q:v', '4', out]);
+      // One height for all: a clip whose shape differs a little from the reference's
+      // (Grok's 720p against a 1080×1920 reference: 466 against 456 px) cannot be stacked otherwise.
+      const fit = ok.map((_, i) => `[${i}:v]scale=-2:456,setsar=1[v${i}]`).join(';');
+      await ffmpeg([...ok.flatMap((p) => ['-i', p]), '-filter_complex', `${fit};${ok.map((_, i) => `[v${i}]`).join('')}hstack=inputs=${ok.length}`, '-q:v', '4', out]);
       content.push(
         { type: 'text', text: `SHOT ${s.index + 1}${ref ? ' (reference middle, then ours: start, middle, end)' : ' (ours: start, middle, end)'}:` },
         { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: (await readFile(out)).toString('base64') } },
