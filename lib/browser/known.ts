@@ -52,6 +52,8 @@ interface Known {
    * offers Veo 3.1 at 4/6/8s where the others make 8s only (seen 2026-11-16).
    */
   videoLengths?: Record<string, number[]>;
+  /** Flow: "We noticed some unusual activity" refusals in a row (cleared by a job that gets through). */
+  flags?: { count: number; at: number } | null;
 }
 
 const file = () => path.join(path.dirname(profileDir('flow')), 'accounts.json');
@@ -223,6 +225,26 @@ export async function rememberVideoLengths(account: BrowserAccount, model: strin
     ...p,
     videoLengths: { ...(p?.videoLengths ?? {}), [model]: lengths },
   }));
+}
+
+/** A flag older than this starts the count again. */
+const FLAG_FORGET_MS = 6 * 60 * 60_000;
+
+/** One more "unusual activity" refusal for this account: returns how many in a row (1 after a quiet spell). */
+export async function rememberFlag(account: BrowserAccount): Promise<number> {
+  let count = 1;
+  await update(account, (p) => {
+    const prev = p?.flags;
+    count = prev && Date.now() - prev.at < FLAG_FORGET_MS ? prev.count + 1 : 1;
+    return { signedIn: p?.signedIn ?? true, email: p?.email ?? null, checkedAt: p?.checkedAt ?? Date.now(), ...p, flags: { count, at: Date.now() } };
+  });
+  return count;
+}
+
+/** A job got through: the refusals in a row are forgotten. Written only when there were some. */
+export async function clearFlags(account: BrowserAccount): Promise<void> {
+  if (!(await readAll())[account]?.flags) return;
+  await update(account, (p) => ({ signedIn: p?.signedIn ?? true, email: p?.email ?? null, checkedAt: p?.checkedAt ?? Date.now(), ...p, flags: null }));
 }
 
 /** Every account's record, read at once (for a plan made in sync code); the last good list when the file is mid-write. */

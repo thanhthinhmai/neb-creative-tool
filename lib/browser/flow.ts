@@ -3,12 +3,19 @@ import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { Locator, Page } from 'playwright-core';
-import { accountInfo, attach, backgroundTab, BrowserBusy, busyHere, exclusive, profileDir, type BrowserAccount } from './chrome';
-import { knownAccounts, knownAllSync, rememberAccount, rememberBlocked, rememberCredits, rememberVideoLengths } from './known';
+import { accountInfo, attach, backgroundTab, BrowserBusy, busyHere, closeChromeNow, exclusive, profileDir, type BrowserAccount } from './chrome';
+import { clearFlags, knownAccounts, knownAllSync, rememberAccount, rememberBlocked, rememberCredits, rememberFlag, rememberVideoLengths } from './known';
 import { clearNeedsLogin, health, markNeedsLogin, noteFailure, noteStart, noteSuccess, orderOrWait } from '../accounts/health';
 
-/** How long an account Flow flagged for unusual activity is left alone. */
-const FLAGGED_REST_MS = 24 * 60 * 60_000;
+/**
+ * How long an account Flow flagged for unusual activity ("We noticed some
+ * unusual activity") is left alone, by how many flags in a row: 5 minutes,
+ * then 10, then 30 each time after (the owner's rule, 2026-11-16 — Flow's own
+ * advice is to wait a few minutes, restart Chrome and not resend at once). A
+ * job that gets through starts the count again (known.ts clearFlags).
+ */
+const FLAGGED_REST_MIN = [5, 10, 30];
+const flaggedRestMs = (count: number) => FLAGGED_REST_MIN[Math.min(count, FLAGGED_REST_MIN.length) - 1] * 60_000;
 import { applyPriority } from '../accounts/priority';
 import { logSwitch } from '../accounts/events';
 
@@ -819,6 +826,7 @@ async function runOn<T>(account: BrowserAccount, signal: AbortSignal | undefined
       if (signal?.aborted) throw new Error('Cancelled by user');
       const { page, detach } = await workPage(account);
       pageAccount.set(page, account);
+      let restartChrome = false;
       try {
         await openProject(page, account);
         // A notice left open by an earlier job blocks every click.
@@ -838,6 +846,7 @@ async function runOn<T>(account: BrowserAccount, signal: AbortSignal | undefined
         await agentOff(page);
         const out = await job(page);
         await rememberBlocked(account, null).catch(() => {});
+        await clearFlags(account).catch(() => {});
         noteSuccess(`browser:${account}`);
         clearNeedsLogin(`browser:${account}`);
         await noteCredits(page, account).catch(() => {});
@@ -851,11 +860,16 @@ async function runOn<T>(account: BrowserAccount, signal: AbortSignal | undefined
           noteFailure(id, { kind: 'quota', reason: 'a notice in the Flow window waits for you' });
         }
         // Google flagged the account ("We noticed some unusual activity"): more jobs now
-        // would look worse. Rest it a day; the owner checks the Flow window (never clicked for them).
+        // would look worse. Rest it 5, 10, then 30 minutes (flags in a row), and start its
+        // Chrome afresh for the next job — the page reloaded from scratch, as Flow advises.
         if (/unusual activity/i.test(message)) {
-          const note = `${accountInfo(account).name}: Flow flagged unusual activity — resting 24 h. Open its Flow window and check it yourself.`;
+          const count = await rememberFlag(account).catch(() => 1);
+          const ms = flaggedRestMs(count);
+          const minutes = Math.round(ms / 60_000);
+          const note = `${accountInfo(account).name}: Flow flagged unusual activity (${count} in a row) — resting ${minutes} min, Chrome restarted. If it keeps coming back, open its Flow window and check it yourself.`;
           await rememberBlocked(account, note).catch(() => {});
-          noteFailure(id, { kind: 'quota', reason: 'Flow flagged unusual activity (resting 24 h)', resetAt: Date.now() + FLAGGED_REST_MS, maxMs: FLAGGED_REST_MS });
+          noteFailure(id, { kind: 'quota', reason: `Flow flagged unusual activity (${count} in a row, resting ${minutes} min)`, resetAt: Date.now() + ms, maxMs: ms });
+          restartChrome = true;
         }
         if (message.startsWith(FLOW_NOT_SIGNED_IN)) {
           await rememberAccount(account, false, null).catch(() => {});
@@ -874,6 +888,11 @@ async function runOn<T>(account: BrowserAccount, signal: AbortSignal | undefined
       } finally {
         await closeSettings(page).catch(() => {});
         await detach();
+        // Flagged: this account's Chrome is closed, the next job opens it again (still inside the lock).
+        if (restartChrome) {
+          await closeChromeNow(account).catch(() => {});
+          console.warn(`[flow] ${accountInfo(account).name}: Chrome closed after "unusual activity"; it starts afresh at the next job.`);
+        }
       }
     },
     waitMs === undefined ? undefined : { waitMs },

@@ -91,7 +91,13 @@ const STRICT_CLIP_KINDS = new Set(['motion_mismatch', 'camera_mismatch', 'ending
 const STRICT_FRAME_KINDS = new Set(['wrong_side', 'design_wrong', 'character_wrong', 'proportions', 'material_wrong']);
 
 /** A job that failed before reaching the vendor: every account busy or resting (lib/queue/editorOps.ts runJob marks it). */
-const notSentJob = (j: Job) => j.status === 'failed' && (j.payload?.notSent === true || j.vendorCalls === 0);
+/**
+ * A take that is not a try: it never reached the vendor, or the vendor refused it
+ * before making anything and charged nothing — Flow's "We noticed some unusual
+ * activity" (the account rests 5/10/30 min, lib/browser/flow.ts; the take waits
+ * for it rather than eat one of the shot's tries).
+ */
+const notSentJob = (j: Job) => j.status === 'failed' && (j.payload?.notSent === true || j.vendorCalls === 0 || /unusual activity/i.test(j.error ?? ''));
 
 /** How long to wait after "every account is busy … free again in 17 min": that time, else 5 minutes (at most 30). */
 function busyWaitMs(error: string | null): number {
