@@ -3,6 +3,7 @@ import type Anthropic from '@anthropic-ai/sdk';
 import { markNeedsLogin, noteFailure, noteStart, noteSuccess, orderOrWait, restNow } from '../accounts/health';
 import { applyPriority } from '../accounts/priority';
 import { claudeEnv, claudeExe, claudeId, claudeStatus, forgetClaudeStatus } from './auth';
+import { ensureFresh } from './fresh';
 import { claudeFamily, claudeOrder, noteClaudeLimit, noteClaudeRateLimit } from './usage';
 import { logSwitch } from '../accounts/events';
 import { getSetting } from '../settings/general';
@@ -110,6 +111,8 @@ export async function claudeCodeStructured<T>(args: Parameters<typeof once<T>>[0
 async function onSlot<T>(args: Parameters<typeof once<T>>[0], slot: number): Promise<ClaudeCodeResult<T>> {
   for (let attempt = 1; ; attempt++) {
     try {
+      // An expired sign-in is refreshed by one process, not by every parallel call (lib/claudeCode/fresh.ts).
+      await ensureFresh(slot);
       // Counted for the account's pace (lib/accounts/pacing.ts) as the call starts.
       noteStart(claudeId(slot));
       return await once<T>(args, slot);

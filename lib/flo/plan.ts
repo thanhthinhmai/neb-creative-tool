@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { markNeedsLogin, noteFailure, noteStart, noteSuccess, orderOrWait, restNow } from '../accounts/health';
 import { applyPriority } from '../accounts/priority';
 import { claudeEnv, claudeExe, claudeId, forgetClaudeStatus } from '../claudeCode/auth';
+import { ensureFresh } from '../claudeCode/fresh';
 import { claudeFamily, claudeOrder, noteClaudeLimit, noteClaudeRateLimit } from '../claudeCode/usage';
 import { logSwitch } from '../accounts/events';
 import { FLO_TOOLS, type ToolContext } from './tools';
@@ -110,6 +111,8 @@ export async function* runFloOnPlan(args: {
     const id = claudeId(slot);
     let streamed = false;
     try {
+      // An expired sign-in is refreshed by one process, not by every parallel call (lib/claudeCode/fresh.ts).
+      await ensureFresh(slot);
       noteStart(id);
       for await (const event of onSlot(args, slot)) {
         if (event.type === 'text' || event.type === 'activity') streamed = true;
