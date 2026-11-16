@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { activeSignal, Cancelled, throwIfCancelled } from './cancel';
 import { localPath, persistRemote, save } from '../storage';
-import { FLOW_IMAGE_MODEL, FLOW_VIDEO_MODEL, flowImage, flowVideo, flowVideoLengths } from '../browser/flow';
+import { FLOW_IMAGE_MODEL, FLOW_VIDEO_MODEL, flowImage, flowPlanLengths, flowVideo } from '../browser/flow';
 import { chatgptImage } from '../browser/chatgpt';
 import { GROK_BROWSER_LENGTHS, grokVideo } from '../browser/grok';
 import { removeVeoWatermark } from '../render/veoWatermark';
@@ -70,13 +70,19 @@ export class FlowImageProvider implements ImageProvider {
 
 export class FlowVideoProvider implements VideoProvider {
   readonly name: string;
-  /** Veo makes 8s only; the clip is trimmed to the segment at render. */
-  readonly supportedLengths: readonly number[];
 
   /** `model` as Flow's model menu names it; FLOW_VIDEO_MODEL when not given. */
   constructor(private readonly model: string = FLOW_VIDEO_MODEL) {
     this.name = `flow:${model}`;
-    this.supportedLengths = flowVideoLengths(model);
+  }
+
+  /**
+   * The lengths a shot is planned with: read each time, from what the Flow
+   * accounts in use offered (an Ultra plan makes Veo 3.1 at 4/6/8s, the others
+   * 8s only, trimmed to the segment at render). See flowPlanLengths.
+   */
+  get supportedLengths(): readonly number[] {
+    return flowPlanLengths(this.model);
   }
 
   async generate(req: VideoRequest): Promise<VideoResult> {

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { mkdir, open, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { accountKey, chromeIsUp, MAX_ACCOUNTS, parseAccount, profileDir, type BrowserAccount, type BrowserService } from './chrome';
@@ -45,6 +46,12 @@ interface Known {
   blocked?: Blocked | null;
   /** The first account taken off the list (added ones are deleted instead). */
   removed?: boolean;
+  /**
+   * Flow: the clip lengths its video settings offered, per model, at its last
+   * video job ([] = no length choice, the model's one length). An Ultra plan
+   * offers Veo 3.1 at 4/6/8s where the others make 8s only (seen 2026-11-16).
+   */
+  videoLengths?: Record<string, number[]>;
 }
 
 const file = () => path.join(path.dirname(profileDir('flow')), 'accounts.json');
@@ -203,6 +210,28 @@ export async function rememberBlocked(account: BrowserAccount, message: string |
     ...prev,
     blocked: message ? { message, at: Date.now() } : null,
   }));
+}
+
+/** What a Flow account's video settings offered for a model (see Known.videoLengths). Written only when it changed. */
+export async function rememberVideoLengths(account: BrowserAccount, model: string, lengths: number[]): Promise<void> {
+  const prev = (await readAll())[account]?.videoLengths?.[model];
+  if (prev && prev.join(',') === lengths.join(',')) return;
+  await update(account, (p) => ({
+    signedIn: p?.signedIn ?? true,
+    email: p?.email ?? null,
+    checkedAt: p?.checkedAt ?? Date.now(),
+    ...p,
+    videoLengths: { ...(p?.videoLengths ?? {}), [model]: lengths },
+  }));
+}
+
+/** Every account's record, read at once (for a plan made in sync code); the last good list when the file is mid-write. */
+export function knownAllSync(): Partial<Record<BrowserAccount, Known>> {
+  try {
+    return JSON.parse(readFileSync(file(), 'utf8')) as Partial<Record<BrowserAccount, Known>>;
+  } catch {
+    return structuredClone(lastGood ?? {});
+  }
 }
 
 export async function knownAccount(account: BrowserAccount): Promise<Known | null> {

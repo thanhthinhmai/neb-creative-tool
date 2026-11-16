@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { profilesRoot } from '../paths';
-import { chromium, type Browser, type BrowserContext } from 'playwright-core';
+import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
 import { pool } from '../db';
 
 /**
@@ -202,6 +202,10 @@ export async function openChrome(account: BrowserAccount, url: string = accountI
       `--remote-debugging-port=${accountInfo(account).port}`,
       '--no-first-run',
       '--no-default-browser-check',
+      // Jobs run in background tabs, often with the window behind others: not slowed down for it.
+      '--disable-background-timer-throttling',
+      '--disable-renderer-backgrounding',
+      '--disable-backgrounding-occluded-windows',
       ...(want ? [`--proxy-server=${want}`, '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] : []),
       url,
     ],
@@ -277,6 +281,28 @@ export async function attach(account: BrowserAccount): Promise<{ browser: Browse
   const context = browser.contexts()[0];
   if (!context) throw new Error(`Chrome for ${accountInfo(account).name} has no window open.`);
   return { browser, context };
+}
+
+/**
+ * A new tab opened behind the others, for a job or a check. A plain new tab
+ * becomes the shown tab and Windows brings its Chrome window to the front:
+ * every Grok clip, Flow clip and ChatGPT image (and opening the Accounts page)
+ * popped a window over whatever the person was doing. The page is driven the
+ * same in the background (tested 2026-11-16 on Grok: load, clicks, menus and a
+ * screenshot; Chrome paints it slower, the waits cover that). Falls back to a
+ * plain tab when Chrome refuses.
+ */
+export async function backgroundTab(browser: Browser, context: BrowserContext): Promise<Page> {
+  try {
+    const cdp = await browser.newBrowserCDPSession();
+    const opened = context.waitForEvent('page', { timeout: 5000 });
+    await cdp.send('Target.createTarget', { url: 'about:blank', background: true });
+    const page = await opened;
+    await cdp.detach().catch(() => {});
+    return page;
+  } catch {
+    return context.newPage();
+  }
 }
 
 /**

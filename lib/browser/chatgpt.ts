@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { Locator, Page } from 'playwright-core';
-import { accountInfo, attach, BrowserBusy, busyHere, exclusive, type BrowserAccount } from './chrome';
+import { accountInfo, attach, backgroundTab, BrowserBusy, busyHere, exclusive, type BrowserAccount } from './chrome';
 import { knownAccounts, rememberAccount, rememberBlocked } from './known';
 import { clearNeedsLogin, markNeedsLogin, noteFailure, noteStart, noteStrike, noteSuccess, orderOrWait, restNow } from '../accounts/health';
 import { applyPriority } from '../accounts/priority';
@@ -287,7 +287,7 @@ function imageOn(
       const { browser, context } = await attach(account);
       // A tab of its own, closed afterwards: the chat stays in the history (or
       // not, when temporary) and the user's own tab is left as it was.
-      const page = await context.newPage();
+      const page = await backgroundTab(browser, context);
       try {
         // An upload now and then never finishes (seen once, a 4MB PNG that took
         // ~4s on other tries): the chat is opened afresh and the images attached

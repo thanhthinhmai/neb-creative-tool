@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import type { Page } from 'playwright-core';
-import { accountInfo, attach, BrowserBusy, busyHere, exclusive, type BrowserAccount } from './chrome';
+import { accountInfo, attach, backgroundTab, BrowserBusy, busyHere, exclusive, type BrowserAccount } from './chrome';
 import { knownAccounts, rememberAccount, rememberBlocked } from './known';
 import { clearNeedsLogin, markNeedsLogin, noteFailure, noteStart, noteStrike, noteSuccess, orderOrWait, restNow } from '../accounts/health';
 import { applyPriority } from '../accounts/priority';
@@ -264,7 +264,7 @@ function videoOn(account: BrowserAccount, args: GrokVideoArgs, signal: AbortSign
       if (signal?.aborted) throw new Error('Cancelled by user');
       const { browser, context } = await attach(account);
       // A tab of its own, closed afterwards; the user's own tab is left as it was.
-      const page = await context.newPage();
+      const page = await backgroundTab(browser, context);
       try {
         await page.goto(HOME, { waitUntil: 'domcontentloaded', timeout: 45_000 });
         const composer = page.locator(COMPOSER).first();

@@ -2,6 +2,7 @@ import type { Page } from 'playwright-core';
 import {
   accountInfo,
   attach,
+  backgroundTab,
   BROWSER_SERVICES,
   BrowserBusy,
   chromeIsUp,
@@ -12,7 +13,7 @@ import {
   type BrowserAccount,
   type BrowserService,
 } from './chrome';
-import { readFlowCredits } from './flow';
+import { flowEnglish, readFlowCredits } from './flow';
 import { probeGrok } from './grok';
 import { clearNeedsLogin, markNeedsLogin } from '../accounts/health';
 import { accountsOf, knownAccount, knownSignedIn, rememberAccount, rememberCredits, type Blocked, type Credits } from './known';
@@ -77,7 +78,7 @@ const FLOW_OUT = /flow\.google\.com\/about|accounts\.google\.com/;
  * Flow for 4 seconds.
  */
 const probeFlow: Probe = async (page) => {
-  await page.goto(BROWSER_SERVICES.flow.url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  await page.goto(flowEnglish(BROWSER_SERVICES.flow.url), { waitUntil: 'domcontentloaded', timeout: 30_000 });
   // Google apps label the avatar "Google Account: Name (email)".
   const avatar = page.locator('[aria-label*="@"]').first();
   let signedIn: boolean | null = null;
@@ -218,7 +219,7 @@ export async function accountStatus(service: BrowserAccount): Promise<AccountSta
       // loading the site in another tab, which would cancel that sign-in.
       const reuse =
         info.service === 'meta' ? (context.pages().find((p) => ON_MUSE.test(p.url())) ?? context.pages().find((p) => MUSE_TAB.test(p.url()))) : undefined;
-      const page = reuse ?? (await context.newPage());
+      const page = reuse ?? (await backgroundTab(browser, context));
       try {
         const { credits, ...found } = await PROBE[info.service](page);
         // Kept for when the browser is closed: the model picker reads it (known.ts).

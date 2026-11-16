@@ -3,9 +3,9 @@ import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { Locator, Page } from 'playwright-core';
-import { accountInfo, attach, BrowserBusy, busyHere, exclusive, profileDir, type BrowserAccount } from './chrome';
-import { knownAccounts, rememberAccount, rememberBlocked, rememberCredits } from './known';
-import { clearNeedsLogin, markNeedsLogin, noteFailure, noteStart, noteSuccess, orderOrWait } from '../accounts/health';
+import { accountInfo, attach, backgroundTab, BrowserBusy, busyHere, exclusive, profileDir, type BrowserAccount } from './chrome';
+import { knownAccounts, knownAllSync, rememberAccount, rememberBlocked, rememberCredits, rememberVideoLengths } from './known';
+import { clearNeedsLogin, health, markNeedsLogin, noteFailure, noteStart, noteSuccess, orderOrWait } from '../accounts/health';
 
 /** How long an account Flow flagged for unusual activity is left alone. */
 const FLAGGED_REST_MS = 24 * 60 * 60_000;
@@ -50,6 +50,21 @@ export const FLOW_NOT_SIGNED_IN = 'Google Flow is not signed in.';
 const IMAGE_TIMEOUT_MS = Number(process.env.FLOW_IMAGE_TIMEOUT_MS ?? 4 * 60 * 1000);
 const VIDEO_TIMEOUT_MS = Number(process.env.FLOW_VIDEO_TIMEOUT_MS ?? 12 * 60 * 1000);
 const HOME = 'https://flow.google.com/';
+
+/**
+ * A Flow address shown in English (?hl=en), whatever the Google account's
+ * language: every step here reads Flow's English labels, and a Vietnamese
+ * account ("Dự án mới") could not be driven until its owner changed the
+ * account language (tested 2026-11-16 on flow-2: ?hl=en → lang "en").
+ */
+export function flowEnglish(url: string): string {
+  const u = new URL(url);
+  u.searchParams.set('hl', 'en');
+  return u.toString();
+}
+
+/** The page is in English (Flow sets <html lang>). */
+const inEnglish = (page: Page) => page.evaluate(() => document.documentElement.lang.toLowerCase().startsWith('en')).catch(() => true);
 const PROJECT_NAME = 'Creative Tool';
 const POLL_MS = 3000;
 
@@ -127,7 +142,8 @@ async function staysOffFlow(page: Page): Promise<boolean> {
 async function openProject(page: Page, account: BrowserAccount): Promise<void> {
   const saved = await savedProjectUrl(account);
   if (saved) {
-    if (!page.url().startsWith(saved)) await page.goto(saved, { waitUntil: 'domcontentloaded' });
+    // The worker's tab is reused; one opened in the account's own language is loaded again in English.
+    if (!page.url().startsWith(saved) || !(await inEnglish(page))) await page.goto(flowEnglish(saved), { waitUntil: 'domcontentloaded' });
     // A deleted project sends you home.
     if (
       await page
@@ -141,7 +157,7 @@ async function openProject(page: Page, account: BrowserAccount): Promise<void> {
       return;
     }
   }
-  await page.goto(HOME, { waitUntil: 'domcontentloaded' });
+  await page.goto(flowEnglish(HOME), { waitUntil: 'domcontentloaded' });
   if (await staysOffFlow(page)) {
     throw new Error(`${FLOW_NOT_SIGNED_IN} Open Accounts and connect ${accountInfo(account).name}.`);
   }
@@ -154,7 +170,7 @@ async function openProject(page: Page, account: BrowserAccount): Promise<void> {
     if (await page.locator('[role=dialog], mat-dialog-container').filter({ has: page.locator('input[type=checkbox], mat-checkbox') }).first().isVisible().catch(() => false))
       throw new Error(`${FLOW_NEEDS_CONSENT} ${name}'s Flow window shows a first-visit welcome card. Open it, answer it yourself, then retry.`);
     if (!(await page.getByText(/New project|Get started|Sign out/).first().isVisible().catch(() => false)))
-      throw new Error(`${FLOW_NEEDS_CONSENT} ${name}'s Flow is not in English. Set that Google account's language to English (myaccount.google.com › Personal info › Language), then retry.`);
+      throw new Error(`${FLOW_NEEDS_CONSENT} ${name}'s Flow is not in English even with ?hl=en. Set that Google account's language to English (myaccount.google.com › Personal info › Language), then retry.`);
   }
   await create.click({ timeout: 20_000 });
   await page.waitForURL(/\/project\//, { timeout: 30_000 });
@@ -173,7 +189,7 @@ async function openProject(page: Page, account: BrowserAccount): Promise<void> {
 async function workPage(account: BrowserAccount): Promise<{ page: Page; detach: () => Promise<void> }> {
   const { browser, context } = await attach(account);
   const saved = await savedProjectUrl(account);
-  const page = (saved && context.pages().find((p) => p.url().startsWith(saved))) || (await context.newPage());
+  const page = (saved && context.pages().find((p) => p.url().startsWith(saved))) || (await backgroundTab(browser, context));
   return { page, detach: () => browser.close().catch(() => {}) };
 }
 
@@ -202,7 +218,23 @@ async function dismissNotices(page: Page): Promise<void> {
 }
 
 async function agentOff(page: Page): Promise<void> {
-  const chip = page.locator('button.agent-mode-chip').first();
+  // A new project can open with Flow's assistant panel ("Getting Started with
+  // Flow") in place of the composer: the only Agent chip then is a hidden copy
+  // that reads off, and the job failed on a missing "Settings trigger" (flow-2,
+  // 2026-11-16). The panel is closed (its X, beside "Start new session") first.
+  const chip = page.locator('button.agent-mode-chip:visible').first();
+  if (!(await chip.count())) {
+    const close = page
+      .locator('button[aria-label="Start new session"]:visible')
+      .first()
+      .locator('xpath=ancestor::*[.//button[@aria-label="Close"]][1]//button[@aria-label="Close"]')
+      .first();
+    if (await close.isVisible().catch(() => false)) {
+      await close.click().catch(() => {});
+      await page.waitForTimeout(1000);
+    }
+    await chip.waitFor({ timeout: 5000 }).catch(() => {});
+  }
   for (let i = 0; i < 3; i++) {
     if ((await chip.getAttribute('aria-pressed').catch(() => 'false')) !== 'true') return;
     await chip.click();
@@ -276,13 +308,20 @@ async function pickRadio(pop: Locator, text: string, what: string): Promise<void
   if ((await radio.getAttribute('aria-checked')) !== 'true') await radio.click();
 }
 
+/** A model menu item: the name at the end, or followed by a "Leaving <date>" note. */
+function modelItem(model: string): RegExp {
+  const name = model.replace(/[.*+?^${}()|[\]\\]/g, (ch) => `\\${ch}`);
+  return new RegExp(`${name}(\\s+Leaving\\b[\\s\\S]*)?\\s*$`);
+}
+
 async function pickModel(page: Page, pop: Locator, model: string): Promise<void> {
   const family = pop.locator('button[aria-label="Select model family"]');
   if ((await family.innerText()).includes(model)) return;
   await family.click();
   const item = page
     .locator('[role=menuitem]')
-    .filter({ hasText: exactly(model) })
+    // A model on its way out carries a note under its name ("Veo 3.1 - Fast" + "Leaving Dec 5", seen 2026-11-16).
+    .filter({ hasText: modelItem(model) })
     .first();
   if (
     !(await item.waitFor({ timeout: 4000 }).then(
@@ -290,7 +329,7 @@ async function pickModel(page: Page, pop: Locator, model: string): Promise<void>
       () => false,
     ))
   ) {
-    const offered = (await page.locator('[role=menuitem]').allInnerTexts()).map((t) => t.replace(/^\S+\s/, '').trim());
+    const offered = (await page.locator('[role=menuitem]').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim());
     throw new Error(`Flow has no model "${model}". Offered: ${offered.join(', ')}.`);
   }
   await item.click();
@@ -544,22 +583,25 @@ async function waitForResult(
 /**
  * Veo makes sound with every clip, and a clip whose sound fails is lost
  * ("Audio generation failed"). The clips are muted under the voiceover at
- * render anyway, so Flow is asked for silent videos (Tile grid settings →
- * Return silent videos). FLOW_SILENT_VIDEOS=0 leaves the setting alone.
+ * render anyway, so Flow is asked for silent videos (Settings → Return
+ * silent videos; the menu was "Tile grid settings" until Flow renamed it,
+ * seen 2026-11-16). FLOW_SILENT_VIDEOS=0 leaves the setting alone.
  */
-let silentConfirmed = false;
+/** The setting is the account's, kept by Flow: once seen on for an account, not opened again. */
+const silentConfirmed = new Set<string>();
+/** The menu that holds the switch: Flow's current name first, then the old one. */
+const SETTINGS_MENU = 'button[aria-label="Settings"], button[aria-label="Tile grid settings"]';
 async function silentVideos(page: Page): Promise<void> {
-  if (process.env.FLOW_SILENT_VIDEOS === '0' || silentConfirmed) return;
-  // The setting is the account's, kept by Flow: once seen on, it is not
-  // opened again. A page that will not show it costs a warning, not the clip.
-  const menu = page.locator('button[aria-label="Tile grid settings"]').first();
+  if (process.env.FLOW_SILENT_VIDEOS === '0' || silentConfirmed.has(pageAccount.get(page) ?? '')) return;
+  // A page that will not show it costs a warning, not the clip.
+  const menu = page.locator(SETTINGS_MENU).first();
   if (
     !(await menu.click({ timeout: 8000 }).then(
       () => true,
       () => false,
     ))
   ) {
-    console.warn('[flow] could not open Tile grid settings; clips may come with sound');
+    console.warn('[flow] could not open the Settings menu; clips may come with sound');
     return;
   }
   const toggle = page.locator('button[role=switch][aria-label="Return silent videos toggle"]').first();
@@ -575,7 +617,7 @@ async function silentVideos(page: Page): Promise<void> {
       await toggle.click();
       await page.waitForTimeout(400);
     }
-    silentConfirmed = (await toggle.getAttribute('aria-checked')) === 'true';
+    if ((await toggle.getAttribute('aria-checked')) === 'true') silentConfirmed.add(pageAccount.get(page) ?? '');
   }
   await closeOverlays(page);
   // The menu can stay open without a backdrop for closeOverlays to click, and
@@ -589,7 +631,7 @@ async function silentVideos(page: Page): Promise<void> {
       await page.waitForTimeout(400);
     }
   }
-  if (await toggle.isVisible().catch(() => false)) console.warn('[flow] the Tile grid settings menu would not close');
+  if (await toggle.isVisible().catch(() => false)) console.warn('[flow] the Settings menu would not close');
 }
 
 /**
@@ -741,8 +783,12 @@ const OTHER_ACCOUNT = (message: string) =>
  * takes the job; a failed generation or a refused prompt is not passed on —
  * that is about the prompt, and a started clip may already have been paid for.
  */
-async function run<T>(signal: AbortSignal | undefined, job: (page: Page) => Promise<T>): Promise<T> {
-  const order = await flowOrder();
+async function run<T>(signal: AbortSignal | undefined, job: (page: Page) => Promise<T>, only?: BrowserAccount, prefer?: (account: BrowserAccount) => boolean): Promise<T> {
+  // `only`: that account and no other, even turned off (a test of one account, scripts/qc-arena/try-shot.ts).
+  if (only) return runOn(only, signal, job);
+  // `prefer`: the accounts that can do the job as planned go first (a short clip: an Ultra plan), the others stay as a fallback.
+  const ranked = await flowOrder();
+  const order = prefer ? [...ranked.filter(prefer), ...ranked.filter((a) => !prefer(a))] : ranked;
   const tried = new Set<BrowserAccount>();
   let last: unknown = null;
   for (const wait of [false, true]) {
@@ -856,7 +902,7 @@ async function typeAndStart(page: Page, prompt: string): Promise<{ job: string; 
   return { job: randomUUID(), ids, srcs, at: Date.now() };
 }
 
-export function flowImage(args: { prompt: string; aspectRatio: string; referenceFiles: string[]; model?: string }, signal?: AbortSignal): Promise<FlowResult> {
+export function flowImage(args: { prompt: string; aspectRatio: string; referenceFiles: string[]; model?: string; account?: BrowserAccount }, signal?: AbortSignal): Promise<FlowResult> {
   const model = args.model ?? FLOW_IMAGE_MODEL;
   return run(signal, async (page) => {
     const pop = await openSettings(page);
@@ -871,16 +917,18 @@ export function flowImage(args: { prompt: string; aspectRatio: string; reference
     }
     const started = await typeAndStart(page, args.prompt);
     return waitForResult(page, args.prompt, started, 'image', IMAGE_TIMEOUT_MS, signal);
-  });
+  }, args.account);
 }
 
 export function flowVideo(
-  args: { prompt: string; aspectRatio: string; lengthS: number; startFile: string; endFile?: string | null; model?: string },
+  args: { prompt: string; aspectRatio: string; lengthS: number; startFile: string; endFile?: string | null; model?: string; account?: BrowserAccount },
   signal?: AbortSignal,
 ): Promise<FlowResult> {
   const model = args.model ?? FLOW_VIDEO_MODEL;
-  const lengths = flowVideoLengths(model);
-  const length = lengths.find((l) => l >= args.lengthS) ?? lengths[lengths.length - 1];
+  // The length the shot was planned for (flowPlanLengths): accounts that offer it go first,
+  // so the clip comes back as long as its motion words and cut were worked out for.
+  const planned = pickLength(flowPlanLengths(model), args.lengthS);
+  const offers = (a: BrowserAccount) => Boolean(knownAllSync()[a]?.videoLengths?.[model]?.includes(planned));
   return run(signal, async (page) => {
     await silentVideos(page);
     const pop = await openSettings(page);
@@ -888,7 +936,14 @@ export function flowVideo(
     await pickRadio(pop, 'Frames', 'video mode');
     await pickModel(page, pop, model);
     await pickRadio(pop, flowAspect(args.aspectRatio, true), 'aspect');
-    if (lengths.length > 1) await pickRadio(pop, `${length}s`, 'length');
+    // The lengths this account's settings offer for the model: 4/6/8s for Veo on an
+    // Ultra plan, none on the others (Veo then makes 8s), 4/6/8/10s for Omni.
+    const offered = await offeredLengths(pop);
+    const account = pageAccount.get(page);
+    if (account) await rememberVideoLengths(account, model, offered).catch(() => {});
+    const length = offered.length ? pickLength(offered, args.lengthS) : pickLength(flowVideoLengths(model), args.lengthS);
+    if (offered.length > 1) await pickRadio(pop, `${length}s`, 'length');
+    if (length !== planned) console.warn(`[flow] ${account ? accountInfo(account).name : 'Flow'} makes ${length}s where the shot was planned for ${planned}s (its plan offers ${offered.join('/') || 'no'} lengths)`);
     await pickRadio(pop, 'x1', 'count');
     const cost = await pop
       .locator('.credit-cost-label')
@@ -917,5 +972,40 @@ export function flowVideo(
     const started = await typeAndStart(page, args.prompt);
     const out = await waitForResult(page, args.prompt, started, 'video', VIDEO_TIMEOUT_MS, signal);
     return { ...out, durationS: length };
-  });
+  }, args.account, planned < Math.max(...flowVideoLengths(model)) ? offers : undefined);
+}
+
+/** The shortest length that covers the shot, else the longest there is. */
+function pickLength(lengths: number[], wanted: number): number {
+  const sorted = [...lengths].sort((a, b) => a - b);
+  return sorted.find((l) => l >= wanted) ?? sorted[sorted.length - 1];
+}
+
+/** The "Ns" length choices in the open video settings ([] when there are none). */
+async function offeredLengths(pop: Locator): Promise<number[]> {
+  const texts = await pop
+    .locator('button[role=radio]')
+    .allInnerTexts()
+    .catch(() => [] as string[]);
+  return [...new Set(texts.map((t) => t.trim().match(/^(\d+)s$/)?.[1]).filter(Boolean).map(Number))].sort((a, b) => a - b);
+}
+
+/**
+ * The clip lengths to plan a shot with on Flow, for a model. A plan is made
+ * before an account is picked, so it takes the most choice any Flow account in
+ * use offers (an Ultra plan: Veo 3.1 at 4/6/8s), and flowVideo then sends the
+ * clip to an account that offers that length. Lengths are learnt at each
+ * account's video jobs (rememberVideoLengths); until then, the model's own.
+ */
+export function flowPlanLengths(model: string = FLOW_VIDEO_MODEL): number[] {
+  const all = knownAllSync();
+  let best: number[] = [];
+  for (const [account, known] of Object.entries(all)) {
+    if (!account.startsWith('flow') || known?.removed || known?.signedIn === false) continue;
+    const h = health(`browser:${account}`);
+    if (h.off || h.needsLogin) continue;
+    const lengths = known?.videoLengths?.[model] ?? [];
+    if (lengths.length > best.length) best = lengths;
+  }
+  return best.length ? best : flowVideoLengths(model);
 }
