@@ -18,6 +18,14 @@ export interface ClipPost {
   pushIn?: number;
   interpolate?: boolean;
   fadeOutS?: number;
+  /** A white flash at the cut: the clip opens bright and settles over this many seconds (the reference's flash transition). */
+  flashInS?: number;
+  /** The clip brightens over its last seconds into the next shot's flash. */
+  flashOutS?: number;
+  /** A zoom/spin transition in: the clip opens larger, turned and smeared, settling over this many seconds. */
+  whipInS?: number;
+  /** The clip pushes in and smears over its last seconds, into the next shot's whip. */
+  whipOutS?: number;
   /** The motion prompt asks for the whole action inside fromS–toS (a very short shot), instead of over the whole clip. */
   actionInWindow?: boolean;
   /** The reference's hand-held camera path is put on the clip (lib/social/cameraShake.ts): a selfie or phone-in-hand shot. */

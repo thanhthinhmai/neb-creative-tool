@@ -13,7 +13,7 @@ import { createRunFromTemplate, referenceFrame } from './build';
 import { track } from './background';
 import { transcribe } from '../providers/transcribe';
 import { adaptVoiceLines } from '../voice/adapt';
-import { hasSpeech, linesFromWords } from '../voice/lines';
+import { hasSpeech, isSong, linesFromWords } from '../voice/lines';
 import { defaultVoiceFor } from '../voice/speak';
 import type { TemplateShot } from './templateTypes';
 
@@ -327,6 +327,8 @@ async function voiceFromTemplate(
       await db.update(socialTemplates).set({ referenceTranscript: transcript }).where(eq(socialTemplates.id, template.id));
     }
     if (!transcript || !hasSpeech(transcript.words)) return;
+    // A song plays as it is: its lyrics are not a voiceover to rewrite.
+    if (template.audioSource === 'reference' && isSong(transcript.text)) return;
     const base = template.voiceLines?.length ? template.voiceLines : linesFromWords(transcript.words);
     const lines = await adaptVoiceLines({
       lines: base.map((l) => ({ ...l, text: '' })),

@@ -325,6 +325,10 @@ function cleanPost(post: ClipPost | null | undefined, rawSeconds: number, keep: 
     toS: num(post.toS, 0, rawSeconds),
     pushIn: num(post.pushIn, 0, 0.5),
     fadeOutS: num(post.fadeOutS, 0, 3),
+    flashInS: num(post.flashInS, 0, 1.5),
+    flashOutS: num(post.flashOutS, 0, 1),
+    whipInS: num(post.whipInS, 0, 1),
+    whipOutS: num(post.whipOutS, 0, 1),
     interpolate: post.interpolate ? true : undefined,
     handheld: post.handheld ? true : undefined,
     // Not on the form: how the motion prompt was written, kept as it was.
@@ -705,6 +709,10 @@ export function postForNewTake(seg: Pick<Segment, 'post' | 'genLength' | 'startS
   const out: ClipPost = { ...(window ?? {}) };
   if (seg.post?.pushIn) out.pushIn = seg.post.pushIn;
   if (seg.post?.fadeOutS) out.fadeOutS = seg.post.fadeOutS;
+  if (seg.post?.flashInS) out.flashInS = seg.post.flashInS;
+  if (seg.post?.flashOutS) out.flashOutS = seg.post.flashOutS;
+  if (seg.post?.whipInS) out.whipInS = seg.post.whipInS;
+  if (seg.post?.whipOutS) out.whipOutS = seg.post.whipOutS;
   if (seg.post?.interpolate) out.interpolate = true;
   if (seg.post?.handheld) out.handheld = true;
   return Object.keys(out).length ? out : null;

@@ -371,6 +371,8 @@ export async function drawReplicaFrames(args: {
  * moves (see composeReplicaMotion).
  */
 const FIT_VERSION = 'v5'; // v3: post recipes, longer end hold
+/** The flash's peak, as eq brightness (0.11 ≈ +28 of 255 luma). */
+const FLASH = 0.11;
 
 /** The ffmpeg filter chain for a fitted clip: the post's stretch, played in `seconds`, with its push and fade. */
 export function fitFilter(length: number, seconds: number, post?: ClipPost | null): string {
@@ -396,6 +398,32 @@ export function fitFilter(length: number, seconds: number, post?: ClipPost | nul
   }
   // The last frame held a moment: fps rounding can drop it, and a clip one frame short is a black frame at the cut.
   f.push('tpad=stop_mode=clone:stop_duration=0.5');
+  // A zoom/spin transition (the Longhorns reference, 2026-11-17): the clip opens
+  // ~30% larger, turned ~5° and smeared, and settles in `whipInS`; the shot
+  // before it pushes in and smears over its last `whipOutS`. Only that stretch
+  // is reworked (split, then joined back).
+  if (post?.whipInS && post.whipInS > 0) {
+    const d = post.whipInS.toFixed(3);
+    const n = Math.max(1, Math.round(post.whipInS * 30) - 1);
+    f.push(
+      `split[wa][wb];[wa]trim=0:${d},setpts=PTS-STARTPTS,rotate=a='-0.09*pow(max(0,1-t/${d}),2)':c=none,zoompan=z='1+0.3*pow(max(0,1-on/${n}),2)':d=1:fps=30:s=\${W}x\${H}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)',gblur=sigma=4,tmix=frames=2[wa2];[wb]trim=start=${d},setpts=PTS-STARTPTS[wb2];[wa2][wb2]concat=n=2:v=1:a=0`,
+    );
+  }
+  if (post?.whipOutS && post.whipOutS > 0) {
+    const st = Math.max(0, seconds - post.whipOutS).toFixed(3);
+    const n = Math.max(1, Math.round(post.whipOutS * 30) - 1);
+    f.push(
+      `split[oa][ob];[oa]trim=0:${st},setpts=PTS-STARTPTS[oa2];[ob]trim=start=${st},setpts=PTS-STARTPTS,zoompan=z='1+0.15*pow(min(on/${n},1),2)':d=1:fps=30:s=\${W}x\${H}:x='iw/2-(iw/zoom/2)':y='ih*0.6-(ih/zoom*0.6)',gblur=sigma=3,tmix=frames=2[ob2];[oa2][ob2]concat=n=2:v=1:a=0`,
+    );
+  }
+  // A flash transition (the Longhorns reference, 2026-11-17): +~28 luma at the cut, settling in ~0.4 s.
+  if (post?.flashInS && post.flashInS > 0) {
+    f.push(`eq=brightness='${FLASH.toFixed(3)}*pow(max(0\\,1-t/${post.flashInS.toFixed(3)})\\,1.5)':eval=frame`);
+  }
+  if (post?.flashOutS && post.flashOutS > 0) {
+    const st = Math.max(0, seconds - post.flashOutS);
+    f.push(`eq=brightness='${(FLASH / 2).toFixed(3)}*max(0\\,(t-${st.toFixed(3)})/${post.flashOutS.toFixed(3)})':eval=frame`);
+  }
   if (post?.fadeOutS && post.fadeOutS > 0) {
     f.push(`fade=t=out:st=${Math.max(0, seconds - post.fadeOutS).toFixed(3)}:d=${post.fadeOutS.toFixed(3)}`);
   }
@@ -423,7 +451,7 @@ async function fitOnly(videoUrl: string, seconds: number, post?: ClipPost | null
   const file = localPath(videoUrl);
   if (!file || !(seconds > 0)) return videoUrl;
   const length = await probeDuration(file);
-  const hasPost = Boolean(post && (post.fromS || post.toS || post.pushIn || post.fadeOutS));
+  const hasPost = Boolean(post && (post.fromS || post.toS || post.pushIn || post.fadeOutS || post.flashInS || post.flashOutS || post.whipInS || post.whipOutS));
   if (!(length > 0) || (!hasPost && Math.abs(length - seconds) < 0.05)) return videoUrl;
   const dir = await mkdtemp(path.join(os.tmpdir(), 'social-fit-'));
   try {
@@ -431,7 +459,7 @@ async function fitOnly(videoUrl: string, seconds: number, post?: ClipPost | null
     let vf = fitFilter(length, seconds, post);
     if (vf.includes('${W}')) {
       const [w, h] = await videoSize(file);
-      vf = vf.replace('${W}', String(w)).replace('${H}', String(h));
+      vf = vf.replaceAll('${W}', String(w)).replaceAll('${H}', String(h));
     }
     // By frame count, not -t: interpolated frames are not on an exact 1/30s grid, and -t came out two frames short.
     await ffmpeg(['-i', file, '-an', '-vf', vf, '-frames:v', String(Math.round(seconds * 30)), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '17', '-preset', 'veryfast', out]);

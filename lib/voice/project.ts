@@ -4,7 +4,7 @@ import { socialProjects } from '../db/schema';
 import { transcribe } from '../providers/transcribe';
 import type { DetectedShot } from '../social/video';
 import { adaptVoiceLines, type AdKind } from './adapt';
-import { hasSpeech, linesFromWords } from './lines';
+import { hasSpeech, isSong, linesFromWords } from './lines';
 import { defaultVoiceFor } from './speak';
 
 /**
@@ -20,6 +20,8 @@ type Shot = { refIndex: number; overlayText?: string };
 export async function rewriteVoice(id: string): Promise<void> {
   const [p] = await db.select().from(socialProjects).where(eq(socialProjects.id, id));
   if (!p?.referenceTranscript || !hasSpeech(p.referenceTranscript.words)) return;
+  // A song: its music stays, and nothing reads its lyrics over it.
+  if (isSong(p.referenceTranscript.text)) return;
   const detected = ((p.analysis as { detected?: DetectedShot[] } | null)?.detected ?? []);
   const shots = ((p.plan as { shots?: Shot[] } | null)?.shots ?? []);
   const overlays = shots.flatMap((s) => {

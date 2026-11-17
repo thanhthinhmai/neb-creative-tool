@@ -23,6 +23,7 @@ interface Settings {
   strict: boolean;
   freeFixes: boolean;
   fallbackVideo: string;
+  fallbackOnFault: boolean;
   bestTake: boolean;
   agentReview: boolean;
   agentGens: number;
@@ -157,6 +158,12 @@ export function AutoFixSection() {
             disabled={busy || !s.autopilot}
             onChange={(on) => void save({ agentReview: on })}
             label="Autopilot: before export, the QC agent reviews every clip against the reference and fixes what a viewer would see (uses the Claude plan)"
+          />
+          <Switch
+            checked={s.fallbackOnFault}
+            disabled={busy || !s.fallbackVideo}
+            onChange={(on) => void save({ fallbackOnFault: on })}
+            label="A clip the QC finds wrong is remade with the video model below at once, not only after refusals"
           />
           <Field label="Video model after refusals" hint="A shot refused this many times (Refusals, below) is made with this model instead — e.g. grok. Empty = never switch.">
             <Input

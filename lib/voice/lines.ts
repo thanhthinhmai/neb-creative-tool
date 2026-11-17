@@ -32,6 +32,15 @@ export function hasSpeech(words: TimedWord[] | null | undefined): boolean {
   return (words?.length ?? 0) >= 8;
 }
 
+/**
+ * The reference's words are a song's lyrics, not a voiceover ("[singing] Yeah,
+ * yeah…"): its music is the sound to keep. Rewriting the lyrics and reading them
+ * with a voice dropped the song (Longhorns clone, 2026-11-17).
+ */
+export function isSong(text: string | null | undefined): boolean {
+  return /^\s*[[(]\s*(singing|sings|music|song|lyrics)\b/i.test(text ?? '') || /[♪♫]/.test(text ?? '');
+}
+
 const SENTENCE_END = /[.!?…]["')\]]?$/;
 const CLAUSE_END = /[,;:—–-]$/;
 

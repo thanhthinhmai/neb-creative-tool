@@ -52,6 +52,8 @@ export interface AutoFixSettings {
   freeFixes: boolean;
   /** Video model to switch a shot to after its refusals (Flow "prominent people"); empty = never switch. */
   fallbackVideo: string;
+  /** A clip the check finds wrong is remade with `fallbackVideo` from its first retry (not only after refusals). */
+  fallbackOnFault: boolean;
   /** A shot out of tries keeps its best take (fewest faults) and the run goes on, instead of stopping for a person. */
   bestTake: boolean;
   /**
@@ -93,6 +95,7 @@ export const AUTO_FIX_DEFAULTS: AutoFixSettings = {
   // Off by default: the user rejected trims they did not ask for ("a failing shot is regenerated, not trimmed").
   freeFixes: false,
   fallbackVideo: 'grok',
+  fallbackOnFault: false,
   bestTake: true,
   agentReview: true,
   agentGens: 3,
@@ -120,7 +123,7 @@ function num(v: unknown, label: string, min: number, max: number): number {
 
 export function saveAutoFixSettings(input: Partial<AutoFixSettings>): AutoFixSettings {
   const next = { ...readAutoFixSettings() };
-  for (const k of ['enabled', 'frames', 'clips', 'rounds', 'motion', 'skipStillReference', 'motionPlan', 'autopilot', 'strict', 'freeFixes', 'bestTake', 'agentReview', 'agentFrameReview'] as const) if (input[k] !== undefined) next[k] = Boolean(input[k]);
+  for (const k of ['enabled', 'frames', 'clips', 'rounds', 'motion', 'skipStillReference', 'motionPlan', 'autopilot', 'strict', 'freeFixes', 'fallbackOnFault', 'bestTake', 'agentReview', 'agentFrameReview'] as const) if (input[k] !== undefined) next[k] = Boolean(input[k]);
   if (input.fallbackVideo !== undefined) {
     const v = String(input.fallbackVideo ?? '').trim();
     if (v.length > 80) throw new Error('Fallback video model: at most 80 characters.');

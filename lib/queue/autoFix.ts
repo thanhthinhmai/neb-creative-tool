@@ -205,6 +205,9 @@ function approachFor(fault: Fault, history: AutoFixAttempt[], s: AutoFixSettings
   // A fallback whose accounts are all spent (Grok's limit, its key out of credits) would
   // only waste the try (Rays shot 6, QC arena 2026-11-15): left out until it works again.
   if (fault.signal === 'refused' && fallback && !fallbackDead && provider !== fallback && same.length + 1 >= limit) return 'switch_provider';
+  // The owner's choice (fallbackOnFault): a wrong clip is remade with the fallback model at
+  // once (e.g. Grok first, Flow for the shots it got wrong); later tries stay on it (providerOf).
+  if (s.fallbackOnFault && fallback && !fallbackDead && provider !== fallback && !fault.needsFrame && !frameRed(seg.frameQc, s.strict).length) return 'switch_provider';
   // Refused ("prominent people"): the same words would be refused again. New words first,
   // without names, teams or lettering (the jersey in the frame stays as drawn).
   if (fault.signal === 'refused' && !used.has('rewrite_motion')) return 'rewrite_motion';
