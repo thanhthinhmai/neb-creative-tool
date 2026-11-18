@@ -37,7 +37,14 @@ export async function reapStranded(opts: { force?: boolean } = {}): Promise<{ ru
   if (!opts.force && Date.now() - lastSweep < 30_000) return { runs: 0, jobs: 0, drafts: 0 };
   lastSweep = Date.now();
   const live = await liveWorkers();
-  const busy = new Set(live.map((w) => w.busyWith).filter((b): b is string => Boolean(b)));
+  // What each live worker is busy with: "run <id>", "job <id>", or "jobs <id> <id> …" (a worker
+  // running several jobs at once, scripts/worker.ts) — each job named counts as alive.
+  const busy = new Set<string>();
+  for (const b of live.map((w) => w.busyWith)) {
+    if (!b) continue;
+    if (b.startsWith('jobs ')) for (const id of b.slice(5).split(/\s+/).filter(Boolean)) busy.add(`job ${id}`);
+    else busy.add(b);
+  }
   const before = new Date(Date.now() - GRACE_MS);
 
   const runRows = await db

@@ -2,7 +2,7 @@
 export const SETTINGS_TABS = [
   { id: 'general', label: 'General', about: 'Which services generate by default — images, video, voice, the planner.' },
   { id: 'proxies', label: 'Proxies', about: 'The proxies accounts go out through, their IP, and giving each account its own.' },
-  { id: 'pacing', label: 'Pacing', about: 'How fast each kind of account takes jobs, and the slow start of new accounts.' },
+  { id: 'pacing', label: 'Pacing', about: 'How many clips and remakes run at once, how fast each kind of account takes jobs, and the slow start of new accounts.' },
   { id: 'usage', label: 'Usage', about: 'Jobs and credits per account, day by day.' },
   { id: 'qc', label: 'QC & auto-fix', about: 'Whether the worker makes red frames and clips again until QC passes, and its limits.' },
   { id: 'worker', label: 'Worker', about: 'Whether the worker runs, what it is doing, and what waits.' },

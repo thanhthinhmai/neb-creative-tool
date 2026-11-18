@@ -320,7 +320,8 @@ function videoOn(account: BrowserAccount, args: GrokVideoArgs, signal: AbortSign
             if (Date.now() - sentAt > 60_000) {
               // What the page shows, for the error: a notice we do not know yet, a dialog, a changed composer.
               const shot = path.join(os.tmpdir(), `grok-nostart-${Date.now()}.png`);
-              await page.screenshot({ path: shot, fullPage: true }).catch(() => {});
+              // Short: a minimized window may not paint, and this is only for the error text.
+              await page.screenshot({ path: shot, fullPage: true, timeout: 10_000 }).catch(() => {});
               const text = (await page.locator('body').innerText().catch(() => '')).replace(/s+/g, ' ').slice(0, 300);
               throw new Error(`Grok: the clip did not start (the page stayed on the composer). Screenshot ${shot}. Page: ${text}`);
             }

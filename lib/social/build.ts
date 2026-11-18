@@ -574,6 +574,8 @@ export async function createRunFromTemplate(
   projectId: string,
   adapted: { product: string; shots: { index: number; view: string; endView: string | null; motion: string; overlayText: string | null }[] },
   models: { imageProvider?: string | null; videoProvider?: string | null } = {},
+  /** sets: a new set per shot index, in place of the reference's (templateFrameInstruction). */
+  opts: { sets?: Record<number, string> } = {},
 ): Promise<{ runId: string }> {
   const [project] = await db.select().from(socialProjects).where(eq(socialProjects.id, projectId));
   if (!project) throw new Error('Social project not found');
@@ -675,9 +677,9 @@ export async function createRunFromTemplate(
       sceneUrl,
       sceneEndUrl,
       needsEndFrame: Boolean(sceneEndUrl),
-      endFramePrompt: sceneEndUrl ? templateFrameInstruction(a.endView ?? shot.endView ?? a.view, adaptedFraming(a, 'endFraming') ?? shot.endFraming ?? adaptedFraming(a, 'framing') ?? shot.framing) : null,
-      frameSubject: templateFrameInstruction(a.view, adaptedFraming(a, 'framing') ?? shot.framing),
-      framePrompt: templateFrameInstruction(a.view, adaptedFraming(a, 'framing') ?? shot.framing),
+      endFramePrompt: sceneEndUrl ? templateFrameInstruction(a.endView ?? shot.endView ?? a.view, adaptedFraming(a, 'endFraming') ?? shot.endFraming ?? adaptedFraming(a, 'framing') ?? shot.framing, opts.sets?.[shot.index]) : null,
+      frameSubject: templateFrameInstruction(a.view, adaptedFraming(a, 'framing') ?? shot.framing, opts.sets?.[shot.index]),
+      framePrompt: templateFrameInstruction(a.view, adaptedFraming(a, 'framing') ?? shot.framing, opts.sets?.[shot.index]),
       animationSubject: a.motion,
       animationPrompt: composeReplicaMotion({ subject: a.motion, genSeconds: clipSecondsFor(videoProvider, shot.genLength), shotSeconds: seconds, cameraFixed: shot.cameraFixed, hasPerson: shot.hasPerson, used: shot.post?.actionInWindow ? shot.post : shot.post ? null : actionWindow(clipSecondsFor(videoProvider, shot.genLength), seconds, shot.hasPerson) }),
       cameraFixed: shot.cameraFixed,

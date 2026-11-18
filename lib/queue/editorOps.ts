@@ -25,6 +25,8 @@ import { lastShownFrame } from '../render/chain';
 import { upscaleAvailable } from '../render/upscale';
 import { characterPortraits } from './identity';
 import type { GenLength } from '../domain/types';
+import { readFile } from 'node:fs/promises';
+import { removeVeoWatermark } from '../render/veoWatermark';
 
 /**
  * Single-clip operations, driven from the editor.
@@ -354,7 +356,13 @@ export async function cameraFor(seg: { runId: string; startS: number }, post: Cl
  * smoother slow-down — cut again from the vendor's clip (rawVideoUrl). Local
  * and free: nothing is generated. `apply: false` only makes the preview.
  */
-export async function editClip(segmentId: string, post: ClipPost | null, apply: boolean): Promise<{ videoUrl: string }> {
+/**
+ * `keepCheck`: the clip's check stays — for an edit that changes no motion and no
+ * timing (the vendor's corner mark painted out of the same take, cleanFlowMark). A
+ * fresh check of an unchanged motion can come out differently (shot 1 of run
+ * ee33f1f6: 0.53× "too still" after passing) and send the auto-fix to remake it.
+ */
+export async function editClip(segmentId: string, post: ClipPost | null, apply: boolean, opts: { keepCheck?: boolean; why?: string } = {}): Promise<{ videoUrl: string }> {
   const [seg] = await db.select().from(segments).where(eq(segments.id, segmentId));
   if (!seg) throw new Error('Segment not found');
   if (['queued', 'frame_working', 'video_working'].includes(seg.state)) throw new Error('This shot is being generated.');
@@ -375,13 +383,31 @@ export async function editClip(segmentId: string, post: ClipPost | null, apply: 
       videoUrl,
       post: clean,
       // The check was of the clip before the edit: checked again on request.
-      qc: null,
-      qualityFlags: [],
-      videoHistory: withClipHistory(seg, 'clip edit'),
+      ...(opts.keepCheck ? {} : { qc: null, qualityFlags: [] }),
+      videoHistory: withClipHistory(seg, opts.why ?? 'clip edit'),
       updatedAt: new Date(),
     })
     .where(eq(segments.id, seg.id));
   return { videoUrl };
+}
+
+/**
+ * Paint Flow's corner mark (Veo / Omni, lib/render/veoWatermark.ts) out of a shot's
+ * vendor clip saved before that mark was known, then cut it again with its own
+ * edit. Free; the take, its motion and its check stay.
+ */
+export async function cleanFlowMark(segmentId: string, model: string): Promise<{ rawVideoUrl: string; videoUrl: string } | null> {
+  const [seg] = await db.select().from(segments).where(eq(segments.id, segmentId));
+  if (!seg?.rawVideoUrl) return null;
+  const file = localPath(seg.rawVideoUrl);
+  if (!file) return null;
+  const raw = await readFile(file);
+  const data = await removeVeoWatermark(raw, 'mp4', model);
+  if (data === raw) throw new Error('the mark could not be painted out');
+  const saved = await save({ data, ext: 'mp4', key: `flow-mark-clean|${seg.rawVideoUrl}` });
+  await db.update(segments).set({ rawVideoUrl: saved.url }).where(eq(segments.id, seg.id));
+  const { videoUrl } = await editClip(seg.id, (seg.post as ClipPost | null) ?? null, true, { keepCheck: true, why: 'mark painted out' });
+  return { rawVideoUrl: saved.url, videoUrl };
 }
 
 /**

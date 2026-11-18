@@ -16,14 +16,28 @@ import { db } from '../db';
 
 const HARNESS = sql`(SELECT id FROM brands WHERE slug = 'e2e-harness')`;
 
+/**
+ * The oldest queued job that may start now. A worker runs several jobs at once
+ * (WORKER_JOBS), so two rules keep them apart: never two jobs of one shot at a
+ * time, and a run's export waits while any shot of that run is still being made.
+ */
 export async function claimJob(): Promise<string | null> {
   const rows = await db.execute<{ id: string }>(sql`
     UPDATE jobs SET status = 'running', started_at = now()
     WHERE id = (
-      SELECT id FROM jobs
-      WHERE status = 'queued'
-        AND brand_id NOT IN ${HARNESS}
-      ORDER BY created_at
+      SELECT q.id FROM jobs q
+      WHERE q.status = 'queued'
+        AND q.brand_id NOT IN ${HARNESS}
+        AND NOT EXISTS (
+          SELECT 1 FROM jobs r
+          WHERE r.status = 'running'
+            AND (
+              (q.segment_id IS NOT NULL AND r.segment_id = q.segment_id)
+              OR (q.kind = 'render_export' AND r.run_id = q.run_id)
+              OR (r.kind = 'render_export' AND r.run_id = q.run_id)
+            )
+        )
+      ORDER BY q.created_at
       FOR UPDATE SKIP LOCKED
       LIMIT 1
     )

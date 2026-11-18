@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pool } from '../../lib/db';
 import { profileDir } from '../../lib/browser/chrome';
+import { atOnce } from '../../lib/accounts/atOnce';
 
 const dir = path.dirname(profileDir('flow'));
 const read = <T>(f: string, d: T): T => {
@@ -36,7 +37,7 @@ function cause(e: string): string {
     .catch(() => null);
   const since = process.argv[2] ? new Date(process.argv[2]) : (workerStart ?? new Date(Date.now() - 6 * 3600_000));
   const t = since.getTime();
-  console.log(`Flow since ${since.toLocaleString()} (now ${new Date().toLocaleString()}), FLOW_SLOTS=${process.env.FLOW_SLOTS ?? '5'}`);
+  console.log(`Flow since ${since.toLocaleString()} (now ${new Date().toLocaleString()}), FLOW_SLOTS=${atOnce('flowSlots')}`);
 
   const health = read<Record<string, { starts?: number[]; rest?: { until: number; reason: string } | null; off?: boolean }>>('account-health.json', {});
   const known = read<Record<string, { credits?: { plan: number | null; extra: number | null } | null; blocked?: { message: string } | null; flags?: { count: number } | null }>>('accounts.json', {});

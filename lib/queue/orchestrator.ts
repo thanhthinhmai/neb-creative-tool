@@ -1,4 +1,5 @@
 import { and, eq, inArray } from 'drizzle-orm';
+import { atOnce } from '../accounts/atOnce';
 import { classifyVendorError } from '../domain/vendorErrors';
 import { withReferenceGuide } from '../domain/compose';
 import { characterPortraits } from './identity';
@@ -53,7 +54,7 @@ const IMAGE_CONCURRENCY = Number(process.env.IMAGE_CONCURRENCY ?? 8);
  * limit (429s are retried), so more in flight finishes a long run sooner.
  */
 const OPENAI_IMAGE_CONCURRENCY = Number(process.env.OPENAI_IMAGE_CONCURRENCY ?? 16);
-const VIDEO_CONCURRENCY = Number(process.env.VIDEO_CONCURRENCY ?? 6);
+
 
 /** Bounded-concurrency map. Vendors rate-limit; unbounded fan-out just fails. */
 async function pMap<T, R>(
@@ -691,7 +692,8 @@ export async function generateMedia(
   let reference: Promise<string | null> | null = null;
   const qcReference = () => (reference ??= qcReferenceFor(runId).catch(() => null));
 
-  await pMap(needVideo, VIDEO_CONCURRENCY, async (seg) => {
+  // Settings › Pacing › At the same time (lib/accounts/atOnce.ts; VIDEO_CONCURRENCY in the environment).
+  await pMap(needVideo, atOnce('runVideos'), async (seg) => {
     try {
       // The pack shot: the photograph IS the shot, so the clip is a slow push
       // across it, rendered here with ffmpeg. No vendor call, nothing redrawn,

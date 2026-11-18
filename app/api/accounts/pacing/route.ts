@@ -14,6 +14,7 @@ import {
   type PacedKind,
 } from '@/lib/accounts/pacing';
 import { prioritySettings, savePriority } from '@/lib/accounts/priority';
+import { AT_ONCE, AT_ONCE_KEYS, atOnceSource, saveAtOnce, type AtOnceKey } from '@/lib/accounts/atOnce';
 
 /**
  * Pacing, warm-up and account order (Accounts page).
@@ -21,6 +22,7 @@ import { prioritySettings, savePriority } from '@/lib/accounts/priority';
  *   GET    { kinds: [{ kind, name, pace, defaults, warmup, warmupDefault, priority }],
  *            usage: { accountId: { hour, day, nextAt, warmup: {day, factor} | null, limits } } }
  *   POST   { kind, gapS?, perHour?, perDay?, warmup? }   save a kind's pace (0 = no limit) and/or warm-up on/off
+ *   POST   { atOnce: { flowSlots?, runVideos?, workerJobs? } }   jobs at the same time (null = back to .env.local)
  *   PATCH  { kind, mode?, order? }                      the order accounts are tried: 'auto' | 'manual', and the
  *                                                        whole manual order (account ids) — always all of it
  */
@@ -44,6 +46,7 @@ function state() {
       priority: prio[kind],
     })),
     usage,
+    atOnce: AT_ONCE_KEYS.map((key) => ({ key, ...AT_ONCE[key], ...atOnceSource(key) })),
   };
 }
 
@@ -55,6 +58,16 @@ export async function GET() {
 
 export async function POST(req: Request) {
   const body = await req.json().catch(() => ({}));
+  if (body?.atOnce && typeof body.atOnce === 'object') {
+    const values: Partial<Record<AtOnceKey, number | null>> = {};
+    for (const key of AT_ONCE_KEYS) if (key in body.atOnce) values[key] = body.atOnce[key] === null ? null : Number(body.atOnce[key]);
+    try {
+      saveAtOnce(values);
+    } catch (err) {
+      return bad(err instanceof Error ? err.message : String(err));
+    }
+    return NextResponse.json(state());
+  }
   if (!PACED_KINDS.includes(body?.kind)) return bad('unknown kind');
   try {
     if (body.gapS !== undefined || body.perHour !== undefined || body.perDay !== undefined)

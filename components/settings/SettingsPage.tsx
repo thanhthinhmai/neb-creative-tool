@@ -4,7 +4,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { PageHeader, PageShell, PageTabs } from '@/components/ui';
 import { ProxiesSection } from '../accounts/Proxies';
-import { PacingSection } from '../accounts/Pacing';
+import { AtOnceSection, PacingSection } from '../accounts/Pacing';
 import { NotifySection } from '../accounts/Notify';
 import { BackupSection } from '../accounts/Backup';
 import { ActivitySection } from './Activity';
@@ -50,7 +50,12 @@ export function SettingsPage({ initialTab, licenses = false }: { initialTab: Set
 
       {tab === 'general' && <GeneralSection />}
       {tab === 'proxies' && <ProxiesSection />}
-      {tab === 'pacing' && <PacingSection />}
+      {tab === 'pacing' && (
+        <div className="flex flex-col gap-6">
+          <AtOnceSection />
+          <PacingSection />
+        </div>
+      )}
       {tab === 'usage' && <UsageSection />}
       {tab === 'qc' && <AutoFixSection />}
       {tab === 'worker' && <WorkerSection />}

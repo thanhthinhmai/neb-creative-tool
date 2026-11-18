@@ -1072,8 +1072,8 @@
         ]
       },
       "post": {
-        "summary": "Save a kind's pace and/or warm-up",
-        "description": "Pacing is per kind of account (browser:flow, browser:chatgpt, browser:grok, codex, claude; API keys are never paced): least seconds between two jobs and most jobs per hour and per day, 0 = no limit. Warm-up slows a new account: day 1 at 30% of the caps, day 2 at 50%, day 3 at 70% (gap doubled), full pace from day 4. Kept in account-settings.json (the stores folder next to the browser profiles). When any of gapS, perHour, perDay is present the pace is saved: present values are rounded, non-positive or non-numeric ones become 0 (no limit), missing ones keep their current value. warmup is saved only when it is a boolean. Answers the same state as GET. Owner only.",
+        "summary": "Save a kind's pace and/or warm-up, or the jobs at the same time",
+        "description": "Pacing is per kind of account (browser:flow, browser:chatgpt, browser:grok, codex, claude; API keys are never paced): least seconds between two jobs and most jobs per hour and per day, 0 = no limit. Warm-up slows a new account: day 1 at 30% of the caps, day 2 at 50%, day 3 at 70% (gap doubled), full pace from day 4. Kept in account-settings.json (the stores folder next to the browser profiles). When any of gapS, perHour, perDay is present the pace is saved: present values are rounded, non-positive or non-numeric ones become 0 (no limit), missing ones keep their current value. warmup is saved only when it is a boolean. Answers the same state as GET. Owner only. Or, with atOnce instead of kind: how many jobs run at the same time — flowSlots (clips at once on one Flow account, 1–5), runVideos (clips a run starts at once in its first pass, 1–12), workerJobs (remakes the worker runs at once, 1–8); values are rounded and clamped to their range, null goes back to .env.local (FLOW_SLOTS, VIDEO_CONCURRENCY, WORKER_JOBS) or the default (2, 6, 4). Read on every use: the worker applies a change from its next job.",
         "operationId": "AccountHealth_savePace",
         "tags": [
           "Account Health"
@@ -1100,7 +1100,7 @@
             }
           },
           "400": {
-            "description": "kind is not one of browser:flow, browser:chatgpt, browser:grok, codex, claude (\"unknown kind\"), or the settings file could not be written (its message).",
+            "description": "kind is not one of browser:flow, browser:chatgpt, browser:grok, codex, claude (\"unknown kind\"), or the settings file could not be written (its message). With atOnce: a value that is not a number (its message).",
             "content": {
               "application/json": {
                 "schema": {
@@ -3460,7 +3460,8 @@
       "type": "object",
       "required": [
         "kinds",
-        "usage"
+        "usage",
+        "atOnce"
       ],
       "properties": {
         "kinds": {
@@ -3476,18 +3477,23 @@
           "additionalProperties": {
             "$ref": "#/components/schemas/AccountHealthPaceUsageDto"
           }
+        },
+        "atOnce": {
+          "type": "array",
+          "description": "Jobs at the same time: flowSlots, runVideos, workerJobs",
+          "items": {
+            "$ref": "#/components/schemas/AccountHealthAtOnceDto"
+          }
         }
       }
     },
     "AccountHealthPaceUpdateDto": {
       "type": "object",
-      "required": [
-        "kind"
-      ],
+      "required": [],
       "properties": {
         "kind": {
           "type": "string",
-          "description": "Paced kind",
+          "description": "Paced kind (required unless atOnce is sent)",
           "example": "browser:flow",
           "enum": [
             "browser:flow",
@@ -3516,8 +3522,33 @@
           "type": "boolean",
           "description": "Warm-up on/off for the kind; only applied when a boolean",
           "example": true
+        },
+        "atOnce": {
+          "type": "object",
+          "description": "Jobs at the same time; only the keys present change, null = back to .env.local / the default",
+          "properties": {
+            "flowSlots": {
+              "type": "number",
+              "nullable": true,
+              "description": "Clips at once on one Flow account, 1–5",
+              "example": 2
+            },
+            "runVideos": {
+              "type": "number",
+              "nullable": true,
+              "description": "Clips a run starts at once in its first pass, 1–12",
+              "example": 6
+            },
+            "workerJobs": {
+              "type": "number",
+              "nullable": true,
+              "description": "Remakes the worker runs at once, 1–8",
+              "example": 4
+            }
+          }
         }
-      }
+      },
+      "description": "Either kind (with its pace and/or warmup) or atOnce."
     },
     "AccountHealthPriorityUpdateDto": {
       "type": "object",
@@ -5279,6 +5310,77 @@
           "type": "string",
           "description": "code: the code shown on the sign-in page (trimmed); must be a string",
           "example": "abc123#state456"
+        }
+      }
+    },
+    "AccountHealthAtOnceDto": {
+      "type": "object",
+      "required": [
+        "key",
+        "label",
+        "about",
+        "env",
+        "min",
+        "max",
+        "fallback",
+        "value",
+        "source"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "enum": [
+            "flowSlots",
+            "runVideos",
+            "workerJobs"
+          ],
+          "example": "flowSlots"
+        },
+        "label": {
+          "type": "string",
+          "example": "Clips at once per Flow account"
+        },
+        "about": {
+          "type": "string"
+        },
+        "env": {
+          "type": "string",
+          "description": "The .env.local name",
+          "example": "FLOW_SLOTS"
+        },
+        "min": {
+          "type": "number",
+          "example": 1
+        },
+        "max": {
+          "type": "number",
+          "example": 5
+        },
+        "fallback": {
+          "type": "number",
+          "description": "Default when neither the page nor .env.local sets it",
+          "example": 5
+        },
+        "value": {
+          "type": "number",
+          "description": "In force now",
+          "example": 2
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "here",
+            "env",
+            "default"
+          ],
+          "description": "here = set on the page",
+          "example": "env"
+        },
+        "envValue": {
+          "type": "number",
+          "nullable": true,
+          "description": "The .env.local value, clamped",
+          "example": 2
         }
       }
     }

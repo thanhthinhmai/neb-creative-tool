@@ -1,5 +1,6 @@
 import type { Page } from 'playwright-core';
 import {
+  placeWindows,
   accountInfo,
   attach,
   backgroundTab,
@@ -269,11 +270,13 @@ export async function connectAccount(service: BrowserAccount): Promise<void> {
   const signIn = SIGN_IN_URL[accountInfo(service).service];
   const wasUp = await chromeIsUp(service);
   await openChrome(service, signIn);
-  if (!wasUp) return;
-  const { browser, context } = await attach(service);
+  // Back on the screen: job windows are kept off it (chrome.ts placeWindows), and Chrome
+  // may reopen a window where it was last.
+  const { browser, context } = await attach(service, { show: true });
   try {
+    await placeWindows(browser, 'show').catch(() => {});
     const page = context.pages()[0] ?? (await context.newPage());
-    await page.goto(signIn, { waitUntil: 'domcontentloaded' }).catch(() => {});
+    if (wasUp) await page.goto(signIn, { waitUntil: 'domcontentloaded' }).catch(() => {});
     await page.bringToFront();
   } finally {
     await browser.close().catch(() => {});

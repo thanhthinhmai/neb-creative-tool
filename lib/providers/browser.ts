@@ -4,7 +4,17 @@ import { localPath, persistRemote, save } from '../storage';
 import { FLOW_IMAGE_MODEL, FLOW_VIDEO_MODEL, flowImage, flowPlanLengths, flowVideo } from '../browser/flow';
 import { chatgptImage } from '../browser/chatgpt';
 import { GROK_BROWSER_LENGTHS, grokVideo } from '../browser/grok';
-import { removeVeoWatermark } from '../render/veoWatermark';
+import { removeFlowImageMark, removeVeoWatermark } from '../render/veoWatermark';
+import type { BrowserAccount } from '../browser/chrome';
+
+/**
+ * A Flow choice's model, and the one account it is pinned to: "Omni 1.2 Flash@flow-3"
+ * (runs.videoProvider "flow:Omni 1.2 Flash@flow-3"). Without "@…" any account may take it.
+ */
+export function splitFlowModel(model: string): { model: string; pin: BrowserAccount | null } {
+  const at = model.lastIndexOf('@');
+  return at > 0 ? { model: model.slice(0, at), pin: (model.slice(at + 1) || null) as BrowserAccount | null } : { model, pin: null };
+}
 import { PROMINENT_PEOPLE, withoutAnyName, withoutNames } from './promptSafety';
 import type { ImageProvider, ImageRequest, ImageResult, VideoProvider, VideoRequest, VideoResult } from './index';
 
@@ -53,17 +63,23 @@ function promptOf(req: ImageRequest): string {
 export class FlowImageProvider implements ImageProvider {
   readonly name: string;
 
-  /** `model` as Flow's model menu names it; FLOW_IMAGE_MODEL when not given. */
-  constructor(private readonly model: string = FLOW_IMAGE_MODEL) {
-    this.name = `flow:${model}`;
+  private readonly model: string;
+  private readonly pin: BrowserAccount | null;
+
+  /** `model` as Flow's model menu names it (FLOW_IMAGE_MODEL when not given), "@account" to pin one account. */
+  constructor(choice: string = FLOW_IMAGE_MODEL) {
+    this.name = `flow:${choice}`;
+    ({ model: this.model, pin: this.pin } = splitFlowModel(choice));
   }
 
   async generate(req: ImageRequest): Promise<ImageResult> {
     const refs = await Promise.all((req.referenceUrls ?? []).slice(0, FLOW_MAX_REFS).map(localFile));
     const out = await cancellable((signal) =>
-      flowImage({ prompt: promptOf(req), aspectRatio: req.aspectRatio, referenceFiles: refs, model: this.model }, signal),
+      flowImage({ prompt: promptOf(req), aspectRatio: req.aspectRatio, referenceFiles: refs, model: this.model, pin: this.pin }, signal),
     );
-    const saved = await save({ data: out.data, ext: out.ext, key: `flow|${randomUUID()}` });
+    // Flow's sparkle out before the frame is used: a video model would animate it with the picture.
+    const data = await removeFlowImageMark(out.data, out.ext);
+    const saved = await save({ data, ext: out.ext, key: `flow|${randomUUID()}` });
     return { imageUrl: saved.url };
   }
 }
@@ -71,9 +87,13 @@ export class FlowImageProvider implements ImageProvider {
 export class FlowVideoProvider implements VideoProvider {
   readonly name: string;
 
-  /** `model` as Flow's model menu names it; FLOW_VIDEO_MODEL when not given. */
-  constructor(private readonly model: string = FLOW_VIDEO_MODEL) {
-    this.name = `flow:${model}`;
+  private readonly model: string;
+  private readonly pin: BrowserAccount | null;
+
+  /** `model` as Flow's model menu names it (FLOW_VIDEO_MODEL when not given), "@account" to pin one account. */
+  constructor(choice: string = FLOW_VIDEO_MODEL) {
+    this.name = `flow:${choice}`;
+    ({ model: this.model, pin: this.pin } = splitFlowModel(choice));
   }
 
   /**
@@ -92,7 +112,7 @@ export class FlowVideoProvider implements VideoProvider {
     let prompt = withoutNames(req.cameraFixed ? `${req.prompt} The camera is locked: no pan, push, zoom or drift.` : req.prompt, req.avoidNames ?? []);
     const make = () =>
       cancellable((signal) =>
-        flowVideo({ prompt, aspectRatio: req.aspectRatio, lengthS: req.lengthS, startFile, endFile, model: this.model }, signal),
+        flowVideo({ prompt, aspectRatio: req.aspectRatio, lengthS: req.lengthS, startFile, endFile, model: this.model, pin: this.pin }, signal),
       );
     let scrubbed = false;
     // A clip Flow itself reports as failed is refunded, and these often pass on
@@ -119,7 +139,7 @@ export class FlowVideoProvider implements VideoProvider {
         console.warn(`[flow] ${message.slice(0, 160)} — trying again (${attempt}/${FLOW_VIDEO_RETRIES})`);
       }
     }
-    const data = await removeVeoWatermark(out.data, out.ext);
+    const data = await removeVeoWatermark(out.data, out.ext, this.model);
     const saved = await save({ data, ext: data === out.data ? out.ext : 'mp4', key: `flow|${randomUUID()}` });
     return { videoUrl: saved.url, durationS: out.durationS ?? req.lengthS };
   }

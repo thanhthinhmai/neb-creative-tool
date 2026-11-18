@@ -41,18 +41,32 @@ interface Usage {
   limits: Pace | null;
 }
 
+interface AtOnceRow {
+  key: string;
+  label: string;
+  about: string;
+  env: string;
+  min: number;
+  max: number;
+  fallback: number;
+  value: number;
+  source: 'here' | 'env' | 'default';
+  envValue: number | null;
+}
+
 interface PacingState {
   kinds: KindRow[];
   usage: Record<string, Usage>;
+  atOnce: AtOnceRow[];
   loaded: boolean;
 }
 
-let snap: PacingState = { kinds: [], usage: {}, loaded: false };
+let snap: PacingState = { kinds: [], usage: {}, atOnce: [], loaded: false };
 const listeners = new Set<() => void>();
 let timer: ReturnType<typeof setInterval> | null = null;
 
 function set(next: Omit<PacingState, 'loaded'>) {
-  snap = { ...next, loaded: true };
+  snap = { ...next, atOnce: next.atOnce ?? [], loaded: true };
   listeners.forEach((l) => l());
 }
 
@@ -77,7 +91,7 @@ function subscribe(l: () => void) {
   };
 }
 
-const EMPTY: PacingState = { kinds: [], usage: {}, loaded: false };
+const EMPTY: PacingState = { kinds: [], usage: {}, atOnce: [], loaded: false };
 
 export function usePacing(): PacingState {
   return useSyncExternalStore(
@@ -332,6 +346,100 @@ export function PacingSection() {
           <p>Warm-up: a new account gets 30% of the limits on its first day, 50% on the second, 70% on the third (and twice the wait), then the full pace.</p>
         </Details>
       </div>
+    </Card>
+  );
+}
+
+function AtOnceEditor({ row }: { row: AtOnceRow }) {
+  const [v, setV] = useState(row.value);
+  const [busy, setBusy] = useState(false);
+
+  async function save(value: number | null) {
+    setBusy(true);
+    const res = await fetch('/api/accounts/pacing', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ atOnce: { [row.key]: value } }),
+    }).catch(() => null);
+    const j = res ? await res.json().catch(() => null) : null;
+    setBusy(false);
+    if (res?.ok && j) {
+      set(j);
+      toast(`${row.label}: saved — the worker uses it from its next job.`, { tone: 'success' });
+    } else toast(j?.error ?? 'Could not save.', { tone: 'error' });
+  }
+
+  const from =
+    row.source === 'here' ? 'set here' : row.source === 'env' ? `from .env.local (${row.env}=${row.envValue})` : `default (${row.fallback})`;
+  return (
+    <tr>
+      <Td className="min-w-[200px]">
+        <div className="font-medium text-ink">{row.label}</div>
+        <div className="text-[13px] text-ink-3">{row.about}</div>
+      </Td>
+      <Td numeric>
+        <Input
+          type="number"
+          min={row.min}
+          max={row.max}
+          controlSize="sm"
+          aria-label={row.label}
+          value={v}
+          onChange={(e) => setV(Math.max(row.min, Math.min(row.max, Math.round(Number(e.target.value) || row.min))))}
+          className="w-[76px] text-right tabular-nums"
+        />
+      </Td>
+      <Td className="text-[13px] text-ink-3 whitespace-nowrap">
+        {row.min}–{row.max} · {from}
+      </Td>
+      <Td className="text-right">
+        <span className="inline-flex items-center justify-end gap-1.5">
+          {row.source === 'here' && (
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void save(null)} title={`Back to ${row.env} in .env.local, else ${row.fallback}`}>
+              Reset
+            </Button>
+          )}
+          <Button size="sm" variant="primary" disabled={busy || v === row.value} onClick={() => void save(v)}>
+            {busy ? 'Saving…' : 'Save'}
+          </Button>
+        </span>
+      </Td>
+    </tr>
+  );
+}
+
+/** Jobs at the same time: clips per Flow account, clips a run starts at once, remakes at once (lib/accounts/atOnce.ts). */
+export function AtOnceSection() {
+  const { atOnce, loaded } = usePacing();
+  return (
+    <Card>
+      <CardHeader
+        title="At the same time"
+        description="How many clips and remakes run together. The account limits below still apply: a Flow account never takes more clips than its own number, and waits its seconds between jobs."
+      />
+      {!loaded ? (
+        <p className="text-body text-ink-3">Reading…</p>
+      ) : !atOnce.length ? (
+        <p className="text-body text-warn">The server answered without these settings: it still runs older code. Restart the app (npm run dev), then reload this page.</p>
+      ) : (
+        <Table className="min-w-[640px]">
+          <thead>
+            <tr>
+              <Th>Setting</Th>
+              <Th numeric>At once</Th>
+              <Th>Range · where it comes from</Th>
+              <Th className="relative">
+                <span className="sr-only">Save</span>
+              </Th>
+            </tr>
+          </thead>
+          <tbody>
+            {atOnce.map((row) => (
+              <AtOnceEditor key={`${row.key}:${row.value}:${row.source}`} row={row} />
+            ))}
+          </tbody>
+        </Table>
+      )}
     </Card>
   );
 }

@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { Locator, Page } from 'playwright-core';
 import { accountInfo, attach, backgroundTab, BrowserBusy, busyHere, closeChromeNow, exclusive, profileDir, shared, slotsHere, type BrowserAccount } from './chrome';
 import { clearFlags, knownAccounts, knownAllSync, rememberAccount, rememberBlocked, rememberCredits, rememberFlag, rememberVideoLengths } from './known';
-import { clearNeedsLogin, health, markNeedsLogin, noteFailure, noteStart, noteSuccess, orderOrWait } from '../accounts/health';
+import { AllAccountsResting, blockedReason, WAIT_FOR_PACE_MS, WAIT_FOR_REST_MS, clearNeedsLogin, health, restNow, markNeedsLogin, noteFailure, noteStart, noteSuccess, orderOrWait } from '../accounts/health';
 
 /**
  * How long an account Flow flagged for unusual activity ("We noticed some
@@ -17,6 +17,7 @@ import { clearNeedsLogin, health, markNeedsLogin, noteFailure, noteStart, noteSu
 const FLAGGED_REST_MIN = [5, 10, 30];
 const flaggedRestMs = (count: number) => FLAGGED_REST_MIN[Math.min(count, FLAGGED_REST_MIN.length) - 1] * 60_000;
 import { applyPriority } from '../accounts/priority';
+import { atOnce } from '../accounts/atOnce';
 import { logSwitch } from '../accounts/events';
 import { account as apiAccount, generateImage, isBusy, startVideo, uploadImage, videoCost, videoState, type Media } from './flowApi';
 
@@ -28,7 +29,8 @@ import { account as apiAccount, generateImage, isBusy, startVideo, uploadImage, 
  */
 const apiMode = () => process.env.FLOW_MODE !== 'ui';
 /** Jobs at once per account by API (owner's choice 2026-11-17, as G-Labs: 5). */
-const FLOW_SLOTS = Math.max(1, Number(process.env.FLOW_SLOTS ?? 5));
+/** Clips at once per account by API: Settings › Pacing (lib/accounts/atOnce.ts), read on each use. */
+const flowSlots = () => atOnce('flowSlots');
 /** Seconds between a clip's status checks (Flow's page checks every 5). */
 const API_POLL_MS = 5000;
 /** A "too many jobs at once" refusal is sent again after this, up to this many times. */
@@ -827,9 +829,10 @@ const OTHER_ACCOUNT = (message: string) =>
  * takes the job; a failed generation or a refused prompt is not passed on —
  * that is about the prompt, and a started clip may already have been paid for.
  */
-async function run<T>(signal: AbortSignal | undefined, job: (page: Page) => Promise<T>, only?: BrowserAccount, prefer?: (account: BrowserAccount) => boolean): Promise<T> {
+async function run<T>(signal: AbortSignal | undefined, job: (page: Page) => Promise<T>, only?: BrowserAccount, prefer?: (account: BrowserAccount) => boolean, pin?: BrowserAccount | null): Promise<T> {
   // `only`: that account and no other, even turned off (a test of one account, scripts/qc-arena/try-shot.ts).
   if (only) return runOn(only, signal, job);
+  if (pin) return runPinned(pin, signal, job);
   // `prefer`: the accounts that can do the job as planned go first (a short clip: an Ultra plan), the others stay as a fallback.
   const ranked = await flowOrder();
   const order = prefer ? [...ranked.filter(prefer), ...ranked.filter((a) => !prefer(a))] : ranked;
@@ -844,7 +847,9 @@ async function run<T>(signal: AbortSignal | undefined, job: (page: Page) => Prom
         if (err instanceof BrowserBusy) continue;
         tried.add(account);
         const message = err instanceof Error ? err.message : String(err);
-        if (signal?.aborted || !OTHER_ACCOUNT(message)) throw err;
+        // Stopped before its paid call because this account went to rest meanwhile (stopIfResting):
+        // nothing was spent, another account can take it.
+        if (signal?.aborted || !(OTHER_ACCOUNT(message) || err instanceof AllAccountsResting)) throw err;
         last = err;
         if (order.some((a) => !tried.has(a))) {
           console.warn(`[flow] ${accountInfo(account).name}: ${message.slice(0, 120)} — trying the next account`);
@@ -856,8 +861,28 @@ async function run<T>(signal: AbortSignal | undefined, job: (page: Page) => Prom
   throw last ?? new Error('Google Flow: no account is usable. Open Accounts and connect one.');
 }
 
+/**
+ * A run pinned to one Flow account (its video choice "flow:<model>@<account>", the
+ * owner's pick): that account only, never passed on to another. While it is off,
+ * resting, paced or signed out the job is "not sent" (AllAccountsResting), so the
+ * auto-fix waits for it instead of spending one of the shot's tries.
+ */
+async function runPinned<T>(account: BrowserAccount, signal: AbortSignal | undefined, job: (page: Page) => Promise<T>): Promise<T> {
+  // As orderOrWait does for the shared pool: a pace gap is waited out (up to WAIT_FOR_PACE_MS),
+  // a short rest too (WAIT_FOR_REST_MS); anything longer leaves the job "not sent".
+  for (;;) {
+    const blocked = blockedReason(`browser:${account}`);
+    if (!blocked) break;
+    const left = blocked.until ? blocked.until - Date.now() : Infinity;
+    const wait = blocked.kind === 'pace' ? WAIT_FOR_PACE_MS : blocked.kind === 'rest' ? WAIT_FOR_REST_MS : 0;
+    if (left > wait) throw new AllAccountsResting(`${accountInfo(account).name} (this run's only Flow account)`, blocked.until ?? null, blocked.reason, blocked.kind === 'pace');
+    await sleep(Math.max(250, left + 250), signal);
+  }
+  return runOn(account, signal, job);
+}
+
 /** No free place on this account in this process: by API, all its slots; by the page, its one window. */
-const full = (account: BrowserAccount) => (apiMode() ? slotsHere(account) >= FLOW_SLOTS : busyHere(account));
+const full = (account: BrowserAccount) => (apiMode() ? slotsHere(account) >= flowSlots() : busyHere(account));
 
 /** Jobs by API share the account's tab: the first one puts it on the project, the others wait for that. */
 const preparing = new Map<BrowserAccount, Promise<unknown>>();
@@ -868,10 +893,13 @@ function prepared(account: BrowserAccount, page: Page): Promise<void> {
   return next;
 }
 
+/** Accounts whose Chrome is to be started afresh (flagged) once their running jobs are done. */
+const restartPending = new Set<BrowserAccount>();
+
 async function runOn<T>(account: BrowserAccount, signal: AbortSignal | undefined, job: (page: Page) => Promise<T>, waitMs?: number): Promise<T> {
   const api = apiMode();
   const lock = <R>(fn: () => Promise<R>) =>
-    api ? shared(account, FLOW_SLOTS, fn, waitMs === undefined ? undefined : { waitMs }) : exclusive(account, fn, waitMs === undefined ? undefined : { waitMs });
+    api ? shared(account, flowSlots(), fn, waitMs === undefined ? undefined : { waitMs }) : exclusive(account, fn, waitMs === undefined ? undefined : { waitMs });
   return lock(
     async () => {
       if (signal?.aborted) throw new Error('Cancelled by user');
@@ -955,7 +983,12 @@ async function runOn<T>(account: BrowserAccount, signal: AbortSignal | undefined
         if (!api) await closeSettings(page).catch(() => {});
         await detach();
         // Flagged: this account's Chrome is closed, the next job opens it again (still inside the lock).
-        if (restartChrome) {
+        // Not while another job of this account is still running in that Chrome (a clip already
+        // started and paid for would be lost, seen 2026-11-18 on flow-3: "Target page … closed"):
+        // the last job of the account to finish closes it.
+        if (restartChrome) restartPending.add(account);
+        if (restartPending.has(account) && (!api || slotsHere(account) <= 1)) {
+          restartPending.delete(account);
           await closeChromeNow(account).catch(() => {});
           console.warn(`[flow] ${accountInfo(account).name}: Chrome closed after "unusual activity"; it starts afresh at the next job.`);
         }
@@ -1006,12 +1039,42 @@ async function fetchClip(page: Page, url: string, signal?: AbortSignal): Promise
   }
 }
 
+/**
+ * A job by API that got ready on an account which went to rest meanwhile (another job of it
+ * was flagged, it was turned off or signed out): stopped before its paid call, as "not sent"
+ * (AllAccountsResting), so it costs no credits and no try. Without this, the second clip of
+ * flow-3 went out 16 s after the first was flagged (2026-11-18) and earned it a second flag.
+ * Pace is not checked here: this job's own start already counts in it.
+ */
+function stopIfResting(account: BrowserAccount | undefined): void {
+  if (!account) return;
+  const id = `browser:${account}`;
+  const h = health(id);
+  const name = `${accountInfo(account).name} (it went to rest while this job got ready)`;
+  if (h.off) throw new AllAccountsResting(name, null, 'turned off');
+  if (h.needsLogin) throw new AllAccountsResting(name, null, h.needsLogin.reason);
+  const rest = restNow(id, null, h);
+  if (rest) throw new AllAccountsResting(name, rest.until, rest.reason);
+}
+
+/** Before the paid call: a failure while the account went to rest (its Chrome closed under us) is "not sent". */
+async function beforeStart<T>(account: BrowserAccount | undefined, step: () => Promise<T>): Promise<T> {
+  stopIfResting(account);
+  try {
+    return await step();
+  } catch (err) {
+    stopIfResting(account);
+    throw err;
+  }
+}
+
 async function apiImage(page: Page, args: { prompt: string; aspectRatio: string; referenceFiles: string[]; model: string }, signal?: AbortSignal): Promise<FlowResult> {
-  const references: Media[] = [];
-  for (const file of args.referenceFiles) references.push(await uploadImage(page, file));
   const account = pageAccount.get(page);
+  const references: Media[] = [];
+  for (const file of args.referenceFiles) references.push(await beforeStart(account, () => uploadImage(page, file)));
+  stopIfResting(account);
   if (account) noteStart(`browser:${account}`);
-  const url = await busyRetry(() => generateImage(page, { prompt: args.prompt, aspect: flowAspect(args.aspectRatio, false), model: args.model, references }), signal);
+  const url = await busyRetry(() => (stopIfResting(account), generateImage(page, { prompt: args.prompt, aspect: flowAspect(args.aspectRatio, false), model: args.model, references })), signal);
   const data = await download(page, url);
   return { data, ext: mediaExt(data) };
 }
@@ -1035,10 +1098,12 @@ async function apiVideo(
     if (plan.credits < cost) throw new Error(`${FLOW_LOW_CREDITS} ${name} has ${plan.credits} credits; ${args.model} ${length}s costs ${cost} — another account takes it; add credits to use this one again.`);
   }
   const aspect = flowAspect(args.aspectRatio, true) as '9:16' | '16:9';
-  const start = await uploadImage(page, args.startFile);
-  const end = args.endFile ? await uploadImage(page, args.endFile) : null;
+  const start = await beforeStart(account, () => uploadImage(page, args.startFile));
+  const end = args.endFile ? await beforeStart(account, () => uploadImage(page, args.endFile!)) : null;
+  stopIfResting(account);
   if (account) noteStart(`browser:${account}`);
-  const started = await busyRetry(() => startVideo(page, { prompt: args.prompt, aspect, model: args.model, start, end, lengthS: length, ultra }), signal);
+  // Checked again right before each paid call (busyRetry tries again after "busy").
+  const started = await busyRetry(() => (stopIfResting(account), startVideo(page, { prompt: args.prompt, aspect, model: args.model, start, end, lengthS: length, ultra })), signal);
   console.log(`[flow] ${name}: ${args.model} ${length}s started as ${started.id} (${cost} credits${started.credits != null ? `, ${started.credits} left` : ''})`);
   if (account && started.credits != null) await rememberCredits(account, { plan: started.credits, extra: null }).catch(() => {});
   const deadline = Date.now() + VIDEO_TIMEOUT_MS;
@@ -1086,9 +1151,9 @@ async function typeAndStart(page: Page, prompt: string): Promise<{ job: string; 
   return { job: randomUUID(), ids, srcs, at: Date.now() };
 }
 
-export function flowImage(args: { prompt: string; aspectRatio: string; referenceFiles: string[]; model?: string; account?: BrowserAccount }, signal?: AbortSignal): Promise<FlowResult> {
+export function flowImage(args: { prompt: string; aspectRatio: string; referenceFiles: string[]; model?: string; account?: BrowserAccount; pin?: BrowserAccount | null }, signal?: AbortSignal): Promise<FlowResult> {
   const model = args.model ?? FLOW_IMAGE_MODEL;
-  if (apiMode()) return run(signal, (page) => apiImage(page, { ...args, model }, signal), args.account);
+  if (apiMode()) return run(signal, (page) => apiImage(page, { ...args, model }, signal), args.account, undefined, args.pin);
   return run(signal, async (page) => {
     const pop = await openSettings(page);
     await pickRadio(pop, 'Image', 'mode');
@@ -1102,11 +1167,11 @@ export function flowImage(args: { prompt: string; aspectRatio: string; reference
     }
     const started = await typeAndStart(page, args.prompt);
     return waitForResult(page, args.prompt, started, 'image', IMAGE_TIMEOUT_MS, signal);
-  }, args.account);
+  }, args.account, undefined, args.pin);
 }
 
 export function flowVideo(
-  args: { prompt: string; aspectRatio: string; lengthS: number; startFile: string; endFile?: string | null; model?: string; account?: BrowserAccount },
+  args: { prompt: string; aspectRatio: string; lengthS: number; startFile: string; endFile?: string | null; model?: string; account?: BrowserAccount; pin?: BrowserAccount | null },
   signal?: AbortSignal,
 ): Promise<FlowResult> {
   const model = args.model ?? FLOW_VIDEO_MODEL;
@@ -1115,7 +1180,7 @@ export function flowVideo(
   const planned = pickLength(flowPlanLengths(model), args.lengthS);
   const offers = (a: BrowserAccount) => Boolean(knownAllSync()[a]?.videoLengths?.[model]?.includes(planned));
   const prefer = planned < Math.max(...flowVideoLengths(model)) ? offers : undefined;
-  if (apiMode()) return run(signal, (page) => apiVideo(page, { ...args, model }, signal), args.account, prefer);
+  if (apiMode()) return run(signal, (page) => apiVideo(page, { ...args, model }, signal), args.account, prefer, args.pin);
   return run(signal, async (page) => {
     await silentVideos(page);
     const pop = await openSettings(page);
@@ -1159,7 +1224,7 @@ export function flowVideo(
     const started = await typeAndStart(page, args.prompt);
     const out = await waitForResult(page, args.prompt, started, 'video', VIDEO_TIMEOUT_MS, signal);
     return { ...out, durationS: length };
-  }, args.account, planned < Math.max(...flowVideoLengths(model)) ? offers : undefined);
+  }, args.account, planned < Math.max(...flowVideoLengths(model)) ? offers : undefined, args.pin);
 }
 
 /** The shortest length that covers the shot, else the longest there is. */

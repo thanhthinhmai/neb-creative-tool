@@ -1,4 +1,4 @@
-import { accountUsable } from '../browser/known';
+import { accountUsable, knownAccounts } from '../browser/known';
 import { codexStatus } from '../codex/auth';
 import { FLOW_IMAGE_MODEL, FLOW_VIDEO_MODEL } from '../browser/flow';
 import { GROK_BROWSER_RESOLUTION } from '../browser/grok';
@@ -205,9 +205,16 @@ export async function modelChoiceProblem(imageChoice: string | null, videoChoice
     ['video', videoChoice, videoModelOptions],
   ] as const) {
     if (!choice) continue;
-    const option = (await list()).find((o) => o.id === choice);
+    // "flow:<model>@<account>": the model pinned to one Flow account (lib/providers/browser.ts splitFlowModel).
+    const at = choice.startsWith('flow:') ? choice.lastIndexOf('@') : -1;
+    const id = at > 0 ? choice.slice(0, at) : choice;
+    const option = (await list()).find((o) => o.id === id);
     if (!option) return `unknown ${what} model "${choice}"`;
     if (!option.available) return `${option.label}: ${option.hint}`;
+    if (at > 0) {
+      const pin = choice.slice(at + 1);
+      if (!(await knownAccounts('flow')).some((a) => a.account === pin)) return `${option.label}: there is no Flow account "${pin}" (Accounts page)`;
+    }
   }
   if (videoChoice && !drawsRealFrames(imageChoice)) {
     return 'A real video model needs real starter frames: pick an image model too (the default is mock).';

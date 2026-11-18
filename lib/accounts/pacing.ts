@@ -58,6 +58,8 @@ export interface Settings {
   /** Set once the accounts present when warm-up came in were marked warmed. */
   warmupInit?: number;
   priority?: Partial<Record<PacedKind, { mode: 'auto' | 'manual'; order: string[] }>>;
+  /** Jobs at the same time (lib/accounts/atOnce.ts). */
+  atOnce?: Partial<Record<'flowSlots' | 'runVideos' | 'workerJobs', number>>;
 }
 
 export function readSettings(): Settings {

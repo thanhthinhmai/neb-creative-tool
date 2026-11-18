@@ -178,7 +178,14 @@ export async function closeChromeNow(account: BrowserAccount): Promise<void> {
  * account: no job of this or another process is in the window); otherwise it
  * is used as it is and a warning logged.
  */
-export async function openChrome(account: BrowserAccount, url: string = accountInfo(account).url, opts?: { restart?: boolean }): Promise<void> {
+/**
+ * `minimized`: the window is made off the screen (OFFSCREEN), only its taskbar button shows —
+ * every window opened for a job, Flow, ChatGPT and Grok alike (the owner's call, 2026-11-18:
+ * nothing may come over the work they are doing). Jobs work in background tabs, which run
+ * the same there (the throttling flags below; checked with loads, clicks and screenshots).
+ * The sign-in window (connectAccount) opens in front.
+ */
+export async function openChrome(account: BrowserAccount, url: string = accountInfo(account).url, opts?: { restart?: boolean; minimized?: boolean }): Promise<void> {
   const want = await wantedProxy(account);
   if (await chromeIsUp(account)) {
     const had = launchedProxy(account) ?? '';
@@ -206,6 +213,9 @@ export async function openChrome(account: BrowserAccount, url: string = accountI
       '--disable-background-timer-throttling',
       '--disable-renderer-backgrounding',
       '--disable-backgrounding-occluded-windows',
+      // Made off the screen from the start: no flash over the person's work, and never a
+      // minimized window to restore (restoring one can take the keyboard focus).
+      ...(opts?.minimized ? [`--window-position=${OFFSCREEN.left},${OFFSCREEN.top}`, `--window-size=${OFFSCREEN.width},${OFFSCREEN.height}`] : []),
       ...(want ? [`--proxy-server=${want}`, '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] : []),
       url,
     ],
@@ -269,10 +279,48 @@ export async function closeHungTabs(account: BrowserAccount): Promise<number> {
   return closed;
 }
 
-/** Attach to this account's Chrome (starting it if needed). Close with `browser.close()` only detaches. */
-export async function attach(account: BrowserAccount): Promise<{ browser: Browser; context: BrowserContext }> {
+/**
+ * Where a job's Chrome window is kept: open but off the screen. A minimized window comes
+ * back over the person's work when its taskbar button is clicked (Windows always restores
+ * it); one placed out here still shows on the taskbar, and a click "opens" it where
+ * nothing is visible (the owner's call, 2026-11-18). Not headless: Google rates a
+ * headless browser as a bot, and Flow flags accounts for less.
+ */
+const OFFSCREEN = { left: -25000, top: -25000, width: 1280, height: 900 };
+
+/** Every window of this Chrome off the screen (hide) or back in the middle of it (show). */
+export async function placeWindows(browser: Browser, where: 'hide' | 'show'): Promise<void> {
+  const cdp = await browser.newBrowserCDPSession();
+  try {
+    const { targetInfos } = (await cdp.send('Target.getTargets')) as { targetInfos: { targetId: string; type: string }[] };
+    const windows = new Set<number>();
+    for (const t of targetInfos.filter((x) => x.type === 'page')) {
+      const w = (await cdp.send('Browser.getWindowForTarget', { targetId: t.targetId }).catch(() => null)) as { windowId: number } | null;
+      if (w) windows.add(w.windowId);
+    }
+    for (const windowId of windows) {
+      const { bounds } = (await cdp.send('Browser.getWindowBounds', { windowId })) as { bounds: { left: number; top: number; windowState: string } };
+      if (where === 'hide' && bounds.windowState === 'normal' && bounds.left === OFFSCREEN.left && bounds.top === OFFSCREEN.top) continue;
+      // Hiding never restores a minimized (or maximized / fullscreen) window: restoring can take
+      // the keyboard focus from what the person is doing. Only a window shown on the screen moves.
+      if (where === 'hide' && bounds.windowState !== 'normal') continue;
+      // Position and size only apply to a "normal" window.
+      if (bounds.windowState !== 'normal') await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
+      await cdp.send('Browser.setWindowBounds', { windowId, bounds: where === 'hide' ? OFFSCREEN : { left: 80, top: 40, width: 1280, height: 900 } });
+    }
+  } finally {
+    await cdp.detach().catch(() => {});
+  }
+}
+
+/**
+ * Attach to this account's Chrome (starting it if needed); its windows are kept off the
+ * screen (placeWindows) unless `show` (the sign-in window, connectAccount).
+ * Close with `browser.close()` only detaches.
+ */
+export async function attach(account: BrowserAccount, opts?: { show?: boolean }): Promise<{ browser: Browser; context: BrowserContext }> {
   // Inside exclusive() the window is ours: a Chrome on the wrong proxy is restarted.
-  await openChrome(account, undefined, { restart: holding.has(account) });
+  await openChrome(account, undefined, { restart: holding.has(account), minimized: !opts?.show });
   const browser = await chromium.connectOverCDP(debugUrl(account), { timeout: 30_000 }).catch(async (err) => {
     // A frozen tab blocks the connect: close it and try once more.
     if (!/Timeout/i.test(String(err)) || !(await closeHungTabs(account).catch(() => 0))) throw err;
@@ -280,6 +328,7 @@ export async function attach(account: BrowserAccount): Promise<{ browser: Browse
   });
   const context = browser.contexts()[0];
   if (!context) throw new Error(`Chrome for ${accountInfo(account).name} has no window open.`);
+  if (!opts?.show) await placeWindows(browser, 'hide').catch(() => {});
   return { browser, context };
 }
 
