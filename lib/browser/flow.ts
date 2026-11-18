@@ -3,7 +3,7 @@ import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { Locator, Page } from 'playwright-core';
-import { accountInfo, attach, backgroundTab, BrowserBusy, busyHere, closeChromeNow, exclusive, profileDir, type BrowserAccount } from './chrome';
+import { accountInfo, attach, backgroundTab, BrowserBusy, busyHere, closeChromeNow, exclusive, profileDir, shared, slotsHere, type BrowserAccount } from './chrome';
 import { clearFlags, knownAccounts, knownAllSync, rememberAccount, rememberBlocked, rememberCredits, rememberFlag, rememberVideoLengths } from './known';
 import { clearNeedsLogin, health, markNeedsLogin, noteFailure, noteStart, noteSuccess, orderOrWait } from '../accounts/health';
 
@@ -18,6 +18,22 @@ const FLAGGED_REST_MIN = [5, 10, 30];
 const flaggedRestMs = (count: number) => FLAGGED_REST_MIN[Math.min(count, FLAGGED_REST_MIN.length) - 1] * 60_000;
 import { applyPriority } from '../accounts/priority';
 import { logSwitch } from '../accounts/events';
+import { account as apiAccount, generateImage, isBusy, startVideo, uploadImage, videoCost, videoState, type Media } from './flowApi';
+
+/**
+ * How jobs reach Flow: by its own calls from the Flow tab (flowApi.ts, the
+ * default since 2026-11-17, the way G-Labs Studio works), or by clicking its
+ * page ("ui"). No fallback from one to the other (owner's choice): FLOW_MODE=ui
+ * is for scripts that need the page's own requests (scripts/qc-arena/dry-flow.ts).
+ */
+const apiMode = () => process.env.FLOW_MODE !== 'ui';
+/** Jobs at once per account by API (owner's choice 2026-11-17, as G-Labs: 5). */
+const FLOW_SLOTS = Math.max(1, Number(process.env.FLOW_SLOTS ?? 5));
+/** Seconds between a clip's status checks (Flow's page checks every 5). */
+const API_POLL_MS = 5000;
+/** A "too many jobs at once" refusal is sent again after this, up to this many times. */
+const BUSY_WAIT_MS = 30_000;
+const BUSY_TRIES = 6;
 
 /** Which account a work page belongs to, so the moment Start is clicked counts for that account's pace. */
 const pageAccount = new WeakMap<Page, BrowserAccount>();
@@ -48,10 +64,24 @@ const pageAccount = new WeakMap<Page, BrowserAccount>();
  */
 
 export const FLOW_IMAGE_MODEL = process.env.FLOW_IMAGE_MODEL || 'Nano Banana Pro';
-export const FLOW_VIDEO_MODEL = process.env.FLOW_VIDEO_MODEL || 'Veo 3.1 - Fast';
+/**
+ * Omni 1.2 Flash since 2026-11-17: Veo 3.1 Fast / Quality and Omni 1.1 leave
+ * Flow on Dec 5 (its model menu says so), and on three real shots (start + end
+ * frame) Omni 1.2 kept to the prompt's timing ("in the first second …") and
+ * reached the end frame where Veo 3.1 Lite lagged by 1–2 s; Fast jumped in one.
+ * 24 credits per 8 s on Pro (Lite 10, Fast 20).
+ */
+export const FLOW_VIDEO_MODEL = process.env.FLOW_VIDEO_MODEL || 'Omni 1.2 Flash';
 /** The start of the error when Flow waits for the account holder (a notice only they can answer). */
 export const FLOW_NEEDS_CONSENT = 'Flow: waiting for you to confirm a notice in the Flow window.';
 export const FLOW_OUT_OF_CREDITS = 'Flow: out of credits (0 Flow credits, 0 AI credits).';
+/**
+ * The start of the error when the account has credits, but fewer than this job
+ * costs: Flow swaps its Start button for an orange "Insufficient credits
+ * warning" (seen 2026-11-17 on a start + end frame clip). Another account can
+ * do the job; this one may still do cheaper ones.
+ */
+export const FLOW_LOW_CREDITS = 'Flow: not enough credits left for this job.';
 /** The start of the error when the account's Chrome is signed out of Google. */
 export const FLOW_NOT_SIGNED_IN = 'Google Flow is not signed in.';
 const IMAGE_TIMEOUT_MS = Number(process.env.FLOW_IMAGE_TIMEOUT_MS ?? 4 * 60 * 1000);
@@ -746,6 +776,13 @@ const creditsReadAt = new Map<BrowserAccount, number>();
 async function noteCredits(page: Page, account: BrowserAccount, force = false): Promise<{ plan: number | null; extra: number | null } | null> {
   if (!force && Date.now() - (creditsReadAt.get(account) ?? 0) < 5 * 60_000) return null;
   creditsReadAt.set(account, Date.now());
+  if (apiMode()) {
+    const n = (await apiAccount(page))?.credits ?? null;
+    if (n === null) return null;
+    const c = { plan: n, extra: null };
+    await rememberCredits(account, c).catch(() => {});
+    return c;
+  }
   const credits = await readFlowCredits(page).catch(() => null);
   if (credits) await rememberCredits(account, credits).catch(() => {});
   return credits;
@@ -781,7 +818,7 @@ export async function flowOrder(): Promise<BrowserAccount[]> {
 
 /** Errors about the account, not the prompt: another account can do the job. */
 const OTHER_ACCOUNT = (message: string) =>
-  message.startsWith(FLOW_OUT_OF_CREDITS) || message.startsWith(FLOW_NEEDS_CONSENT) || message.startsWith(FLOW_NOT_SIGNED_IN);
+  message.startsWith(FLOW_OUT_OF_CREDITS) || message.startsWith(FLOW_LOW_CREDITS) || message.startsWith(FLOW_NEEDS_CONSENT) || message.startsWith(FLOW_NOT_SIGNED_IN);
 
 /**
  * A job on one of the Flow accounts: first a free one (not used by this
@@ -800,7 +837,7 @@ async function run<T>(signal: AbortSignal | undefined, job: (page: Page) => Prom
   let last: unknown = null;
   for (const wait of [false, true]) {
     for (const account of order) {
-      if (tried.has(account) || (!wait && busyHere(account))) continue;
+      if (tried.has(account) || (!wait && full(account))) continue;
       try {
         return await runOn(account, signal, job, wait ? undefined : 0);
       } catch (err) {
@@ -819,15 +856,38 @@ async function run<T>(signal: AbortSignal | undefined, job: (page: Page) => Prom
   throw last ?? new Error('Google Flow: no account is usable. Open Accounts and connect one.');
 }
 
+/** No free place on this account in this process: by API, all its slots; by the page, its one window. */
+const full = (account: BrowserAccount) => (apiMode() ? slotsHere(account) >= FLOW_SLOTS : busyHere(account));
+
+/** Jobs by API share the account's tab: the first one puts it on the project, the others wait for that. */
+const preparing = new Map<BrowserAccount, Promise<unknown>>();
+function prepared(account: BrowserAccount, page: Page): Promise<void> {
+  const prev = preparing.get(account) ?? Promise.resolve();
+  const next = prev.catch(() => undefined).then(() => openProject(page, account));
+  preparing.set(account, next.catch(() => undefined));
+  return next;
+}
+
 async function runOn<T>(account: BrowserAccount, signal: AbortSignal | undefined, job: (page: Page) => Promise<T>, waitMs?: number): Promise<T> {
-  return exclusive(
-    account,
+  const api = apiMode();
+  const lock = <R>(fn: () => Promise<R>) =>
+    api ? shared(account, FLOW_SLOTS, fn, waitMs === undefined ? undefined : { waitMs }) : exclusive(account, fn, waitMs === undefined ? undefined : { waitMs });
+  return lock(
     async () => {
       if (signal?.aborted) throw new Error('Cancelled by user');
       const { page, detach } = await workPage(account);
       pageAccount.set(page, account);
       let restartChrome = false;
       try {
+        if (api) {
+          await prepared(account, page);
+          const out = await job(page);
+          await rememberBlocked(account, null).catch(() => {});
+          await clearFlags(account).catch(() => {});
+          noteSuccess(`browser:${account}`);
+          clearNeedsLogin(`browser:${account}`);
+          return out;
+        }
         await openProject(page, account);
         // A notice left open by an earlier job blocks every click.
         if (
@@ -871,6 +931,12 @@ async function runOn<T>(account: BrowserAccount, signal: AbortSignal | undefined
           noteFailure(id, { kind: 'quota', reason: `Flow flagged unusual activity (${count} in a row, resting ${minutes} min)`, resetAt: Date.now() + ms, maxMs: ms });
           restartChrome = true;
         }
+        // Too few credits for this job: read them again (the order puts emptier accounts last)
+        // and mark it, so the next jobs try the others first. Not rested: cheaper jobs may still fit.
+        if (message.startsWith(FLOW_LOW_CREDITS)) {
+          await noteCredits(page, account, true).catch(() => null);
+          await rememberBlocked(account, message).catch(() => {});
+        }
         if (message.startsWith(FLOW_NOT_SIGNED_IN)) {
           await rememberAccount(account, false, null).catch(() => {});
           markNeedsLogin(id, `${accountInfo(account).name} is not signed in.`);
@@ -886,7 +952,7 @@ async function runOn<T>(account: BrowserAccount, signal: AbortSignal | undefined
         }
         throw err;
       } finally {
-        await closeSettings(page).catch(() => {});
+        if (!api) await closeSettings(page).catch(() => {});
         await detach();
         // Flagged: this account's Chrome is closed, the next job opens it again (still inside the lock).
         if (restartChrome) {
@@ -895,8 +961,97 @@ async function runOn<T>(account: BrowserAccount, signal: AbortSignal | undefined
         }
       }
     },
-    waitMs === undefined ? undefined : { waitMs },
   );
+}
+
+// ── By API (flowApi.ts) ─────────────────────────────────────────────────────
+
+/** Send again on "too many jobs at once" (CONCURRENT_LIMIT_REACHED): wait 30 s, up to 6 times. */
+async function busyRetry<T>(send: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  for (let i = 1; ; i++) {
+    try {
+      return await send();
+    } catch (err) {
+      if (!isBusy(err) || i >= BUSY_TRIES) throw err;
+      console.warn(`[flow] ${(err as Error).message} — sending again in ${BUSY_WAIT_MS / 1000}s (${i}/${BUSY_TRIES - 1})`);
+      await sleep(BUSY_WAIT_MS, signal);
+    }
+  }
+}
+
+function mediaExt(data: Buffer): string {
+  if (data.subarray(4, 8).toString('latin1') === 'ftyp') return 'mp4';
+  if (data[0] === 0x89 && data[1] === 0x50) return 'png';
+  if (data.subarray(0, 4).toString('latin1') === 'RIFF') return 'webp';
+  return 'jpg';
+}
+
+/**
+ * A finished clip's mp4. Right after Flow says "done" its 720p file (=m22) can
+ * answer 404 for a while (seen 2026-11-17 with two clips at once: both lost at
+ * the download, fetched fine minutes later), so it is asked for again every
+ * 5 s for up to 3 minutes, with the browser's cookies.
+ */
+async function fetchClip(page: Page, url: string, signal?: AbortSignal): Promise<Buffer> {
+  let last = '';
+  for (const until = Date.now() + 3 * 60_000; ; ) {
+    const res = await page.context().request.get(url).catch((err: Error) => err);
+    if (!(res instanceof Error) && res.ok()) {
+      const data = Buffer.from(await res.body());
+      if (isMedia(data)) return data;
+      last = `not media (${res.headers()['content-type']})`;
+    } else last = res instanceof Error ? res.message.slice(0, 120) : `HTTP ${res.status()}`;
+    if (Date.now() >= until) throw new Error(`Flow: the finished clip would not download (${last}).`);
+    await sleep(5000, signal);
+  }
+}
+
+async function apiImage(page: Page, args: { prompt: string; aspectRatio: string; referenceFiles: string[]; model: string }, signal?: AbortSignal): Promise<FlowResult> {
+  const references: Media[] = [];
+  for (const file of args.referenceFiles) references.push(await uploadImage(page, file));
+  const account = pageAccount.get(page);
+  if (account) noteStart(`browser:${account}`);
+  const url = await busyRetry(() => generateImage(page, { prompt: args.prompt, aspect: flowAspect(args.aspectRatio, false), model: args.model, references }), signal);
+  const data = await download(page, url);
+  return { data, ext: mediaExt(data) };
+}
+
+async function apiVideo(
+  page: Page,
+  args: { prompt: string; aspectRatio: string; lengthS: number; startFile: string; endFile?: string | null; model: string },
+  signal?: AbortSignal,
+): Promise<FlowResult> {
+  const account = pageAccount.get(page);
+  const name = account ? accountInfo(account).name : 'Flow';
+  const plan = await apiAccount(page);
+  const ultra = Boolean(plan?.ultra);
+  // Lengths: Veo makes 4/6/8 s on Ultra, 8 s on the others; Omni 4/6/8/10 s on both.
+  const offered = /veo/i.test(args.model) ? (ultra ? [4, 6, 8] : [8]) : [4, 6, 8, 10];
+  if (account) await rememberVideoLengths(account, args.model, ultra || !/veo/i.test(args.model) ? offered : []).catch(() => {});
+  const length = pickLength(offered, args.lengthS);
+  const cost = videoCost(args.model, length, ultra);
+  if (plan?.credits != null) {
+    if (account) await rememberCredits(account, { plan: plan.credits, extra: null }).catch(() => {});
+    if (plan.credits < cost) throw new Error(`${FLOW_LOW_CREDITS} ${name} has ${plan.credits} credits; ${args.model} ${length}s costs ${cost} — another account takes it; add credits to use this one again.`);
+  }
+  const aspect = flowAspect(args.aspectRatio, true) as '9:16' | '16:9';
+  const start = await uploadImage(page, args.startFile);
+  const end = args.endFile ? await uploadImage(page, args.endFile) : null;
+  if (account) noteStart(`browser:${account}`);
+  const started = await busyRetry(() => startVideo(page, { prompt: args.prompt, aspect, model: args.model, start, end, lengthS: length, ultra }), signal);
+  console.log(`[flow] ${name}: ${args.model} ${length}s started as ${started.id} (${cost} credits${started.credits != null ? `, ${started.credits} left` : ''})`);
+  if (account && started.credits != null) await rememberCredits(account, { plan: started.credits, extra: null }).catch(() => {});
+  const deadline = Date.now() + VIDEO_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    // Flow's page checks every 5 s; a little jitter so several clips do not tick together.
+    await sleep(API_POLL_MS + Math.floor(Math.random() * 1500), signal);
+    const state = await videoState(page, started.id).catch((err: Error) => ({ state: 'error' as const, reason: err.message }));
+    if (state.state === 'running' || state.state === 'error') continue;
+    if (state.state === 'failed') throw new Error(state.reason);
+    const data = await fetchClip(page, state.url, signal);
+    return { data, ext: mediaExt(data), durationS: length };
+  }
+  throw new Error(`Flow: generation failed — the clip was not done after ${Math.round(VIDEO_TIMEOUT_MS / 60_000)} minutes.`);
 }
 
 async function typeAndStart(page: Page, prompt: string): Promise<{ job: string; ids: Set<string>; srcs: Set<string>; at: number }> {
@@ -906,8 +1061,18 @@ async function typeAndStart(page: Page, prompt: string): Promise<{ job: string; 
   await page.keyboard.press('Backspace');
   await page.keyboard.insertText(prompt);
   const start = page.locator('button[aria-label="Start generation"]');
+  // When the job costs more than the credits left, Flow shows this in Start's place.
+  const short = page.locator('button[aria-label="Insufficient credits warning"]');
   // It enables a moment after the text is in, and stays off while a slot is loading.
-  for (let i = 0; i < 30 && (await start.isDisabled()); i++) await page.waitForTimeout(500);
+  const ready = async () => (await start.count()) > 0 && (await start.isEnabled().catch(() => false));
+  for (let i = 0; i < 30 && !(await ready()); i++) {
+    if (await short.isVisible().catch(() => false)) {
+      const account = pageAccount.get(page);
+      throw new Error(`${FLOW_LOW_CREDITS} ${account ? accountInfo(account).name : 'This account'} shows "Insufficient credits" for it — another account takes it; add credits to use this one again.`);
+    }
+    await page.waitForTimeout(500);
+  }
+  if (!(await start.count())) throw new Error('Flow: the Start button is missing from the prompt box.');
   if (await start.isDisabled()) throw new Error('Flow: the Start button is disabled (out of credits, or a slot still loading).');
   await scrollToTop(page);
   const before = await readTiles(page);
@@ -923,6 +1088,7 @@ async function typeAndStart(page: Page, prompt: string): Promise<{ job: string; 
 
 export function flowImage(args: { prompt: string; aspectRatio: string; referenceFiles: string[]; model?: string; account?: BrowserAccount }, signal?: AbortSignal): Promise<FlowResult> {
   const model = args.model ?? FLOW_IMAGE_MODEL;
+  if (apiMode()) return run(signal, (page) => apiImage(page, { ...args, model }, signal), args.account);
   return run(signal, async (page) => {
     const pop = await openSettings(page);
     await pickRadio(pop, 'Image', 'mode');
@@ -948,6 +1114,8 @@ export function flowVideo(
   // so the clip comes back as long as its motion words and cut were worked out for.
   const planned = pickLength(flowPlanLengths(model), args.lengthS);
   const offers = (a: BrowserAccount) => Boolean(knownAllSync()[a]?.videoLengths?.[model]?.includes(planned));
+  const prefer = planned < Math.max(...flowVideoLengths(model)) ? offers : undefined;
+  if (apiMode()) return run(signal, (page) => apiVideo(page, { ...args, model }, signal), args.account, prefer);
   return run(signal, async (page) => {
     await silentVideos(page);
     const pop = await openSettings(page);

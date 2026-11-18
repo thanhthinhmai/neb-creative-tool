@@ -246,7 +246,7 @@ function providerOf(segJobs: Job[], runProvider: string | null): string | null {
 }
 
 /** Account errors: the fallback model cannot take a job now (limit reached, key out of credits, no account). */
-const SPENT = /No eligible|limit reached|Usage limit|out of credits|spending-limit|40[13]|503|account is resting|can be used/i;
+const SPENT = /No eligible|limit reached|Usage limit|out of credits|not enough credits|spending-limit|40[13]|503|account is resting|can be used/i;
 
 /** Did the fallback model's last job, in any run in the last 6 hours, fail on its accounts? */
 async function fallbackSpent(fallback: string): Promise<boolean> {

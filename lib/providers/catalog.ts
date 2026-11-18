@@ -81,10 +81,11 @@ const FLOW_IMAGE_MODELS = [
 
 /** Flow's video models. Credits are Flow's own figures for one 8s clip at 720p. */
 const FLOW_VIDEO_MODELS = [
-  { model: 'Veo 3.1 - Fast', detail: 'start + end frame · 8s clips · ~20 AI credits each' },
+  { model: 'Veo 3.1 - Fast', detail: 'leaving Dec 5 · start + end frame · 8s clips · ~20 AI credits each' },
   { model: 'Veo 3.1 - Lite', detail: 'start + end frame · 8s clips · ~10 AI credits each' },
-  { model: 'Veo 3.1 - Quality', detail: 'start + end frame · 8s clips · most credits, slowest' },
-  { model: 'Omni 1.1 Flash', detail: 'start + end frame · 4/6/8/10s clips · ~12 AI credits per 8s' },
+  { model: 'Veo 3.1 - Quality', detail: 'leaving Dec 5 · start + end frame · 8s clips · ~100 AI credits each' },
+  { model: 'Omni 1.2 Flash', detail: 'newest, stays after Dec 5 · start + end frame · 4/6/8/10s clips · ~3 AI credits per second' },
+  { model: 'Omni 1.1 Flash', detail: 'leaving Dec 5 · start + end frame · 4/6/8/10s clips · ~12 AI credits per 8s' },
 ];
 
 function defaultImage(): { label: string; detail: string } {

@@ -362,6 +362,69 @@ async function crossProcessLock(account: BrowserAccount, waitMs: number): Promis
   };
 }
 
+/**
+ * Up to `slots` jobs at once on one account, across processes — for services
+ * driven by their own calls from one shared tab (Flow, lib/browser/flowApi.ts:
+ * up to 5 per account, owner's choice 2026-11-17, as G-Labs Studio does). Each
+ * slot is a Postgres advisory lock (class 4243). They are all held on one
+ * connection per process kept for the purpose: a pool connection per running
+ * job would take the pool's 10 (a clip runs for minutes). A session lock is
+ * re-entrant, so the slots this process holds are tracked here too.
+ */
+const SLOT_CLASS = 4243;
+let slotClient: Promise<import('pg').PoolClient> | null = null;
+const slotsHeld = new Set<number>();
+const slotJobs = new Map<BrowserAccount, number>();
+// One query at a time on the shared connection: pg warns (and pg@9 refuses) when a
+// client gets a query while another is running — seen with 5 clips starting at once.
+let slotQueue: Promise<unknown> = Promise.resolve();
+function slotQuery<R>(client: import('pg').PoolClient, sql: string, args: unknown[]): Promise<R[]> {
+  const run = slotQueue.then(() => client.query(sql, args)).then((r) => r.rows as R[]);
+  slotQueue = run.catch(() => undefined);
+  return run;
+}
+
+/** Jobs of this process holding (or waiting for) a slot on this account. */
+export function slotsHere(account: BrowserAccount): number {
+  return slotJobs.get(account) ?? 0;
+}
+
+export async function shared<T>(account: BrowserAccount, slots: number, job: () => Promise<T>, opts?: { waitMs?: number }): Promise<T> {
+  slotJobs.set(account, slotsHere(account) + 1);
+  try {
+    slotClient ??= pool.connect();
+    const client = await slotClient;
+    const base = lockId(account) * 10;
+    let key = -1;
+    for (const until = Date.now() + (opts?.waitMs ?? 60 * 60_000); key < 0; ) {
+      for (let k = 0; k < slots && key < 0; k++) {
+        if (slotsHeld.has(base + k)) continue;
+        slotsHeld.add(base + k);
+        const rows = await slotQuery<{ ok: boolean }>(client, 'select pg_try_advisory_lock($1, $2) as ok', [SLOT_CLASS, base + k]).catch(() => [{ ok: false }]);
+        if (rows[0]?.ok) key = base + k;
+        else slotsHeld.delete(base + k);
+      }
+      if (key >= 0) break;
+      if (Date.now() >= until) throw new BrowserBusy(account);
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+    try {
+      return await job();
+    } finally {
+      await slotQuery(client, 'select pg_advisory_unlock($1, $2)', [SLOT_CLASS, key]).catch(() => {});
+      slotsHeld.delete(key);
+    }
+  } finally {
+    slotJobs.set(account, slotsHere(account) - 1);
+    // Nothing held or waiting: give the connection back (a script's pool.end() waits for it).
+    if (!slotsHeld.size && [...slotJobs.values()].every((n) => n <= 0) && slotClient) {
+      const c = slotClient;
+      slotClient = null;
+      await c.then((x) => x.release()).catch(() => {});
+    }
+  }
+}
+
 export function exclusive<T>(account: BrowserAccount, job: () => Promise<T>, opts?: { waitMs?: number }): Promise<T> {
   active.set(account, (active.get(account) ?? 0) + 1);
   const prev = queues.get(account) ?? Promise.resolve();
