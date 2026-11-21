@@ -72,6 +72,8 @@ async function review(runId: string, gens: number, startedAt: string, stage: Rev
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
       console.error(`[qc review] ${run.name}: session ${session} failed: ${error}`);
+      // No Claude at all: another session a minute later fails the same way; stop now.
+      if (/not signed in|not logged in|no claude access/i.test(error)) break;
       await new Promise((r) => setTimeout(r, 60_000));
     }
     // A new session remembers nothing of the last one.

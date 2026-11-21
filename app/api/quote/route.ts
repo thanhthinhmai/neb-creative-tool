@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { quoteRun } from '@/lib/domain/quote';
 import { PACES, type Pace } from '@/lib/domain/segmenter';
+import { normalizeImageChoice, normalizeVideoChoice } from '@/lib/providers/catalog';
+import { viaClaudeCode } from '@/lib/claudeCode/structured';
 
 /**
  * Server-authoritative estimate. The client never computes a price — if it
@@ -21,5 +23,13 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'speed must be between 0 and 3' }, { status: 400 });
   }
 
-  return NextResponse.json(quoteRun({ script, speed, voiceId, pace }));
+  // The models picked in the wizard (none = the defaults): the quote prices those; the planner
+  // costs nothing when it runs on the Claude plan.
+  const choice = (v: unknown) => (typeof v === 'string' && v && v !== 'default' ? v : null);
+  const models = {
+    imageProvider: normalizeImageChoice(choice(body?.imageProvider)),
+    videoProvider: normalizeVideoChoice(choice(body?.videoProvider)),
+    claudePlan: await viaClaudeCode().catch(() => false),
+  };
+  return NextResponse.json(quoteRun({ script, speed, voiceId, pace, models }));
 }

@@ -11,6 +11,7 @@ import { liveWorkers } from '@/lib/queue/heartbeat';
 import { allHealth, healthRow } from '@/lib/accounts/health';
 import { API_KEY_PROVIDERS, keyRows, type ApiKeyProvider } from '@/lib/keys';
 import { listProxies, watchAssigned } from '@/lib/proxy/proxy';
+import { isDesktop } from '@/lib/paths';
 
 export const dynamic = 'force-dynamic';
 
@@ -126,12 +127,16 @@ export async function GET() {
   const issues: SystemIssue[] = [];
 
   if (!live.length) {
+    // Desktop starts the worker itself and again when it stops; elsewhere it is a terminal command.
+    const hint = isDesktop()
+      ? 'The app starts it again within seconds; if it stays stopped, quit and reopen the app (logs/worker.log).'
+      : 'Start it in a terminal with npm run worker.';
     issues.push({
       key: 'worker',
       level: waiting ? 'error' : 'warn',
       text: waiting
-        ? `No worker is running: ${waiting} ${waiting === 1 ? 'item is' : 'items are'} waiting. Start it in a terminal with npm run worker.`
-        : 'No worker is running: new runs will wait until you start it (npm run worker).',
+        ? `No worker is running: ${waiting} ${waiting === 1 ? 'item is' : 'items are'} waiting. ${hint}`
+        : `No worker is running: new runs will wait for it. ${hint}`,
     });
   }
 

@@ -123,7 +123,8 @@ export async function variantEstimate(runId: string, redraw: boolean): Promise<n
   if (!redraw) return 0;
   const [first] = await db.select().from(segments).where(eq(segments.runId, runId)).orderBy(asc(segments.index)).limit(1);
   if (!first) return 0;
-  const prices = currentPriceSheet();
+  const [run] = await db.select({ imageProvider: runs.imageProvider, videoProvider: runs.videoProvider }).from(runs).where(eq(runs.id, runId));
+  const prices = currentPriceSheet(run ?? {});
   const frames = first.sceneEndUrl ? 2 : 1;
   return +((frames * (prices.replicaImageUsd ?? prices.imageUsd) + first.genLength * prices.videoUsdPerSec) * prices.markup).toFixed(3);
 }

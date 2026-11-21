@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Badge, Button, Card, CardHeader, Checkbox, Empty, Input, Menu, Notice, Segmented, Textarea, confirmDialog, cx, type Tone } from '@/components/ui';
+import { Badge, Button, Card, CardHeader, Checkbox, Empty, Input, Menu, Modal, Notice, Segmented, Textarea, confirmDialog, cx, type Tone } from '@/components/ui';
 import { LongBadge, refreshAccountControls } from './AccountControls';
 import { Details } from './parts';
 
@@ -48,8 +48,8 @@ const PROXY_COLS = 'md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_au
 
 const clock = (at: number) => new Date(at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
-/** "browser:flow-2" → "Google Flow #2", "key:…" → "API key", for the "used by" line. */
-function accountName(id: string): string {
+/** "browser:flow-2" → "Google Flow #2", "key:…" → the key's name from `keyNames` ("an API key" without), for the "used by" line. */
+function accountName(id: string, keyNames: Record<string, string> = {}): string {
   const [kind, rest] = [id.slice(0, id.indexOf(':')), id.slice(id.indexOf(':') + 1)];
   if (kind === 'browser') {
     const m = /^([a-z]+)(?:-(\d+))?$/.exec(rest);
@@ -58,7 +58,7 @@ function accountName(id: string): string {
   }
   if (kind === 'codex') return `ChatGPT direct #${rest}`;
   if (kind === 'claude') return `Claude plan #${rest}`;
-  if (kind === 'key') return 'an API key';
+  if (kind === 'key') return keyNames[id] ?? 'an API key';
   return id;
 }
 
@@ -83,6 +83,38 @@ export function ProxiesSection() {
   const [error, setError] = useState<string | null>(null);
   // "now" for the ago labels, set whenever the list is (re)loaded: no clock read during render.
   const [now, setNow] = useState(0);
+  // API keys by name in "Used by" ("Etsy API · .env.local"), not "an API key".
+  const [keyNames, setKeyNames] = useState<Record<string, string>>({});
+  const named = (id: string) => accountName(id, keyNames);
+  const [editing, setEditing] = useState<Proxy | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editUrl, setEditUrl] = useState('');
+
+  useEffect(() => {
+    let alive = true;
+    void fetch('/api/keys', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { providers?: { name: string; keys: { accountId: string; label: string | null; last4: string | null }[] }[] } | null) => {
+        if (!alive || !j?.providers) return;
+        const names: Record<string, string> = {};
+        for (const p of j.providers) for (const k of p.keys) names[k.accountId] = `${p.name} · ${k.label ?? `••••${k.last4}`}`;
+        setKeyNames(names);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  async function saveEdit() {
+    if (!editing) return;
+    const p = editing;
+    const body: Record<string, unknown> = { id: p.id };
+    if (editName.trim() && editName.trim() !== p.name) body.name = editName.trim();
+    if (editUrl.trim()) body.url = editUrl.trim();
+    setEditing(null);
+    if (Object.keys(body).length > 1) await send('PATCH', body, p.id);
+  }
 
   useEffect(() => {
     let alive = true;
@@ -168,13 +200,13 @@ export function ProxiesSection() {
     }
     for (const [k, list] of byIp)
       if (list.length > 1 && !k.startsWith('key|'))
-        shared.push(`${list.map(accountName).join(' and ')} go out through the same IP (${k.split('|')[1].replace(/^proxy:.*/, 'one proxy')}).`);
+        shared.push(`${list.map(named).join(' and ')} go out through the same IP (${k.split('|')[1].replace(/^proxy:.*/, 'one proxy')}).`);
   }
 
   async function remove(p: Proxy) {
     const ok = await confirmDialog({
       title: `Remove proxy “${p.name}”?`,
-      message: p.accounts.length ? `${p.accounts.length} account(s) go back to this computer's IP.` : 'No account uses it.',
+      message: p.accounts.length ? `${p.accounts.length} ${p.accounts.length === 1 ? 'account goes' : 'accounts go'} back to this computer's IP.` : 'No account uses it.',
       confirmLabel: 'Remove',
       danger: true,
     });
@@ -281,7 +313,7 @@ export function ProxiesSection() {
             </div>
             {proxies.map((p) => {
               const own = Boolean(p.check?.ok && (p.sameAsOwn || (ownIp && p.check.ip === ownIp)));
-              const usedBy = p.accounts.length ? p.accounts.map(accountName).join(', ') : 'Not used yet';
+              const usedBy = p.accounts.length ? p.accounts.map(named).join(', ') : 'Not used yet';
               const history = p.history.length > 1 ? p.history.map((h) => (h.ok ? h.ip : '✕')).join(' → ') : null;
               const alert = p.ipChange && !p.ipChange.acknowledged;
               return (
@@ -325,7 +357,13 @@ export function ProxiesSection() {
                       <Button size="sm" disabled={Boolean(busy)} onClick={() => void send('POST', { action: 'test', id: p.id }, p.id)}>
                         {busy === p.id ? 'Testing…' : 'Test'}
                       </Button>
-                      <Menu label={`More for ${p.name}`} items={[{ label: 'Remove', danger: true, disabled: Boolean(busy), onSelect: () => void remove(p) }]} />
+                      <Menu
+                        label={`More for ${p.name}`}
+                        items={[
+                          { label: 'Edit', disabled: Boolean(busy), onSelect: () => { setEditing(p); setEditName(p.name); setEditUrl(''); } },
+                          { label: 'Remove', danger: true, disabled: Boolean(busy), onSelect: () => void remove(p) },
+                        ]}
+                      />
                     </div>
                   </div>
                   {alert && p.ipChange && (
@@ -339,7 +377,7 @@ export function ProxiesSection() {
                       }
                     >
                       IP changed {p.ipChange.from} → {p.ipChange.to} at {clock(p.ipChange.at)}.
-                      {p.accounts.length ? ` ${p.accounts.map(accountName).join(', ')} now show a different IP.` : ''} A rotating proxy makes accounts jump between
+                      {p.accounts.length ? ` ${p.accounts.map(named).join(', ')} now show a different IP.` : ''} A rotating proxy makes accounts jump between
                       IPs — use a sticky (static) one.
                     </Notice>
                   )}
@@ -366,6 +404,34 @@ export function ProxiesSection() {
       </Card>
 
       {proxies && proxies.length > 0 && <AutoAssign onDone={() => void send('GET_NOOP', {}, 'noop')} />}
+      <Modal
+        open={Boolean(editing)}
+        onClose={() => setEditing(null)}
+        title={editing ? `Edit proxy “${editing.name}”` : ''}
+        description={editing ? `Now ${editing.address}. A new address is tested right away; leave it empty to keep this one.` : ''}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setEditing(null)}>
+              Cancel
+            </Button>
+            <Button variant="primary" disabled={!editName.trim()} onClick={() => void saveEdit()}>
+              Save
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <Input value={editName} onChange={(e) => setEditName(e.target.value)} placeholder="Name" maxLength={60} aria-label="Name" data-autofocus />
+          <Input
+            value={editUrl}
+            onChange={(e) => setEditUrl(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && void saveEdit()}
+            placeholder="New address (optional) — e.g. http://user:pass@1.2.3.4:8080"
+            aria-label="New address"
+            autoComplete="off"
+          />
+        </div>
+      </Modal>
     </div>
   );
 }

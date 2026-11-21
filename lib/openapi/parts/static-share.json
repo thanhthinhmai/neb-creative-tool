@@ -3755,11 +3755,18 @@
           "description": "The review page showing them all (/share/static/<token>,<token>…); null when no token.",
           "example": "/share/static/0123456789abcdef01234567",
           "nullable": true
+        },
+        "base": {
+          "type": "string",
+          "nullable": true,
+          "description": "The address someone on another computer opens the link on: the Public URL (Settings › Webhooks), else APP_URL, else on the desktop app with staff access this computer's office-network address (CT_LAN_URL); loopback addresses never count. Null: none known — build the link on the address the app is opened on (on the desktop app without staff access only that computer can open it). Link = (base ?? your origin) + path.",
+          "example": "http://192.168.1.20:3210"
         }
       },
       "required": [
         "tokens",
-        "path"
+        "path",
+        "base"
       ]
     },
     "ShareReviewRequestDto": {

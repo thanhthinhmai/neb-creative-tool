@@ -135,23 +135,30 @@ function readStore(): Store {
 }
 
 // .env.local as written in the file — to tell its values from ones a script set at run time.
-let envFile: { mtime: number; values: Record<string, string> } | null = null;
-function envLocal(): Record<string, string> {
-  const file = envFilePath();
+const envFiles = new Map<string, { mtime: number; values: Record<string, string> }>();
+function readEnvValues(file: string): Record<string, string> {
   try {
     const mtime = statSync(file).mtimeMs;
-    if (envFile?.mtime !== mtime) {
+    let cached = envFiles.get(file);
+    if (cached?.mtime !== mtime) {
       const values: Record<string, string> = {};
       for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
         const m = /^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line);
         if (m) values[m[1]] = /^['"]/.test(m[2]) ? m[2].replace(/^(['"])(.*)\1$/, '$2') : m[2].replace(/\s+#.*$/, '');
       }
-      envFile = { mtime, values };
+      cached = { mtime, values };
+      envFiles.set(file, cached);
     }
-    return envFile.values;
+    return cached.values;
   } catch {
     return {};
   }
+}
+// The unpackaged desktop app loads the project's .env.local under its own (APP_ENV_BASE,
+// desktop/main.ts childEnv): those values come from a file too, not from a script.
+function envLocal(): Record<string, string> {
+  const base = process.env.APP_ENV_BASE?.trim();
+  return { ...(base ? readEnvValues(base) : {}), ...readEnvValues(envFilePath()) };
 }
 
 /** The environment's value, and whether a script set it at run time (not from .env.local). */

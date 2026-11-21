@@ -10,7 +10,7 @@ import { clipSecondsFor } from '../providers';
 import { probeDuration, run as ffmpeg } from '../render/ffmpeg';
 import { localPath } from '../storage';
 import { imageBlock, isMock, qcModel, structured } from '../social/analyze';
-import { notesText, qcNotesFor, qcReferenceFor } from '../social/clipQc';
+import { notesText, qcNotesFor, runReference, shotWindow } from '../social/clipQc';
 import type { QcRound, QcRounds, SpeedRow } from '../social/clipQcTypes';
 
 /**
@@ -130,14 +130,16 @@ export async function clipsRound(runId: string, segs: Seg[]): Promise<QcRound> {
   if (shots.length < 2 || isMock()) return { key, verdict: 'pass', issues: [], checkedAt };
   const dir = await mkdtemp(path.join(os.tmpdir(), 'qc-round-'));
   try {
-    const refUrl = await qcReferenceFor(runId).catch(() => null);
-    const ref = refUrl ? localPath(refUrl) : null;
+    // Each shot against its own stretch of the reference (shotWindow): a clone that skipped shots is on its own timeline.
+    const refRun = await runReference(runId).catch(() => null);
+    const ref = refRun ? localPath(refRun.url) : null;
     const content: Anthropic.Beta.BetaContentBlockParam[] = [];
     for (const s of shots) {
       const file = localPath(s.videoUrl!)!;
       const len = (await probeDuration(file).catch(() => 0)) || s.endS - s.startS;
       const parts: string[] = [];
-      if (ref) parts.push(await grab(ref, (s.startS + s.endS) / 2, path.join(dir, `r${s.index}.jpg`)).catch(() => ''));
+      const win = refRun ? shotWindow(s, refRun.sameTimeline) : null;
+      if (ref && win) parts.push(await grab(ref, (win.startS + win.endS) / 2, path.join(dir, `r${s.index}.jpg`)).catch(() => ''));
       for (const [n, f] of [0.05, 0.5, 0.95].entries()) parts.push(await grab(file, len * f, path.join(dir, `o${s.index}-${n}.jpg`)));
       const ok = parts.filter(Boolean);
       const out = path.join(dir, `s${s.index}.jpg`);
@@ -146,7 +148,7 @@ export async function clipsRound(runId: string, segs: Seg[]): Promise<QcRound> {
       const fit = ok.map((_, i) => `[${i}:v]scale=-2:456,setsar=1[v${i}]`).join(';');
       await ffmpeg([...ok.flatMap((p) => ['-i', p]), '-filter_complex', `${fit};${ok.map((_, i) => `[v${i}]`).join('')}hstack=inputs=${ok.length}`, '-q:v', '4', out]);
       content.push(
-        { type: 'text', text: `SHOT ${s.index + 1}${ref ? ' (reference middle, then ours: start, middle, end)' : ' (ours: start, middle, end)'}:` },
+        { type: 'text', text: `SHOT ${s.index + 1}${ref && win ? ' (reference middle, then ours: start, middle, end)' : ' (ours: start, middle, end)'}:` },
         { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: (await readFile(out)).toString('base64') } },
       );
     }
@@ -216,8 +218,9 @@ export interface SpeedLimits {
  */
 export async function speedRound(runId: string, segs: Seg[], videoProvider: string | null, limits: SpeedLimits): Promise<NonNullable<QcRounds['speed']>> {
   const shots: SpeedRow[] = [];
-  const refUrl = limits.motion ? await qcReferenceFor(runId).catch(() => null) : null;
-  const ref = refUrl ? localPath(refUrl) : null;
+  // Each shot against its own stretch of the reference (shotWindow): a clone that skipped shots is on its own timeline.
+  const refRun = limits.motion ? await runReference(runId).catch(() => null) : null;
+  const ref = refRun ? localPath(refRun.url) : null;
   for (const s of segs) {
     if (!s.videoUrl || !(s.sceneUrl || s.fitToShot) || s.mediaSource === 'reference') continue;
     const shotS = s.endS - s.startS;
@@ -234,8 +237,9 @@ export async function speedRound(runId: string, segs: Seg[], videoProvider: stri
     let motion: number | null = null;
     let stillReference = false;
     const ours = localPath(s.videoUrl);
-    if (limits.motion && ref && ours) {
-      const [m, r] = await Promise.all([motionOf(ours, 0, shotS), motionOf(ref, s.startS, shotS)]);
+    const win = refRun ? shotWindow(s, refRun.sameTimeline) : null;
+    if (limits.motion && ref && win && ours) {
+      const [m, r] = await Promise.all([motionOf(ours, 0, shotS), motionOf(ref, win.startS, shotS)]);
       if (m != null && r != null) {
         stillReference = r < STILL_REFERENCE;
         motion = r > 0 ? Math.round((m / r) * 100) / 100 : null;

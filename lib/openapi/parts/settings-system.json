@@ -141,7 +141,7 @@
     "/api/settings/worker": {
       "get": {
         "summary": "Show live workers, the queue and the latest jobs",
-        "description": "Read-only view for Settings › Worker. workers: rows of the workers table whose heartbeat (beatAt) is less than 30 seconds old; each worker writes its row every 5 seconds. queue: counts over all brands of runs with status \"queued\", runs with status \"approved\" or \"approved_plan\" (summed), and jobs with status \"queued\" and \"running\". jobs: the 20 most recent rows of the jobs table (all brands, newest createdAt first) joined with the run name, with error cut to 300 characters. Nothing here starts or stops a worker. Owner only.",
+        "description": "Read-only view for Settings › Worker. workers: rows of the workers table whose heartbeat (beatAt) is less than 30 seconds old; each worker writes its row every 5 seconds. queue: counts over all brands of runs with status \"queued\", runs with status \"approved\" or \"approved_plan\" (summed), and jobs with status \"queued\" and \"running\". jobs: the 20 most recent rows of the jobs table (all brands, newest createdAt first) joined with the run name, with error cut to 300 characters. desktop is true inside the desktop app, which runs the worker itself (POST restarts it there). Owner only.",
         "operationId": "Settings_getWorker",
         "tags": [
           "Settings"
@@ -178,6 +178,94 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Restart the worker (desktop app only)",
+        "description": "Desktop only (APP_RESOURCES_DIR set): stops the idle workers of this computer (process.kill on the pid in the worker id host:pid) and deletes their heartbeat rows; the desktop app starts the worker again within seconds. Used after a restore so the worker reads restored sign-ins and settings. Refused while a worker is busy, so nothing it is making is cut off. Owner only.",
+        "operationId": "Settings_restartWorker",
+        "tags": [
+          "Settings"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Workers stopped; the app starts one again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ok",
+                    "stopped"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "stopped": {
+                      "type": "integer",
+                      "description": "How many worker processes were stopped."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not the desktop app. Message: \"Only the desktop app restarts the worker; elsewhere restart npm run worker.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The signed-in user is a member, not the owner (proxy.ts). Message: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No worker is running, or one is busy (\"The worker is busy (<what>). Restart it when it is idle.\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "No worker process of this computer could be stopped. Message: \"Could not stop the worker.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
                 }
               }
             }
@@ -438,7 +526,7 @@
     "/api/quote": {
       "post": {
         "summary": "Quote the cost of a Script -> Ads run",
-        "description": "Server-authoritative estimate shown on the \"Review allowances\" dialog; the client never computes a price. Predicts word timings from the script, speed and the voice's measured words-per-second (an unknown or missing voiceId uses the default rate), segments them at the chosen pace (an unknown or missing pace becomes \"calm\"), then prices four lines from the current price sheet: voiceover (characters sent to TTS), planning (planner estimate), frames (one starter frame per clip plus an end frame for about one segment in ten) and videos (generated seconds). hold is total × 1.15 rounded to 2 decimals (head-room reserved against the balance). With billing off (BILLING is not \"on\", the default) the figures are an estimate of the vendor bill in dollars and nothing is charged. Pure computation: nothing is written, no vendor is called.",
+        "description": "Server-authoritative estimate shown on the \"Review allowances\" dialog; the client never computes a price. Predicts word timings from the script, speed and the voice's measured words-per-second (an unknown or missing voiceId uses the default rate), segments them at the chosen pace (an unknown or missing pace becomes \"calm\"), then prices four lines from the current price sheet: voiceover (characters sent to TTS), planning (planner estimate; 0 with the detail \"scene plan · on your Claude plan\" when Claude calls go through the signed-in Claude plan — Settings › General \"Planner, analysis, QC\" auto with Claude · plan signed in, or Claude plan only), frames (one starter frame per clip plus an end frame for about one segment in ten) and videos (generated seconds). hold is total × 1.15 rounded to 2 decimals (head-room reserved against the balance). With billing off (BILLING is not \"on\", the default) the figures are an estimate of the vendor bill in dollars and nothing is charged. Pure computation: nothing is written, no vendor is called (the Claude plan sign-in status is read).",
         "operationId": "Pricing_quoteRun",
         "tags": [
           "Pricing"
@@ -1009,6 +1097,10 @@
         "jobs"
       ],
       "properties": {
+        "desktop": {
+          "type": "boolean",
+          "description": "Inside the desktop app, which runs the worker and can restart it (POST)."
+        },
         "workers": {
           "type": "array",
           "description": "Workers with a heartbeat in the last 30 seconds. Empty when no worker runs.",
@@ -1685,6 +1777,16 @@
             "normal",
             "fast"
           ]
+        },
+        "imageProvider": {
+          "type": "string",
+          "nullable": true,
+          "description": "The run's image model (as POST /api/runs takes it); null or \"default\" = Settings › General. The quote prices this model: OpenAI gpt-image by OPENAI_IMAGE_QUALITY, plan-billed models (Flow, ChatGPT) at 0."
+        },
+        "videoProvider": {
+          "type": "string",
+          "nullable": true,
+          "description": "The run's video model; null or \"default\" = Settings › General. Plan-billed models (Flow, Grok · browser) price at 0."
         }
       }
     },

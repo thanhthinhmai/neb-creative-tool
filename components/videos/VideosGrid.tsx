@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { LOCAL_ONLY_NOTE, shareLinkOf } from '@/lib/shareLink';
 import { Badge, Button, Field, IconButton, Input, KindTag, Menu, Modal, confirmDialog, toast, type Tone } from '@/components/ui';
 import { SaveTemplateDialog, useTemplateSave } from '../templates/SaveTemplateButton';
 import { LibraryCard } from './LibraryCard';
@@ -32,6 +33,10 @@ export interface VideoCard {
   projectId: string | null;
   productName: string | null;
   templateId: string | null;
+  /** An Edit video upload: it opens on Edit video, not in the timeline editor. */
+  editId: string | null;
+  /** Why it cannot be saved as a template (lib/social/templateCheck.ts); null when it can. */
+  templateBlocked: string | null;
   saving: boolean;
   shared: boolean;
   shareToken: string | null;
@@ -137,9 +142,13 @@ async function shareLink(ids: string[]): Promise<string | null> {
     toast.error(j.error ?? 'Could not make the link.');
     return null;
   }
-  const url = `${window.location.origin}${j.path}`;
+  const { url, local } = shareLinkOf(j, window.location.origin);
   await navigator.clipboard?.writeText(url).catch(() => {});
-  toast('Review link copied — send it to whoever approves.', { tone: 'success', action: { label: 'Open', onClick: () => window.open(url, '_blank') } });
+  toast(local ? `Review link copied. ${LOCAL_ONLY_NOTE}` : 'Review link copied — send it to whoever approves.', {
+    tone: local ? 'info' : 'success',
+    duration: local ? 9000 : undefined,
+    action: { label: 'Open', onClick: () => window.open(url, '_blank') },
+  });
   return url;
 }
 
@@ -320,6 +329,8 @@ function Card({
     } else toast.error('Could not stop sharing.');
   }
 
+  // An Edit video upload opens where it was made; its run page and timeline editor are not its home.
+  const home = v.editId ? `/edit-video/${v.editId}` : `/runs/${v.id}`;
   const remake = v.templateId ? `/create?template=${v.templateId}` : v.projectId ? `/create?remake=${v.id}` : null;
   const tplState = save?.status === 'working' ? 'saving' : save?.status === 'done' && save.templateId ? 'done' : null;
 
@@ -328,7 +339,7 @@ function Card({
       selected={selected}
       aspect="4/5"
       media={
-        <Link href={`/runs/${v.id}`} className="block h-full w-full" aria-label={v.name}>
+        <Link href={home} className="block h-full w-full" aria-label={v.name}>
           {v.frame ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={v.frame} alt="" className="h-full w-full object-cover" />
@@ -361,7 +372,7 @@ function Card({
       }
     >
       <div className="flex flex-wrap items-center gap-1.5">
-        <KindTag>{v.kind}</KindTag>
+        <KindTag>{v.kind === 'edit' ? 'Edit video' : v.kind}</KindTag>
         <Badge tone={v.statusTone}>{v.statusLabel}</Badge>
         {ab && (
           <Badge tone="accent" title={`Opening ${ab.label} of an A/B test with ${ab.count} variants`}>
@@ -369,7 +380,7 @@ function Card({
           </Badge>
         )}
       </div>
-      <Link href={`/runs/${v.id}`} className="line-clamp-2 break-words text-[14.5px] font-medium leading-snug text-ink hover:underline" title={v.name}>
+      <Link href={home} className="line-clamp-2 break-words text-[14.5px] font-medium leading-snug text-ink hover:underline" title={v.name}>
         {v.name}
       </Link>
       <p className="truncate text-[13px] text-ink-3">
@@ -378,8 +389,8 @@ function Card({
         {v.maker ? ` · by ${v.maker}` : ''}
       </p>
       <div className="mt-auto flex items-center gap-1.5 pt-2">
-        <Button size="sm" variant="secondary" href={v.ready ? `/editor/${v.id}` : `/runs/${v.id}`} className="min-w-0 flex-1">
-          {v.ready ? 'Open editor' : 'Open'}
+        <Button size="sm" variant="secondary" href={v.editId ? home : v.ready ? `/editor/${v.id}` : `/runs/${v.id}`} className="min-w-0 flex-1">
+          {v.editId ? 'Open in Edit video' : v.ready ? 'Open editor' : 'Open'}
         </Button>
         {v.ready && (
           <IconButton
@@ -403,17 +414,27 @@ function Card({
             </IconButton>
           )}
           items={[
-            { label: 'Video page', href: `/runs/${v.id}` },
+            v.editId ? null : { label: 'Video page', href: `/runs/${v.id}` },
             v.projectId ? { label: 'Plan (shots in detail)', href: `/social/${v.projectId}` } : null,
             v.exportUrl
               ? { label: v.outdated ? 'Watch the export (older cut)' : 'Watch the export', onSelect: () => window.open(v.exportUrl!, '_blank') }
               : null,
             'divider',
-            remake ? { label: 'Remake for another product', href: remake } : { label: 'Remake (script videos: not yet)', disabled: true },
+            remake ? { label: 'Remake for another product', href: remake } : v.editId ? null : { label: 'Remake (script videos: not yet)', disabled: true },
             v.projectId && v.ready
               ? tplState === 'done'
                 ? { label: '✓ Template saved — open', href: `/templates?tab=video&focus=${save!.templateId}` }
-                : { label: tplState === 'saving' ? 'Saving template…' : '☆ Save as template', disabled: tplState === 'saving', onSelect: () => setSaving(true) }
+                : v.templateBlocked && tplState !== 'saving'
+                  ? {
+                      label: (
+                        <span className="block min-w-0">
+                          <span className="block">☆ Save as template</span>
+                          <span className="block text-caption font-normal text-ink-3">{v.templateBlocked}</span>
+                        </span>
+                      ),
+                      disabled: true,
+                    }
+                  : { label: tplState === 'saving' ? 'Saving template…' : '☆ Save as template', disabled: tplState === 'saving', onSelect: () => setSaving(true) }
               : null,
             v.ready ? { label: v.shared ? 'Copy review link' : 'Share for review', onSelect: () => void shareLink([v.id]).then(() => router.refresh()) } : null,
             v.shared ? { label: 'Stop sharing', onSelect: () => void unshare() } : null,

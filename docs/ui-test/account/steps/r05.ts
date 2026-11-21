@@ -1,0 +1,41 @@
+// @ts-nocheck
+import path from 'node:path';
+import { mkdirSync, readdirSync } from 'node:fs';
+export default async ({ page, shot, log }) => {
+  const dir = path.join(process.env.TEMP, 'ct-uitest', 'account', 'dl'); mkdirSync(dir, { recursive: true });
+  const cdp = await page.context().browser().newBrowserCDPSession();
+  await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dir, eventsEnabled: true });
+  const sw = () => page.locator('main [role=switch], main input[type=checkbox]').nth(1);
+  const state = async () => (await sw().getAttribute('aria-checked')) ?? String(await sw().isChecked());
+  await page.goto('http://127.0.0.1:3211/settings?tab=qc'); await page.waitForTimeout(2500);
+  log('qc #2 start', await state());
+  await sw().click(); await page.waitForTimeout(1200); log('qc #2 now', await state());
+  await page.goto('http://127.0.0.1:3211/settings?tab=backup'); await page.waitForTimeout(2500);
+  const m = page.locator('main');
+  await m.getByRole('button', { name: 'Download backup' }).click();
+  await m.locator('input[type=password]').nth(0).fill('backup-pass-1');
+  await m.locator('input[type=password]').nth(1).fill('backup-pass-1');
+  await m.getByRole('button', { name: 'Download', exact: true }).click();
+  await page.waitForTimeout(4000);
+  const files = readdirSync(dir); log(files);
+  await page.goto('http://127.0.0.1:3211/settings?tab=qc'); await page.waitForTimeout(2500);
+  await sw().click(); await page.waitForTimeout(1200); log('qc #2 toggled back', await state());
+  await page.goto('http://127.0.0.1:3211/settings?tab=backup'); await page.waitForTimeout(2500);
+  await m.getByRole('button', { name: 'Restore from file' }).click();
+  await m.locator('input[aria-label="Backup file"]').setInputFiles(path.join(dir, files[0]));
+  await m.locator('input[type=password]').first().fill('backup-pass-1');
+  await m.getByRole('button', { name: 'Open' }).click(); await page.waitForTimeout(2000);
+  const t = await m.innerText(); log('preview:', t.match(/Made [^\n]+/)?.[0], '| stale note shown:', t.includes('Saved creative-tool-accounts'));
+  const made = m.getByText(/^Made [0-9]/); const mb = await made.boundingBox();
+  const btns = m.getByRole('button', { name: 'Restore', exact: true });
+  let target = null, best = 1e9;
+  for (let i = 0; i < await btns.count(); i++) { const b = await btns.nth(i).boundingBox(); if (b && Math.abs(b.y - mb.y) < best) { best = Math.abs(b.y - mb.y); target = btns.nth(i); } }
+  await target.click();
+  await page.locator('[role=dialog], [role=alertdialog]').last().getByRole('button', { name: 'Restore' }).click();
+  await page.waitForTimeout(2500);
+  log((await m.innerText()).match(/Put back[^\n]+/)?.[0]);
+  await page.goto('http://127.0.0.1:3211/settings?tab=qc'); await page.waitForTimeout(2500);
+  log('qc #2 after restore (expect false):', await state());
+  await shot('qc-after-restore');
+  await sw().click(); await page.waitForTimeout(1200); log('qc #2 final', await state());
+};

@@ -143,12 +143,18 @@ async function duration(video: string): Promise<number> {
   const [exported] = await db.select().from(projects).where(eq(projects.runId, runId));
   const reference = file(project?.referenceVideoUrl);
   const sameTimeline = project ? Math.abs((run.audioSeconds ?? 0) - project.durationS) < 0.1 : false;
+  // Runs made since 2026-11 store each shot's own stretch of the reference (segments.ref_start_s).
+  const placed = segs.some((s) => s.refStartS != null);
 
   const report: Record<string, unknown> = {
     run: { id: run.id, name: run.name, status: run.status, imageProvider: run.imageProvider, videoProvider: run.videoProvider, seconds: run.audioSeconds },
     reference: project ? { url: project.referenceVideoUrl, seconds: project.durationS, sourceUrl: project.sourceUrl } : null,
     sameTimeline,
-    note: sameTimeline ? null : 'The run does not follow the reference shot for shot: the reference row of shotN-clip.jpg shows the same clock time, which may be another shot.',
+    note: sameTimeline
+      ? null
+      : placed
+        ? 'The run does not follow the reference second for second (shots skipped or added): each shot is shown against its own stretch of the reference (refStartS); an added scene has no reference row.'
+        : 'The run does not follow the reference shot for shot: the reference row of shotN-clip.jpg shows the same clock time, which may be another shot.',
     export: exported?.exportUrl ? { url: exported.exportUrl, exportedAt: exported.exportedAt, seconds: file(exported.exportUrl) ? await duration(file(exported.exportUrl)!) : null } : null,
     shots: [] as unknown[],
   };
@@ -157,11 +163,16 @@ async function duration(video: string): Promise<number> {
     const n = s.index + 1;
     if (only && !only.includes(n)) continue;
     const seconds = s.endS - s.startS;
+    // Where the shot starts in the reference: its own stretch (a clone that skipped shots is on its own
+    // timeline); an older run, the same clock time; an added scene in a newer run, nowhere.
+    const refAt = s.refStartS ?? (placed ? null : s.startS);
+    const shotReference = refAt != null ? reference : null;
     const clip = file(s.videoUrl);
     const shot: Record<string, unknown> = {
       shot: n,
       startS: s.startS,
       endS: s.endS,
+      refStartS: refAt,
       seconds: Math.round(seconds * 1000) / 1000,
       state: s.state,
       error: s.error,
@@ -193,9 +204,9 @@ async function duration(video: string): Promise<number> {
         const o = path.join(tmp, `s${n}o${k}.jpg`);
         await stillAt(clip, f * seconds, o);
         ours.push(o);
-        if (reference) {
+        if (shotReference) {
           const r = path.join(tmp, `s${n}r${k}.jpg`);
-          await stillAt(reference, s.startS + f * seconds, r);
+          await stillAt(shotReference, refAt! + f * seconds, r);
           refs.push(r);
         }
       }
@@ -213,10 +224,10 @@ async function duration(video: string): Promise<number> {
       sheets.dense = path.join(out, `shot${n}-dense.jpg`);
       shot.motionOurs = await motion(clip, 0, seconds, tmp).catch((e) => `failed: ${e.message}`);
     }
-    if (reference) {
-      await dense(reference, s.startS, seconds, path.join(out, `shot${n}-ref-dense.jpg`));
+    if (shotReference) {
+      await dense(shotReference, refAt!, seconds, path.join(out, `shot${n}-ref-dense.jpg`));
       sheets.refDense = path.join(out, `shot${n}-ref-dense.jpg`);
-      shot.motionReference = await motion(reference, s.startS, seconds, tmp).catch((e) => `failed: ${e.message}`);
+      shot.motionReference = await motion(shotReference, refAt!, seconds, tmp).catch((e) => `failed: ${e.message}`);
     }
     (report.shots as unknown[]).push(shot);
     console.log(`shot ${n} done`);

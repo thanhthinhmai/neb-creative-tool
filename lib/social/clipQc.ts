@@ -346,20 +346,76 @@ export function notesText(notes: { template: string | null; product: string | nu
     .join('\n\n');
 }
 
-/** The reference video of a run's shots, when the run follows it shot for shot. */
-export async function qcReferenceFor(runId: string): Promise<string | null> {
+/**
+ * A run's reference video, and whether the run's timeline is the reference's
+ * (same length: every shot kept, in order, none added) — then a shot's place in
+ * the run is its place in the reference. Null for a run with no reference.
+ */
+export async function runReference(runId: string): Promise<{ url: string; sameTimeline: boolean } | null> {
   const [p] = await db
     .select({ url: socialProjects.referenceVideoUrl, seconds: socialProjects.durationS, runSeconds: runs.audioSeconds })
     .from(socialProjects)
     .innerJoin(runs, eq(runs.id, socialProjects.runId))
     .where(eq(socialProjects.runId, runId));
-  if (!p || Math.abs((p.runSeconds ?? 0) - p.seconds) > 0.1) return null;
-  return p.url;
+  if (!p?.url) return null;
+  return { url: p.url, sameTimeline: Math.abs((p.runSeconds ?? 0) - p.seconds) <= 0.1 };
+}
+
+/** The reference video of a run's shots, when the run follows it second for second (the whole-video checks: the export). */
+export async function qcReferenceFor(runId: string): Promise<string | null> {
+  const r = await runReference(runId);
+  return r?.sameTimeline ? r.url : null;
+}
+
+/** The shot fields that place it in the reference video. */
+export interface ShotPlace {
+  startS: number;
+  endS: number;
+  /** Its own stretch of the reference, stored when the run was made (lib/social/build.ts); null on older runs and added scenes. */
+  refStartS?: number | null;
+  refEndS?: number | null;
+}
+
+/**
+ * Where a shot sits in the reference video: its own stretch, stored when the
+ * run was made — a clone that skipped shots has another timeline, and
+ * comparing its shot 3 with the reference's seconds of shot 3 measured
+ * another shot — else, as before those were stored, its place in the run
+ * when the run follows the reference second for second; else nothing.
+ */
+export function shotWindow(seg: ShotPlace, sameTimeline: boolean): { startS: number; endS: number } | null {
+  if (seg.refStartS != null && seg.refEndS != null && seg.refEndS > seg.refStartS) return { startS: seg.refStartS, endS: seg.refEndS };
+  return sameTimeline ? { startS: seg.startS, endS: seg.endS } : null;
+}
+
+/**
+ * The export check's shots and reference (lib/social/exportQc.ts checkExport).
+ * At another playback speed the shots sit elsewhere and the reference no
+ * longer lines up: no reference. A run on the reference's timeline is checked
+ * as before; one that skipped shots gives each shot its start in the
+ * reference, and an older such run (no stretch stored) has no reference, as before.
+ */
+export async function exportReference(runId: string, segs: ShotPlace[], speed: number): Promise<{ shots: { startS: number; endS: number; refStartS?: number | null }[]; referenceUrl: string | null }> {
+  const shots = segs.map((g) => ({ startS: g.startS / speed, endS: g.endS / speed }));
+  if (speed !== 1) return { shots, referenceUrl: null };
+  const r = await runReference(runId).catch(() => null);
+  if (!r) return { shots, referenceUrl: null };
+  if (r.sameTimeline) return { shots, referenceUrl: r.url };
+  const starts = segs.map((g) => shotWindow(g, false)?.startS ?? null);
+  if (!starts.some((v) => v != null)) return { shots, referenceUrl: null };
+  return { shots: shots.map((s, i) => ({ ...s, refStartS: starts[i] })), referenceUrl: r.url };
+}
+
+/** A shot's reference video and its stretch of it (shotWindow), or null when it has none. */
+export async function shotReferenceFor(seg: ShotPlace & { runId: string }): Promise<{ url: string; startS: number; endS: number } | null> {
+  const r = await runReference(seg.runId);
+  const w = r ? shotWindow(seg, r.sameTimeline) : null;
+  return r && w ? { url: r.url, ...w } : null;
 }
 
 export async function checkClip(args: {
   clipUrl: string;
-  /** The shot's place in the run, which is the reference's when referenceUrl is set. */
+  /** The shot's place in the run; its length is what the clip must fill. */
   startS: number;
   endS: number;
   frameUrl: string;
@@ -370,6 +426,8 @@ export async function checkClip(args: {
   /** A person's shot (measured motion allows bodies more freedom). */
   person?: boolean;
   referenceUrl?: string | null;
+  /** Where the shot starts in the reference video (shotWindow): a clone that skipped shots is on its own timeline. Default startS. */
+  referenceStartS?: number | null;
   /** The shot's place, to look up the template notes and product facts. */
   shot?: { runId: string; index: number } | null;
   /** The lettering marks to crop; read from the shot's saved frame check when not given (the QC eval passes them). */
@@ -381,6 +439,7 @@ export async function checkClip(args: {
   const file = localPath(args.clipUrl);
   if (!file) return { verdict: 'warn', issues: [], checkedAt, error: 'clip is not a local file' };
   const seconds = args.endS - args.startS;
+  const refStartS = args.referenceStartS ?? args.startS;
   const issues: QcIssue[] = [];
   let suggestion: PromptSuggestion | null = null;
 
@@ -396,7 +455,7 @@ export async function checkClip(args: {
   // Measured against the reference (lib/social/clipMeasure.ts): timing, amount,
   // the settled end, jumps, drift. Free, no AI; runs even when the picture check is off.
   const refFile = args.referenceUrl ? localPath(args.referenceUrl) : null;
-  const measure = refFile ? await measureClip(file, Math.min(seconds, length), { file: refFile, startS: args.startS }, { person: args.person }).catch(() => null) : null;
+  const measure = refFile ? await measureClip(file, Math.min(seconds, length), { file: refFile, startS: refStartS }, { person: args.person }).catch(() => null) : null;
   if (measure) issues.push(...measureIssues(measure));
 
   if (ENABLED && !isMock()) {
@@ -404,7 +463,7 @@ export async function checkClip(args: {
     try {
       const ours = await strip(file, 0, Math.min(seconds, length || seconds), dir, 'ours');
       const ref = args.referenceUrl ? localPath(args.referenceUrl) : null;
-      const theirs = ref ? await strip(ref, args.startS, seconds, dir, 'ref').catch(() => null) : null;
+      const theirs = ref ? await strip(ref, refStartS, seconds, dir, 'ref').catch(() => null) : null;
       const closeUps = await closeUpBlocks(file, args.frameUrl, Math.min(seconds, length), args.shot ?? null, dir, args.marks);
       const content: Anthropic.Beta.BetaContentBlockParam[] = [
         { type: 'text', text: 'START FRAME:' },
@@ -691,6 +750,8 @@ export async function checkShotFrames(
     index: number;
     startS: number;
     endS: number;
+    refStartS?: number | null;
+    refEndS?: number | null;
     sceneUrl: string | null;
     sceneEndUrl: string | null;
     fitToShot: boolean | null;
@@ -706,10 +767,11 @@ export async function checkShotFrames(
   let scene = seg.sceneUrl;
   let sceneEnd = seg.sceneEndUrl;
   if (!scene && seg.fitToShot) {
-    const ref = await qcReferenceFor(seg.runId).catch(() => null);
+    // The shot's own stretch of the reference (shotWindow), not its place in our timeline.
+    const ref = await shotReferenceFor(seg).catch(() => null);
     if (!ref) return null;
-    scene = await referenceFrame(ref, Math.min(seg.endS - 0.05, seg.startS + 0.06)).catch(() => null);
-    sceneEnd = frames.endFrameUrl ? await referenceFrame(ref, Math.max(seg.startS, seg.endS - 0.1)).catch(() => null) : null;
+    scene = await referenceFrame(ref.url, Math.min(ref.endS - 0.05, ref.startS + 0.06)).catch(() => null);
+    sceneEnd = frames.endFrameUrl ? await referenceFrame(ref.url, Math.max(ref.startS, ref.endS - 0.1)).catch(() => null) : null;
   }
   if (!scene) return null;
   return checkFrames({

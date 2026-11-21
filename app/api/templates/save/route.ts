@@ -2,8 +2,9 @@ import { NextResponse } from 'next/server';
 import { and, desc, eq } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import { currentBrand } from '@/lib/db/brand';
-import { runs, segments, socialProjects, socialTemplates, templateSaves } from '@/lib/db/schema';
+import { socialTemplates, templateSaves } from '@/lib/db/schema';
 import { saveTemplateFromProject } from '@/lib/social/template';
+import { templateBlocker } from '@/lib/social/templateCheck';
 import { currentUser } from '@/lib/auth/server';
 import { stampCreator } from '@/lib/library/creator';
 import { withIdempotency } from '@/lib/api/idempotency';
@@ -16,7 +17,8 @@ import { withIdempotency } from '@/lib/api/idempotency';
  *        → the save (status working). The reasons a video cannot be a template
  *          are checked first, before anything is spent. A save already running
  *          for the video is returned rather than started again.
- *   GET  ?projectId=…  → the latest save of that video: working | done (templateId) | failed (error)
+ *   GET  ?projectId=…  → the latest save of that video: working | done (templateId) | failed (error),
+ *                        and why it cannot be saved (blocked; null when it can — lib/social/templateCheck.ts)
  */
 
 /** A save still "working" after this was cut off (the app restarted). */
@@ -35,22 +37,6 @@ function view(s: Save) {
     error: stale ? 'The save was interrupted (the app restarted). Save it again.' : s.error,
     startedAt: s.createdAt.toISOString(),
   };
-}
-
-/** Why this video cannot be a template, before any model call; null when it can. */
-async function cannotSave(projectId: string, brandId: string): Promise<string | null> {
-  const [p] = await db.select().from(socialProjects).where(eq(socialProjects.id, projectId));
-  if (!p || p.brandId !== brandId) return 'Video not found.';
-  if (!p.runId) return 'Create the video first: a template is saved from a finished video.';
-  const [run] = await db.select({ audioSeconds: runs.audioSeconds, status: runs.status }).from(runs).where(eq(runs.id, p.runId));
-  if (!run) return 'Video not found.';
-  const segs = await db.select({ videoUrl: segments.videoUrl }).from(segments).where(eq(segments.runId, p.runId));
-  if (!segs.length) return 'The video has no shots.';
-  if (segs.some((s) => !s.videoUrl)) return 'Every shot needs its clip before the video can be a template.';
-  if (Math.abs((run.audioSeconds ?? 0) - p.durationS) >= 0.1) {
-    return 'This video does not follow its reference shot for shot (shots added or removed), so it cannot be a template.';
-  }
-  return null;
 }
 
 async function postHandler(req: Request) {
@@ -72,7 +58,7 @@ async function postHandler(req: Request) {
     .limit(1);
   if (running && view(running).status === 'working') return NextResponse.json({ save: view(running), already: true });
 
-  const why = await cannotSave(projectId, brand.id);
+  const why = await templateBlocker(projectId, brand.id);
   if (why) return NextResponse.json({ error: why }, { status: 400 });
 
   const user = await currentUser();
@@ -119,7 +105,8 @@ export async function GET(req: Request) {
     .where(and(eq(templateSaves.projectId, projectId), eq(templateSaves.brandId, brand.id)))
     .orderBy(desc(templateSaves.createdAt))
     .limit(1);
-  return NextResponse.json({ save: s ? view(s) : null });
+  // blocked: why it cannot be saved (the button is disabled with it), null when it can.
+  return NextResponse.json({ save: s ? view(s) : null, blocked: await templateBlocker(projectId, brand.id) });
 }
 
 /** A retried call with the same Idempotency-Key answers once (lib/api/idempotency.ts). */

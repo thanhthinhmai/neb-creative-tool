@@ -248,7 +248,9 @@ async function send(s: NotifySettings, text: string, event: AccountEvent | null)
         .then(async (r) => {
           if (!r.ok) {
             const j = (await r.json().catch(() => null)) as { description?: string } | null;
-            errors.push(`Telegram ${r.status}${j?.description ? `: ${j.description}` : ''}`);
+            // 401/404: Telegram does not know the bot token; 400 "chat not found": the bot has no chat with that id.
+            const why = r.status === 401 || r.status === 404 ? ' (the bot token is wrong)' : /chat not found/i.test(j?.description ?? '') ? ' (wrong chat id, or the chat never wrote to the bot)' : '';
+            errors.push(`Telegram ${r.status}${j?.description ? `: ${j.description}` : ''}${why}`);
           }
         })
         .catch((err) => void errors.push(`Telegram: ${err instanceof Error ? err.message : String(err)}`)),

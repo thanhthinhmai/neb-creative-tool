@@ -48,8 +48,9 @@ export function floIsMocked(): boolean {
 }
 
 /** Said to whoever is using it — a member cannot open Account or edit files. */
-export const NO_CREDENTIALS_MESSAGE =
-  'The AI Copywriter has no Claude access yet. The owner can fix it on the Account page: sign in Claude · plan (Plans tab), or add a Claude API key (API keys tab).';
+export const noCredentialsMessage = (noun = 'The AI Copywriter') =>
+  `${noun} has no Claude access yet. The owner can fix it on the Account page: sign in Claude · plan (Plans tab), or add a Claude API key (API keys tab).`;
+export const NO_CREDENTIALS_MESSAGE = noCredentialsMessage();
 
 /**
  * Which Claude it runs on: the plan when that account is signed in (unless
@@ -226,7 +227,7 @@ export async function* runFlo(args: {
     return;
   }
   if (!backend) {
-    yield { type: 'error', message: NO_CREDENTIALS_MESSAGE };
+    yield { type: 'error', message: noCredentialsMessage(kit?.noun) };
     return;
   }
   const model = normaliseModel(args.model);
@@ -331,7 +332,7 @@ export async function* runFlo(args: {
   } catch (err) {
     if (args.signal?.aborted) return;
     if (isMissingCredentials(err)) {
-      yield { type: 'error', message: NO_CREDENTIALS_MESSAGE };
+      yield { type: 'error', message: noCredentialsMessage(kit?.noun) };
       return;
     }
     if (err instanceof Anthropic.AuthenticationError) {

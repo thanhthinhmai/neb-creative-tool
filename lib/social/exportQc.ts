@@ -39,10 +39,37 @@ async function hasAudio(file: string): Promise<boolean> {
   return /Stream #\d+:\d+.*Audio:/.test(stderr);
 }
 
+/**
+ * The reference's black or frozen stretches, moved onto the export's timeline.
+ * When no shot says where it starts in the reference, the export is on the
+ * reference's own timeline and the stretches stand as they are. Otherwise (a
+ * clone that skipped shots) each shot takes the stretches of its own part of
+ * the reference; a shot with no part of it (an added scene) takes none.
+ */
+function onExportTimeline(list: Interval[], shots: { startS: number; endS: number; refStartS?: number | null }[]): Interval[] {
+  if (!shots.some((s) => s.refStartS != null)) return list;
+  const out: Interval[] = [];
+  for (const s of shots) {
+    if (s.refStartS == null) continue;
+    const end = s.refStartS + (s.endS - s.startS);
+    const offset = s.startS - s.refStartS;
+    for (const b of list) {
+      const from = Math.max(b.from, s.refStartS);
+      const to = Math.min(b.to, end);
+      if (to > from) out.push({ from: from + offset, to: to + offset });
+    }
+  }
+  return out;
+}
+
 export async function checkExport(args: {
   exportUrl: string;
-  /** Where each shot starts and ends in the finished video, seconds. */
-  shots: { startS: number; endS: number }[];
+  /**
+   * Where each shot starts and ends in the finished video, seconds; and, for a
+   * run not on the reference's timeline, where it starts in the reference
+   * (lib/social/clipQc.ts exportReference).
+   */
+  shots: { startS: number; endS: number; refStartS?: number | null }[];
   referenceUrl: string | null;
 }): Promise<{ verdict: 'pass' | 'warn' | 'fail'; issues: ExportQcIssue[] }> {
   const file = localPath(args.exportUrl);
@@ -81,9 +108,9 @@ export async function checkExport(args: {
   // Black and frozen stretches the reference does not have.
   const [black, refBlack, frozen, refFrozen] = await Promise.all([
     intervals(file, 'blackdetect=d=0.08:pix_th=0.08', 'black_start', 'black_end'),
-    ref ? intervals(ref, 'blackdetect=d=0.08:pix_th=0.08', 'black_start', 'black_end') : Promise.resolve([]),
+    ref ? intervals(ref, 'blackdetect=d=0.08:pix_th=0.08', 'black_start', 'black_end').then((l) => onExportTimeline(l, args.shots)) : Promise.resolve([]),
     intervals(file, 'freezedetect=n=-50dB:d=0.4', 'lavfi.freezedetect.freeze_start', 'lavfi.freezedetect.freeze_end'),
-    ref ? intervals(ref, 'freezedetect=n=-50dB:d=0.4', 'lavfi.freezedetect.freeze_start', 'lavfi.freezedetect.freeze_end') : Promise.resolve([]),
+    ref ? intervals(ref, 'freezedetect=n=-50dB:d=0.4', 'lavfi.freezedetect.freeze_start', 'lavfi.freezedetect.freeze_end').then((l) => onExportTimeline(l, args.shots)) : Promise.resolve([]),
   ]);
   for (const b of black) {
     if (overlaps(b, refBlack)) continue;

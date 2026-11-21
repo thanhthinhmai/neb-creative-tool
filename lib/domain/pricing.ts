@@ -50,6 +50,8 @@ export interface PriceSheet {
    * the hold and the upfront charge of an editor operation.
    */
   plannerEstimateUsd: number;
+  /** The planner runs on the Claude plan (estimate 0, shown as such). */
+  plannerOnPlan?: boolean;
   promptWriteEstimateUsd: number;
   /** What the sheet was built from, so a quote can say what it priced. */
   basis: { tts: string; image: string; video: string; llm: string };
@@ -142,7 +144,7 @@ export function estimateRun(input: RunCostInput, prices: PriceSheet): CreditEsti
     {
       key: 'planning',
       label: 'Planning',
-      detail: measured ? 'scene plan · measured' : 'scene plan · estimate',
+      detail: prices.plannerOnPlan && !input.plannerUsd ? 'scene plan · on your Claude plan' : measured ? 'scene plan · measured' : 'scene plan · estimate',
       credits: round((measured ? input.plannerUsd! : prices.plannerEstimateUsd) * m),
     },
     {

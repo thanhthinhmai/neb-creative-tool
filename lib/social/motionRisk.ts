@@ -12,7 +12,7 @@ import { composeReplicaMotion } from './replica';
 import { run as ffmpeg } from '../render/ffmpeg';
 import { localPath } from '../storage';
 import { isMock, structured } from './analyze';
-import { notesText, qcNotesFor, qcReferenceFor } from './clipQc';
+import { notesText, qcNotesFor, runReference, shotWindow } from './clipQc';
 import type { MotionRisk, ShotMotionRisk } from './clipQcTypes';
 import { framesKey, motionOf, saveRounds } from '../queue/qcRounds';
 
@@ -125,10 +125,14 @@ export async function assessMotion(
   segs.sort((a, b) => a.index - b.index);
   const checkedAt = new Date().toISOString();
   const key = framesKey(segs);
-  const refUrl = await qcReferenceFor(runId).catch(() => null);
-  const ref = refUrl ? localPath(refUrl) : null;
+  const refRun = await runReference(runId).catch(() => null);
+  const ref = refRun ? localPath(refRun.url) : null;
   if (!ref || !segs.length) return null;
-  const shots = segs.filter((s) => (s.sceneUrl || s.fitToShot) && (!opts.only || opts.only.includes(s.index + 1)));
+  // Each shot against its own stretch of the reference (shotWindow): a clone that skipped shots is on its own timeline.
+  const refStart = new Map(segs.map((s) => [s.id, shotWindow(s, refRun!.sameTimeline)?.startS ?? null]));
+  // An older run off the reference's timeline has no shot placed in it: nothing to compare, as before.
+  if (![...refStart.values()].some((v) => v != null)) return null;
+  const shots = segs.filter((s) => (s.sceneUrl || s.fitToShot) && refStart.get(s.id) != null && (!opts.only || opts.only.includes(s.index + 1)));
   const rows: ShotMotionRisk[] = [];
   for (const s of shots) {
     const seconds = s.endS - s.startS;
@@ -136,7 +140,7 @@ export async function assessMotion(
       shot: s.index + 1,
       segmentId: s.id,
       seconds: +seconds.toFixed(2),
-      referenceMotion: await motionOf(ref, s.startS, seconds).then((m) => (m == null ? null : +m.toFixed(2))),
+      referenceMotion: await motionOf(ref, refStart.get(s.id)!, seconds).then((m) => (m == null ? null : +m.toFixed(2))),
       short: seconds < SHORT_S,
       handheld: false,
       cause: 'body',
@@ -153,7 +157,7 @@ export async function assessMotion(
         const seconds = s.endS - s.startS;
         content.push(
           { type: 'text', text: `SHOT ${s.index + 1} — ${seconds.toFixed(2)} s, ${s.endFrameUrl ? 'has an end frame' : 'no end frame'}. Current motion: ${s.animationSubject || s.animationPrompt}` },
-          { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: (await strip(ref, s.startS, seconds, dir, `s${s.index}`)).toString('base64') } },
+          { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: (await strip(ref, refStart.get(s.id)!, seconds, dir, `s${s.index}`)).toString('base64') } },
         );
       }
       const notes = notesText(await qcNotesFor({ runId, index: 0 }).catch(() => ({ template: null, product: null })));

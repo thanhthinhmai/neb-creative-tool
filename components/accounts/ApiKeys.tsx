@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Badge, Button, Empty, Input, Notice, Segmented, Textarea, confirmDialog, toast } from '@/components/ui';
+import { Badge, Button, Empty, Input, Modal, Notice, Segmented, Textarea, confirmDialog, toast } from '@/components/ui';
 import { AccountControls, useAccountControls } from './AccountControls';
 import { AccountRow, AccountRows, ProviderCard } from './parts';
 
@@ -225,6 +225,16 @@ export function ApiKeysSection({ version, onAdd, onNew }: { version: number; onA
     toast(res?.ok ? done : (j?.error ?? 'Could not change the key.'), { tone: res?.ok ? 'success' : 'error' });
   }
 
+  const [renaming, setRenaming] = useState<{ p: KeyProvider; k: KeyRow } | null>(null);
+  const [newName, setNewName] = useState('');
+  async function rename() {
+    if (!renaming) return;
+    const { p, k } = renaming;
+    const label = newName.trim() || null;
+    setRenaming(null);
+    await send('PATCH', { provider: p.id, id: k.id, label }, label ? `Renamed to ${label}.` : `${p.name} · Key ••••${k.last4}: name cleared.`);
+  }
+
   async function remove(p: KeyProvider, k: KeyRow) {
     const ok = await confirmDialog({
       title: `Remove ${p.name} · ${name(k)}?`,
@@ -296,6 +306,7 @@ export function ApiKeysSection({ version, onAdd, onNew }: { version: number; onA
                     k.source === 'saved'
                       ? [
                           i > 0 && { label: 'Move to top', onSelect: () => void send('PATCH', { provider: p.id, id: k.id, first: true }, `${name(k)} is tried first now.`) },
+                          { label: 'Rename', onSelect: () => { setRenaming({ p, k }); setNewName(k.label ?? ''); } },
                           { label: 'Remove', danger: true, onSelect: () => void remove(p, k) },
                         ]
                       : []
@@ -310,6 +321,32 @@ export function ApiKeysSection({ version, onAdd, onNew }: { version: number; onA
           </ProviderCard>
         ))
       )}
+      <Modal
+        open={Boolean(renaming)}
+        onClose={() => setRenaming(null)}
+        title={renaming ? `Rename ${renaming.p.name} · Key ••••${renaming.k.last4}` : ''}
+        description="Leave it empty to show the key's last four characters."
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setRenaming(null)}>
+              Cancel
+            </Button>
+            <Button variant="primary" onClick={() => void rename()}>
+              Save
+            </Button>
+          </>
+        }
+      >
+        <Input
+          value={newName}
+          onChange={(e) => setNewName(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && void rename()}
+          placeholder="Name — e.g. the account's email"
+          maxLength={60}
+          aria-label="Name"
+          data-autofocus
+        />
+      </Modal>
     </div>
   );
 }

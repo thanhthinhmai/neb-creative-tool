@@ -202,7 +202,7 @@
         ],
         "summary": "List the active brand's chats",
         "operationId": "Copywriter_listConversations",
-        "description": "Returns up to 200 conversations of the active brand, most recently updated first, and the brand itself. The active brand is the oldest brand row whose slug is not \"e2e-harness\" (lib/db/brand.ts currentBrand). When no brand exists the list is empty and brand is null. Messages are not included.",
+        "description": "Returns up to 200 conversations of the active brand, most recently updated first, and the brand itself. The chats of Edit video projects (edit_projects.conversation_id) are left out: they belong to their Edit video page. The active brand is the oldest brand row whose slug is not \"e2e-harness\" (lib/db/brand.ts currentBrand). When no brand exists the list is empty and brand is null. Messages are not included.",
         "security": [
           {
             "session": []
@@ -687,7 +687,7 @@
         ],
         "summary": "List recent Script → Ads runs and the credit balance",
         "operationId": "Runs_list",
-        "description": "Returns the 25 newest runs of the active brand, leaving out Social clones (voiceId \"social\", listed on the Social page), and the brand's spendable credit balance (sum of the credit ledger, holds included as negative). The active brand is the oldest brand row whose slug is not \"e2e-harness\" (lib/db/brand.ts currentBrand). When no brand exists: { runs: [], balance: 0 }.",
+        "description": "Returns the 25 newest runs of the active brand, leaving out Social clones (voiceId \"social\", listed on the Social page) and Edit video uploads (voiceId \"upload\", listed on Edit video), and the brand's spendable credit balance (sum of the credit ledger, holds included as negative). The active brand is the oldest brand row whose slug is not \"e2e-harness\" (lib/db/brand.ts currentBrand). When no brand exists: { runs: [], balance: 0 }.",
         "security": [
           {
             "session": []
@@ -2965,7 +2965,7 @@
         },
         "plannerUsd": {
           "type": "number",
-          "description": "Measured USD cost of the planning LLM call",
+          "description": "Measured USD cost of the planning LLM call; 0 when it ran on the Claude plan",
           "example": 0.042,
           "nullable": true
         },
@@ -3310,6 +3310,16 @@
           "description": "End in the audio master (s)",
           "example": 3.4
         },
+        "refStartS": {
+          "type": "number",
+          "nullable": true,
+          "description": "Social: where this shot starts in the reference video (s), stored when the run is made. A clone that skipped shots is on its own timeline, so the measured clip checks use this stretch. Null for added scenes, script ads and older runs."
+        },
+        "refEndS": {
+          "type": "number",
+          "nullable": true,
+          "description": "Social: where this shot ends in the reference video (s); see refStartS."
+        },
         "text": {
           "type": "string",
           "description": "Voiceover line this shot covers",
@@ -3512,8 +3522,13 @@
         },
         "plannerEstimateUsd": {
           "type": "number",
-          "description": "Quote-time guess for the planning call",
+          "description": "Quote-time guess for the planning call; 0 when the planner runs on the Claude plan (plannerOnPlan).",
           "example": 0.05
+        },
+        "plannerOnPlan": {
+          "type": "boolean",
+          "description": "The planner runs on the Claude plan: its estimate is 0.",
+          "example": false
         },
         "promptWriteEstimateUsd": {
           "type": "number",

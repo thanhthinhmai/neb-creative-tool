@@ -8,6 +8,7 @@ import { ChatGPTImageProvider, FlowImageProvider, FlowVideoProvider, GrokBrowser
 import { CodexImageProvider } from './codex';
 import { normalizeImageChoice, normalizeVideoChoice, parseChoice } from './catalog';
 import type { GenLength, WordTiming } from '../domain/types';
+import { workerRestartHint } from '../paths';
 import { predictWordTimings } from '../domain/prosody';
 import { save, localPath } from '../storage';
 import { mockMediaIsReal, makeImage, makeClip } from '../render/placeholder';
@@ -316,7 +317,7 @@ export function imageProviderFor(choice?: string | null): ImageProvider {
   // A choice this process does not know (a worker older than the option) must
   // not quietly draw with another model.
   if (choice && choice !== 'default' && vendor !== 'mock' && vendor !== 'fal')
-    throw new Error(`Unknown image model "${choice}" — restart the worker (npm run worker) so it knows the newer models.`);
+    throw new Error(`Unknown image model "${choice}" — the worker runs older code: ${workerRestartHint()} so it knows the newer models.`);
   return providers().image;
 }
 
@@ -331,7 +332,7 @@ export function videoProviderFor(choice?: string | null): VideoProvider {
   if (vendor === 'grokweb') return once('video:grokweb', () => new GrokBrowserVideoProvider());
   if (vendor === 'fal') return once('video:fal', () => new FalVideoProvider());
   // A choice this process does not know (a worker older than the option) must not quietly use another model.
-  if (choice && choice !== 'default' && vendor !== 'mock') throw new Error(`Unknown video model "${choice}" — restart the worker (npm run worker) so it knows the newer models.`);
+  if (choice && choice !== 'default' && vendor !== 'mock') throw new Error(`Unknown video model "${choice}" — the worker runs older code: ${workerRestartHint()} so it knows the newer models.`);
   return providers().video;
 }
 

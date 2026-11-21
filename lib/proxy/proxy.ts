@@ -302,7 +302,8 @@ export async function testProxy(id: string): Promise<ProxyCheck> {
     const { ip } = (await res.json()) as { ip: string };
     check = { ok: true, ip, ms: Date.now() - started, error: null, at: Date.now() };
   } catch (err) {
-    const cause = (err as { cause?: { message?: string } })?.cause?.message;
+    // The 15-second limit reads "The operation was aborted due to timeout" otherwise.
+    const cause = err instanceof Error && err.name === 'TimeoutError' ? 'no answer in 15 seconds' : (err as { cause?: { message?: string } })?.cause?.message;
     check = { ok: false, ip: null, ms: null, error: (cause ?? (err instanceof Error ? err.message : String(err))).slice(0, 200), at: Date.now() };
   }
   const own = check.ok ? await ownIp() : null;

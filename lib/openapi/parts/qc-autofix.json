@@ -379,6 +379,7 @@
         "sameFault",
         "refusals",
         "budget",
+        "flowCredits",
         "speedMin",
         "speedMax",
         "motion",
@@ -439,6 +440,13 @@
           "minimum": 0,
           "example": 30,
           "description": "Credits the fixes of one video may cost in all; 0 = no limit."
+        },
+        "flowCredits": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000,
+          "example": 60,
+          "description": "Google Flow plan credits the auto-fix and the QC agent may queue for one run (Flow is priced $0, so budget never limits it). Each take is sized from its model and length (Omni 1.2 Flash ~3/s, Veo 3.1 Lite 10, Fast 20, Quality 100 per clip, Omni 1.1 Flash ~12 per 8 s; Flow frames 0). A fix that would pass it stops the shot (\"the next fix (~N Flow credits) would pass the run's limit of M Flow credits — approve or fix by hand\") and the QC agent's redraw/regenerate tools refuse it. Not applied to QC arena runs. 0 = no limit. Default 60."
         },
         "speedMin": {
           "type": "number",
@@ -546,6 +554,11 @@
         },
         "budget": {
           "type": "number"
+        },
+        "flowCredits": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
         },
         "speedMin": {
           "type": "number"
@@ -1130,10 +1143,14 @@
         "credits": {
           "type": "number"
         },
+        "flowCredits": {
+          "type": "number",
+          "description": "Google Flow plan credits the fix would take (estimate from its model and length); 0 off Flow."
+        },
         "stopped": {
           "type": "string",
           "nullable": true,
-          "description": "Why the shot stops instead (tries used, budget, every approach tried)."
+          "description": "Why the shot stops instead (tries used, budget, Flow credits per run, every approach tried)."
         }
       }
     },

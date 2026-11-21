@@ -294,7 +294,7 @@ export function DbBackupSection() {
       >
         <div className="space-y-3">
           <Notice tone="warn">
-            Stop the worker first. The database as it is now is saved as a “Before restore” dump, and a restore that fails changes nothing. Afterwards restart the worker; you
+            Let the worker finish what it is making first (Settings › Worker). The database as it is now is saved as a “Before restore” dump, and a restore that fails changes nothing. Afterwards restart the worker there; you
             may have to sign in again.
           </Notice>
           <Field label="Type RESTORE to confirm">

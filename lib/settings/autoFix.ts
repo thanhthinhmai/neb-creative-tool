@@ -27,6 +27,13 @@ export interface AutoFixSettings {
   refusals: number;
   /** Credits the auto-fix may spend on one run; 0 = no limit. */
   budget: number;
+  /**
+   * Google Flow plan credits the auto-fix and the QC agent may queue for one run
+   * (lib/providers/flowCredits.ts sizes each take); 0 = no limit. Flow is priced
+   * $0, so `budget` never stops it: at the default limits one 4 s Omni shot could
+   * take ~96 credits.
+   */
+  flowCredits: number;
   /** A person's clip must play between these speeds (1 = real time). */
   speedMin: number;
   speedMax: number;
@@ -83,6 +90,7 @@ export const AUTO_FIX_DEFAULTS: AutoFixSettings = {
   sameFault: 3,
   refusals: 2,
   budget: 30,
+  flowCredits: 60,
   speedMin: 0.8,
   speedMax: 1.25,
   motion: true,
@@ -135,6 +143,7 @@ export function saveAutoFixSettings(input: Partial<AutoFixSettings>): AutoFixSet
   if (input.agentGens !== undefined) next.agentGens = int(input.agentGens, 'QC agent generations per shot', 0, 10);
   if (input.refusals !== undefined) next.refusals = int(input.refusals, 'Refusals before changing approach', 1, 20);
   if (input.budget !== undefined) next.budget = num(input.budget, 'Budget per run', 0, 100000);
+  if (input.flowCredits !== undefined) next.flowCredits = int(input.flowCredits, 'Flow credits per run', 0, 100000);
   if (input.speedMin !== undefined) next.speedMin = num(input.speedMin, 'Slowest speed', 0.1, 1);
   if (input.speedMax !== undefined) next.speedMax = num(input.speedMax, 'Fastest speed', 1, 10);
   if (input.motionMin !== undefined) next.motionMin = num(input.motionMin, 'Least motion', 0, 1);

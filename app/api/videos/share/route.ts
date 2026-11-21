@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { randomBytes } from 'node:crypto';
 import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '@/lib/db';
+import { shareBaseUrl } from '@/lib/webhooks';
 import { currentBrand } from '@/lib/db/brand';
 import { runs } from '@/lib/db/schema';
 
@@ -40,5 +41,6 @@ export async function POST(req: Request) {
     if (!r.shareToken) await db.update(runs).set({ shareToken: token }).where(eq(runs.id, id));
     tokens.push(token);
   }
-  return NextResponse.json({ tokens, path: tokens.length ? `/share/video/${tokens.join(',')}` : null });
+  // base: the address someone on another computer opens it on (null: none known, the page uses its own).
+  return NextResponse.json({ tokens, path: tokens.length ? `/share/video/${tokens.join(',')}` : null, base: shareBaseUrl() });
 }

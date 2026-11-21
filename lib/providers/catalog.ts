@@ -79,7 +79,11 @@ const FLOW_IMAGE_MODELS = [
   { model: 'Nano Banana 2 Lite', detail: 'fastest, lighter detail' },
 ];
 
-/** Flow's video models. Credits are Flow's own figures for one 8s clip at 720p. */
+/**
+ * Flow's video models. Credits are Flow's own figures for one 8s clip at 720p;
+ * the same figures, as numbers, size the auto-fix's Flow credit limit
+ * (lib/providers/flowCredits.ts) — change both together.
+ */
 const FLOW_VIDEO_MODELS = [
   { model: 'Veo 3.1 - Fast', detail: 'leaving Dec 5 · start + end frame · 8s clips · ~20 AI credits each' },
   { model: 'Veo 3.1 - Lite', detail: 'start + end frame · 8s clips · ~10 AI credits each' },

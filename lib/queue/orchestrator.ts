@@ -22,7 +22,7 @@ import { CAPTION_PRESETS } from '../domain/captions';
 import { makeKenBurnsClip, KENBURNS_VERSION, type PhotoMove } from '../render/kenburns';
 import { removeLetterbox } from '../render/letterbox';
 import { drawReplicaFrames, fitClipToShot } from '../social/replica';
-import { adRefsFor, avoidNamesFor, checkAdShotFrames, checkClip, checkFrames, checkShotFrames, qcFlags, qcReferenceFor } from '../social/clipQc';
+import { adRefsFor, avoidNamesFor, checkAdShotFrames, checkClip, checkFrames, checkShotFrames, qcFlags, runReference, shotWindow } from '../social/clipQc';
 import { withClipHistory } from '../social/clipHistory';
 import { assessMotion } from '../social/motionRisk';
 import { readAutoFixSettings } from '../settings/autoFix';
@@ -223,10 +223,10 @@ async function executeRunInner(runId: string): Promise<void> {
     });
 
     // The one cost that cannot be recomputed from what the run produced, so it
-    // is written down the moment it is known.
+    // is written down the moment it is known. On the Claude plan nothing is billed per call: 0.
     await db
       .update(runs)
-      .set({ plannerUsd: llmUsd(planned.usage, currentPriceSheet().llm), updatedAt: new Date() })
+      .set({ plannerUsd: planned.onPlan ? 0 : llmUsd(planned.usage, currentPriceSheet().llm), updatedAt: new Date() })
       .where(eq(runs.id, runId));
 
     await db.delete(characters).where(eq(characters.runId, runId));
@@ -689,8 +689,13 @@ export async function generateMedia(
     submitted: rows.length,
     ready: videosReady,
   });
-  let reference: Promise<string | null> | null = null;
-  const qcReference = () => (reference ??= qcReferenceFor(runId).catch(() => null));
+  let reference: Promise<{ url: string; sameTimeline: boolean } | null> | null = null;
+  // The reference video once per run; each shot is compared with its own stretch of it (shotWindow).
+  const qcReference = (s: { startS: number; endS: number; refStartS: number | null; refEndS: number | null }) =>
+    (reference ??= runReference(runId).catch(() => null)).then((r) => {
+      const w = r ? shotWindow(s, r.sameTimeline) : null;
+      return r && w ? { url: r.url, startS: w.startS } : null;
+    });
 
   // Settings › Pacing › At the same time (lib/accounts/atOnce.ts; VIDEO_CONCURRENCY in the environment).
   await pMap(needVideo, atOnce('runVideos'), async (seg) => {
@@ -752,7 +757,7 @@ export async function generateMedia(
         throwIfCancelled();
         const fetched = await persistRemote(produced.videoUrl, 'mp4');
         // The vendor's clip is kept: a clip edit is cut from it again (lib/queue/editorOps.ts editClip).
-        const camera = seg.post?.handheld ? await qcReference().then((u) => (u && localPath(u) ? { referenceFile: localPath(u)!, referenceStartS: seg.startS } : null)) : null;
+        const camera = seg.post?.handheld ? await qcReference(seg).then((r) => (r && localPath(r.url) ? { referenceFile: localPath(r.url)!, referenceStartS: r.startS } : null)) : null;
         return { videoUrl: copied ? await fitClipToShot(fetched, seg.endS - seg.startS, seg.post, camera) : fetched, rawVideoUrl: fetched, durationS: produced.durationS };
       };
       const clip = await make();
@@ -770,7 +775,7 @@ export async function generateMedia(
         motion: seg.animationSubject || seg.animationPrompt,
         cameraFixed: Boolean(seg.cameraFixed),
         person: seg.shotType === 'character',
-        referenceUrl: copied ? await qcReference() : null,
+        ...(copied ? await qcReference(seg).then((r) => ({ referenceUrl: r?.url ?? null, referenceStartS: r?.startS ?? null })) : { referenceUrl: null }),
         ad: copied ? null : { styleId: seg.styleId },
       });
       const made = { ...clip, qc };
@@ -903,7 +908,7 @@ async function settleIncurred(runId: string, reason: string): Promise<void> {
       frameOnlyCount: bought.filter((r) => r.frameUrl && !r.videoUrl).length,
       plannerUsd: run.plannerUsd ?? 0,
     },
-    currentPriceSheet(),
+    currentPriceSheet(run),
   );
   const quoted = Math.abs(run.estimate?.total ?? actual.total);
   const { charge } = settleRun({ quoted, actual });

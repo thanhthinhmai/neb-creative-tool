@@ -132,7 +132,8 @@ export function VslWizard() {
       const res = await fetch('/api/quote', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ script, speed, voiceId, pace }),
+        // The models picked: the quote prices those, as the run will.
+        body: JSON.stringify({ script, speed, voiceId, pace, imageProvider: imageModel === 'default' ? null : imageModel, videoProvider: videoModel === 'default' ? null : videoModel }),
       });
       if (!res.ok) throw new Error(await errorText(res));
       setQuote(await res.json());
@@ -1050,7 +1051,7 @@ function AllowancesModal(props: {
         <p className="mt-1 text-[13.5px] text-ink-3">
           {quote.billing
             ? 'The server calculated the exact allowance categories for this Script to Ads action.'
-            : 'What fal, ElevenLabs and Claude are expected to bill the company for this run, in USD. Nobody is charged.'}
+            : 'What the image, video, voice and Claude services are expected to bill the company for this run, in USD. Nobody is charged.'}
         </p>
 
         <div className="my-4 overflow-hidden rounded-xl border border-black/[0.08]">

@@ -21,7 +21,7 @@ export default function DesktopDownloads() {
     <PageShell width="narrow">
       <PageHeader
         eyebrow="Desktop app"
-        title="Install CreativeTool"
+        title="Install Creative Flow"
         description="The app opens this server in its own window and updates itself. Choose “Connect to the team’s server” when it asks, and type this page’s address."
       />
       {!releases.length ? (

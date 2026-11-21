@@ -62,3 +62,7 @@ __pycache__/
 /releases/
 deploy/license/dist/
 deploy/license/.env
+
+# UI test screenshots and downloads (docs/ui-test/BRIEF.md): large, kept locally
+/docs/ui-test/*/shots/
+/docs/ui-test/*/downloads/

@@ -2,7 +2,7 @@ import { NextResponse, after } from 'next/server';
 import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import { currentBrand } from '@/lib/db/brand';
-import { jobs, runs, segments, socialProjects } from '@/lib/db/schema';
+import { conversations, editProjects, jobs, runs, segments, socialProjects } from '@/lib/db/schema';
 import { discardAtReview } from '@/lib/queue/orchestrator';
 import { currentUser } from '@/lib/auth/server';
 import { mayChange, NOT_YOURS } from '@/lib/library/creator';
@@ -54,6 +54,9 @@ export async function DELETE(_req: Request, ctx: { params: Promise<{ id: string 
   // A run parked at the review still holds its quote: settled (what the vendors billed is kept) before it goes.
   if (REVIEW.has(run.status)) await discardAtReview(id);
   await db.delete(socialProjects).where(eq(socialProjects.runId, id));
+  // An Edit video project lives on this run: it goes too, with its chat (as when deleted on Edit video).
+  const edits = await db.delete(editProjects).where(eq(editProjects.runId, id)).returning({ conversationId: editProjects.conversationId });
+  for (const e of edits) if (e.conversationId) await db.delete(conversations).where(eq(conversations.id, e.conversationId));
   await db.delete(runs).where(eq(runs.id, id));
   // After the answer: checking every table for the files takes a moment.
   after(() =>
@@ -64,7 +67,7 @@ export async function DELETE(_req: Request, ctx: { params: Promise<{ id: string 
   return NextResponse.json({ ok: true, files: files.length });
 }
 
-/** Rename a video: { name }. Its plan (Social project) takes the same name. */
+/** Rename a video: { name }. Its plan (Social project) or Edit video project takes the same name. */
 export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
   const run = await load(id);
@@ -78,5 +81,6 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   if (!name) return NextResponse.json({ error: 'Give it a name.' }, { status: 400 });
   await db.update(runs).set({ name, updatedAt: new Date() }).where(eq(runs.id, id));
   await db.update(socialProjects).set({ name }).where(eq(socialProjects.runId, id));
+  await db.update(editProjects).set({ name: name.slice(0, 120) }).where(eq(editProjects.runId, id));
   return NextResponse.json({ ok: true, name });
 }

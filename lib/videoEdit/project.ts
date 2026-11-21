@@ -30,7 +30,7 @@ export async function createEdit(args: { brandId: string; name: string; video: B
     .values({ brandId: args.brandId, name: args.name, status: 'processing', createdBy: args.createdBy ?? null, state: null })
     .returning({ id: editProjects.id });
   active.add(row.id);
-  void analyse(row.id, args.brandId, args.name, source.url)
+  void analyse(row.id, args.brandId, args.name, source.url, args.createdBy ?? null)
     .catch(async (err) => {
       await db
         .update(editProjects)
@@ -41,7 +41,7 @@ export async function createEdit(args: { brandId: string; name: string; video: B
   return row.id;
 }
 
-async function analyse(id: string, brandId: string, name: string, sourceUrl: string): Promise<void> {
+async function analyse(id: string, brandId: string, name: string, sourceUrl: string, createdBy: string | null): Promise<void> {
   const file = localPath(sourceUrl)!;
   const info = await probeVideo(file);
   if (info.durationS < 0.5) throw new Error('The video is shorter than half a second.');
@@ -80,6 +80,8 @@ async function analyse(id: string, brandId: string, name: string, sourceUrl: str
       characterStyleId: 'hyper-realism',
       explainerOverride: 'hyper-realism',
       voiceId: 'upload',
+      // Who uploaded it: Videos › "Only mine" and who may rename or delete it.
+      createdBy,
       speed: 1,
       aspectRatio,
       mode: 'full_auto',

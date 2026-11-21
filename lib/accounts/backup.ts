@@ -152,7 +152,7 @@ export function inspectBackup(text: string, password: string): BackupSummary & {
 /** Only known store files, inside the stores folder. */
 function safeRel(rel: string): boolean {
   if (rel.includes('..') || path.isAbsolute(rel)) return false;
-  return /^(api-keys|proxies|account-settings|accounts|flow-project|app-settings|notify-settings|webhook-settings|db-backup-settings)\.json$|^codex-auth(-\d+)?\.json$|^claude-code(-\d+)?\/\.(credentials|claude)\.json$/.test(
+  return /^(api-keys|proxies|account-settings|accounts|flow-project|app-settings|notify-settings|webhook-settings|db-backup-settings|auto-fix-settings)\.json$|^codex-auth(-\d+)?\.json$|^claude-code(-\d+)?\/\.(credentials|claude)\.json$/.test(
     rel,
   );
 }

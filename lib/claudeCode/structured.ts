@@ -52,6 +52,9 @@ const LIMIT = /usage limit|rate.?limit|hit your (usage )?limit|limit (reached|wi
 /** The account's sign-in no longer works: another account can take the call. */
 const AUTH = /\/login|not logged in|log ?in again|authenticat|oauth token (has )?(expired|revoked)|invalid api key|unauthori[sz]ed|\b401\b|\b403\b/i;
 
+export const NOT_SIGNED_IN =
+  'Claude · plan is not signed in. Sign in on Account › Plans, or set Settings › General › "Planner, analysis, QC" to Claude API only (needs a Claude API key on Account › API keys).';
+
 /**
  * One structured answer, on the Claude accounts in turn: claudeOrder (not at
  * a limit, least used first), less the ones lib/accounts/health.ts holds back
@@ -90,6 +93,9 @@ export async function claudeCodeStructured<T>(args: Parameters<typeof once<T>>[0
       const limit = !proxyDown && LIMIT.test(message);
       const auth = !proxyDown && !limit && AUTH.test(message);
       if (args.signal?.aborted || !(proxyDown || limit || auth)) throw err;
+      // No account was signed in at all: say what to do, not Claude Code's "Please run /login",
+      // and don't call a sign-in that never existed "expired".
+      if (auth && !ranked.length) throw new Error(NOT_SIGNED_IN);
       if (limit) {
         await noteClaudeLimit(slot);
         // The rate-limit event usually set the exact rest already; without one, a growing wait.

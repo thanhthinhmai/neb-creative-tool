@@ -62,8 +62,8 @@ export function initUpdates(o: Options) {
     void dialog
       .showMessageBox({
         type: 'info',
-        title: 'CreativeTool',
-        message: `CreativeTool ${info.version} is ready.`,
+        title: 'Creative Flow',
+        message: `Creative Flow ${info.version} is ready.`,
         detail: 'Restart now to install it, or it installs the next time the app quits. Installing takes a few minutes; the app opens again by itself.',
         buttons: ['Restart now', 'Later'],
         cancelId: 1,
@@ -95,7 +95,7 @@ async function sessionHeaders(server: string): Promise<Record<string, string> | 
   return c ? { cookie: `${SESSION_COOKIE}=${c.value}` } : null;
 }
 
-const info = (message: string, detail?: string) => void dialog.showMessageBox({ type: 'info', title: 'CreativeTool', message, detail });
+const info = (message: string, detail?: string) => void dialog.showMessageBox({ type: 'info', title: 'Creative Flow', message, detail });
 
 /** Looks for a newer version. `manual`: the tray's "Check for updates", which always answers. */
 export async function checkForUpdates(manual = false) {
@@ -148,7 +148,7 @@ async function checkWindows(manual: boolean) {
     return;
   }
   o.log(`update: ${r.updateInfo.version} found, downloading`);
-  if (manual) info(`Downloading CreativeTool ${r.updateInfo.version}.`, 'You are told when it is ready to install.');
+  if (manual) info(`Downloading Creative Flow ${r.updateInfo.version}.`, 'You are told when it is ready to install.');
 }
 
 /** macOS (and Linux): no self-update without signing — say so and hand over the installer. */
@@ -177,9 +177,9 @@ async function checkOther(manual: boolean) {
   o.log(`update: ${r.version} available (${r.name})`);
   const { response } = await dialog.showMessageBox({
     type: 'info',
-    title: 'CreativeTool',
-    message: `CreativeTool ${r.version} is available.`,
-    detail: `You have ${app.getVersion()}. Open the installer, quit CreativeTool, and drag the new one over the old one in Applications. Your data stays.`,
+    title: 'Creative Flow',
+    message: `Creative Flow ${r.version} is available.`,
+    detail: `You have ${app.getVersion()}. Open the installer, quit Creative Flow, and drag the new one over the old one in Applications. Your data stays.`,
     buttons: [o.source.kind === 'host' ? 'Open the installer' : 'Download', 'Later'],
     cancelId: 1,
   });

@@ -60,7 +60,7 @@ export function UsersSection() {
   }
 
   async function add() {
-    if (await send('POST', form, `${form.username} added. Give them the password; they can change it under “Password” in the menu.`)) {
+    if (await send('POST', form, `${form.username} added. Give them the password; they can change it under “Change password” in the menu by their name.`)) {
       setForm({ username: '', password: '', role: 'member' });
       setAdding(false);
     }

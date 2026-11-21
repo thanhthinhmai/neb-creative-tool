@@ -123,7 +123,7 @@ export function BackupSection() {
     }
     setCopies(j.copies);
     reset();
-    setNote(`Put back: ${describe(j.restored)}. Reload the page to see it; restart the worker so it reads the restored sign-ins.`);
+    setNote(`Put back: ${describe(j.restored)}. Reload the page to see it; restart the worker (Settings › Worker) so it reads the restored sign-ins.`);
     void refreshAccountControls();
   }
 
@@ -212,7 +212,7 @@ export function BackupSection() {
         {(error || note) && (
           <div className="mt-3 space-y-2">
             {error && <Notice tone="danger">{error}</Notice>}
-            {note && <Notice tone="success">{note}</Notice>}
+            {note && mode === 'idle' && <Notice tone="success">{note}</Notice>}
           </div>
         )}
         <p className="mt-4 text-[13px] text-ink-3">

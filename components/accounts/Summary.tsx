@@ -13,6 +13,8 @@ import { useAccountControls } from './AccountControls';
 export function AccountsSummary() {
   const { health, proxies } = useAccountControls();
   const [ids, setIds] = useState<string[] | null>(null);
+  // Browser accounts with no sign-in at all (never connected here): not ready, whatever their health says.
+  const [unsigned, setUnsigned] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     let alive = true;
@@ -23,7 +25,12 @@ export function AccountsSummary() {
     void Promise.all([get('/api/accounts'), get('/api/codex'), get('/api/claude-plan'), get('/api/keys')]).then(([b, c, cl, k]) => {
       if (!alive) return;
       const out: string[] = [];
-      for (const a of (b?.accounts ?? []) as { service: string }[]) out.push(`browser:${a.service}`);
+      const none = new Set<string>();
+      for (const a of (b?.accounts ?? []) as { service: string; signedIn?: boolean; remembered?: boolean | null }[]) {
+        out.push(`browser:${a.service}`);
+        if (!a.signedIn && !a.remembered) none.add(`browser:${a.service}`);
+      }
+      setUnsigned(none);
       for (const a of (c?.accounts ?? []) as { slot: number }[]) out.push(`codex:${a.slot}`);
       for (const a of (cl?.accounts ?? []) as { slot: number; signedIn?: boolean }[]) if (a.signedIn !== false) out.push(`claude:${a.slot}`);
       for (const p of (k?.providers ?? []) as { keys: { accountId: string }[] }[]) for (const key of p.keys) out.push(key.accountId);
@@ -35,7 +42,10 @@ export function AccountsSummary() {
   }, []);
 
   if (!ids) return <Skeleton className="mb-5 h-[50px] rounded-card" />;
-  const states = ids.map((id) => health[id]?.state ?? 'ok');
+  const states = ids.map((id) => {
+    const state = health[id]?.state ?? 'ok';
+    return state === 'ok' && unsigned.has(id) ? 'login' : state;
+  });
   const n = (s: string) => states.filter((x) => x === s).length;
   const broken = proxies.filter((p) => p.check && !p.check.ok).length;
 

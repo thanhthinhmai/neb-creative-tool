@@ -118,7 +118,7 @@ interface Item {
 
 const CREATE: Item[] = [
   { href: '/copywriter', label: 'AI Copywriter', icon: 'copy', also: ['/flo'] },
-  { href: '/create', label: 'Video Ads', icon: 'create' },
+  { href: '/create', label: 'Video Ads', icon: 'create', also: ['/vsl'] },
   { href: '/static', label: 'Static Ads', icon: 'static' },
   { href: '/edit-video', label: 'Edit video', icon: 'scissors' },
 ];

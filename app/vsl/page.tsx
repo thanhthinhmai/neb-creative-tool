@@ -1,6 +1,6 @@
 import { Suspense } from 'react';
 import Link from 'next/link';
-import { and, desc, eq, ne } from 'drizzle-orm';
+import { and, desc, eq, notInArray } from 'drizzle-orm';
 import { db, describeDbError } from '@/lib/db';
 import { currentBrand } from '@/lib/db/brand';
 import { runs as runsTable } from '@/lib/db/schema';
@@ -22,8 +22,8 @@ export default async function VslPage() {
       ? await db
           .select()
           .from(runsTable)
-          // Social clones are runs too (voiceId "social"): they live on the Social page, not here.
-          .where(and(eq(runsTable.brandId, brand.id), ne(runsTable.voiceId, 'social')))
+          // Social clones (voiceId "social") and Edit video uploads ("upload") are runs too: they live on their own pages, not here.
+          .where(and(eq(runsTable.brandId, brand.id), notInArray(runsTable.voiceId, ['social', 'upload'])))
           .orderBy(desc(runsTable.createdAt))
           .limit(10)
       : [];

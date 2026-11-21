@@ -579,6 +579,15 @@ function CloneForm({ onClose, onBatch, initialPick }: { onClose: () => void; onB
       ? (refFile || isLink(refLink) || libraryOne) && (byUpload ? productName.trim() : isLink(productLink))
       : (lines(refLinks).length + picked.size) * lines(productLinks).length > 0;
   const count = (lines(refLinks).length + picked.size) * lines(productLinks).length;
+  // Why "Clone it" is greyed out (one ad).
+  const missing =
+    mode === 'one' && !ready
+      ? !(refFile || isLink(refLink) || libraryOne)
+        ? 'Add the reference ad: a link or the image.'
+        : byUpload
+          ? 'Type the product name.'
+          : 'Add the product page link or its photos.'
+      : null;
 
   function pick(id: string) {
     setPicked((cur) => {
@@ -759,6 +768,7 @@ function CloneForm({ onClose, onBatch, initialPick }: { onClose: () => void; onB
         {mode === 'batch' && (
           <span className="text-secondary text-ink-3">{count ? `${count} ads, made one after another (about a minute each)` : 'references × products'}</span>
         )}
+        {missing && <span className="text-secondary text-ink-3">{missing}</span>}
         <Button variant="accent" size="lg" disabled={!ready || busy} onClick={() => void submit()}>
           {busy ? 'Starting…' : mode === 'batch' ? `Clone ${count || ''} ads` : 'Clone it'}
         </Button>

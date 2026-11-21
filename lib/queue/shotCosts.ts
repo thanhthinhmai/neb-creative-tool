@@ -1,6 +1,6 @@
 import { and, eq } from 'drizzle-orm';
 import { db } from '../db';
-import { jobs, segments } from '../db/schema';
+import { jobs, runs, segments } from '../db/schema';
 import { currentPriceSheet } from '../domain/priceSheet';
 import { estimateRegen } from '../domain/pricing';
 import type { GenLength } from '../domain/types';
@@ -106,7 +106,9 @@ function signalsOf(result: { qc?: ClipQc | null; error?: string | null }): Set<s
 }
 
 export async function shotCosts(runId: string): Promise<Record<string, ShotCost>> {
-  const prices = currentPriceSheet();
+  // The run's own models: a gpt-image frame or a Flow clip costs what those bill.
+  const [run] = await db.select({ imageProvider: runs.imageProvider, videoProvider: runs.videoProvider }).from(runs).where(eq(runs.id, runId));
+  const prices = currentPriceSheet(run ?? {});
   const [segs, segJobs] = await Promise.all([
     db.select().from(segments).where(eq(segments.runId, runId)),
     db.select().from(jobs).where(and(eq(jobs.runId, runId), eq(jobs.kind, 'regenerate_segment'))),

@@ -210,7 +210,7 @@ export function Editor({ runId }: { runId: string }) {
   // again whenever the editor's data changes (a clip redone lands here).
   useEffect(() => {
     if (!data) return;
-    fileName.current = data.run.name.replace(/[^\p{L}\p{N}\- ]+/gu, ' ').replace(/\s+/g, ' ').trim() || 'ad';
+    fileName.current = fileBase(data.run.name);
     const t = setTimeout(() => void pollExport(), 0);
     return () => clearTimeout(t);
   }, [data, pollExport]);
@@ -1008,8 +1008,7 @@ export function Editor({ runId }: { runId: string }) {
               >
                 <span className="size-1.5 shrink-0 rounded-full bg-warn" />
                 <span className="min-w-0">
-                  Queued, but no worker is picking it up — start one with{' '}
-                  <code className="rounded bg-black/[0.06] px-1">npm run worker</code>
+                  Queued, but no worker is picking it up — see Settings › Worker
                 </span>
               </span>
             ) : inFlight && (
@@ -1066,7 +1065,7 @@ export function Editor({ runId }: { runId: string }) {
               ]}
             />
             {fileCurrent ? (
-              <a href={exportUrl!} download={`${fileName.current} ${exportSpeed ?? 1}x.mp4`} className={buttonClass('primary', 'sm')}>
+              <a href={exportUrl!} download={`${data ? fileBase(data.run.name) : fileName.current} ${exportSpeed ?? 1}x.mp4`} className={buttonClass('primary', 'sm')}>
                 ⤓ Export MP4 ({exportSpeed ?? 1}x)
               </a>
             ) : (
@@ -1330,4 +1329,9 @@ function OverlayField(props: { value: string; onSave: (text: string) => Promise<
       />
     </label>
   );
+}
+
+/** The run's name as a file name. The link reads it from the data: fileName (a ref) is set only after the first render. */
+function fileBase(name: string): string {
+  return name.replace(/[^\p{L}\p{N}\- ]+/gu, ' ').replace(/\s+/g, ' ').trim() || 'ad';
 }

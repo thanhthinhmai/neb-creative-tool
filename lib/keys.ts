@@ -428,10 +428,13 @@ export function wakeKey(provider: ApiKeyProvider, id: string): void {
  */
 export async function testKey(provider: ApiKeyProvider, key: string, baseUrl: string | null = null): Promise<{ ok: boolean | null; detail: string }> {
   let lacks: string | null = null;
+  // xAI answers a wrong key with 400 "Incorrect API key provided", not 401.
+  let wrongKey = false;
   const call = async (url: string, headers: Record<string, string>) => {
     const res = await fetch(url, { headers, signal: AbortSignal.timeout(15_000) });
     const body = res.ok ? '' : await res.text().catch(() => '');
     if (MISSING_PERMISSION.test(body)) lacks = /permission\s+(\w+)/i.exec(body)?.[1] ?? 'a permission';
+    if (res.status === 400 && /incorrect api key|invalid api key/i.test(body)) wrongKey = true;
     return res.status;
   };
   let status: number;
@@ -466,7 +469,7 @@ export async function testKey(provider: ApiKeyProvider, key: string, baseUrl: st
     return { ok: null, detail: `Saved, but the check could not reach the service (${err instanceof Error ? err.message : String(err)}).` };
   }
   if (lacks) return { ok: null, detail: `Saved. The key works but lacks ${lacks}; calls that need it will fail.` };
-  if (status === 401 || status === 403) {
+  if (status === 401 || status === 403 || wrongKey) {
     if (!takesBaseUrl(provider)) return { ok: false, detail: `The service refused this key (${status}).` };
     const server = baseUrl ?? (provider === 'anthropic' ? defaultAnthropicBase() : provider === 'grok' ? defaultGrokBase() : defaultOpenAiBase());
     const hint = baseUrl ? '' : ' A key from a proxy (9router, nexusmmo…) needs that proxy’s Base URL.';

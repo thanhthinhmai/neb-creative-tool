@@ -5,12 +5,13 @@ import { db } from '../db';
  * The video library's query: one page of runs with search, filters and real
  * counts — done in the database, so hundreds of videos are all reachable.
  *
- * A run's kind is its Social project's (social / ugc / vsl), else "social"
- * for an old Social run and "vsl" for a script-wizard run. Status groups the
+ * A run's kind is its Social project's (social / ugc / vsl), else "edit" for
+ * an Edit video upload, "social" for an old Social run and "vsl" for a
+ * script-wizard run. Status groups the
  * run states as the cards show them.
  */
 
-export type Kind = 'social' | 'ugc' | 'vsl';
+export type Kind = 'social' | 'ugc' | 'vsl' | 'edit';
 export type StatusGroup = 'ready' | 'review' | 'working' | 'failed';
 export type Range = 'today' | 'week' | 'month' | 'all';
 export type Sort = 'newest' | 'oldest' | 'name';
@@ -47,11 +48,13 @@ export interface VideoRow {
   outdated: boolean;
   frame: string | null;
   templateId: string | null;
+  /** The Edit video project of an upload (kind "edit"): it opens on /edit-video/<editId>. */
+  editId: string | null;
   /** A template save of this video running now (it takes minutes). */
   saving: boolean;
 }
 
-const KIND = sql`coalesce((select sp.ad_kind from social_projects sp where sp.run_id = r.id order by sp.created_at desc limit 1), case when r.voice_id = 'social' then 'social' else 'vsl' end)`;
+const KIND = sql`coalesce((select sp.ad_kind from social_projects sp where sp.run_id = r.id order by sp.created_at desc limit 1), case r.voice_id when 'social' then 'social' when 'upload' then 'edit' else 'vsl' end)`;
 const STATUS_GROUP = sql`case
   when r.status = 'ready' then 'ready'
   when r.status in ('awaiting_frame_review','awaiting_prompt_review') then 'review'
@@ -86,7 +89,7 @@ export async function listVideos(
 
   // Counts per kind under the other filters (the kind tabs); the total under all of them.
   const countRows = rowsOf(await db.execute(sql`select ${KIND} as kind, count(*)::int as n from runs r where ${where(q, false)} group by 1`));
-  const counts: Record<'all' | Kind, number> = { all: 0, social: 0, ugc: 0, vsl: 0 };
+  const counts: Record<'all' | Kind, number> = { all: 0, social: 0, ugc: 0, vsl: 0, edit: 0 };
   for (const c of countRows) {
     const k = String(c.kind) as Kind;
     if (k in counts) counts[k] += Number(c.n);
@@ -127,6 +130,7 @@ async function selectRows(filter: SQL, order: SQL, limit: number, offset: number
           or exists (select 1 from segments s where s.run_id = r.id and s.updated_at > p.exported_at)) as outdated,
         (select s.frame_url from segments s where s.run_id = r.id and s.index = 0 limit 1) as frame,
         (select t.id from social_templates t where t.source_run_id = r.id order by t.created_at desc limit 1) as template_id,
+        (select ep.id from edit_projects ep where ep.run_id = r.id limit 1) as edit_id,
         exists (select 1 from template_saves ts where ts.project_id = sp.id and ts.status = 'working' and ts.updated_at > now() - interval '25 minutes') as saving
       from runs r
       left join lateral (select id, product_name from social_projects sp where sp.run_id = r.id order by sp.created_at desc limit 1) sp on true
@@ -152,6 +156,7 @@ async function selectRows(filter: SQL, order: SQL, limit: number, offset: number
     outdated: Boolean(r.outdated),
     frame: (r.frame as string | null) ?? null,
     templateId: (r.template_id as string | null) ?? null,
+    editId: (r.edit_id as string | null) ?? null,
     saving: Boolean(r.saving),
   }));
 }

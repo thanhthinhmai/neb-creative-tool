@@ -106,14 +106,41 @@ export function profileDir(account: BrowserAccount): string {
 
 const debugUrl = (account: BrowserAccount) => `http://127.0.0.1:${accountInfo(account).port}`;
 
-/** Is this account's Chrome running with its debugging port open? */
-export async function chromeIsUp(account: BrowserAccount): Promise<boolean> {
+/** The id of the Chrome answering on the account's port (it changes at every start); null when none answers. */
+async function browserOnPort(account: BrowserAccount): Promise<string | null> {
   try {
     const res = await fetch(`${debugUrl(account)}/json/version`, { signal: AbortSignal.timeout(1500) });
-    return res.ok;
+    if (!res.ok) return null;
+    const { webSocketDebuggerUrl } = (await res.json()) as { webSocketDebuggerUrl?: string };
+    return webSocketDebuggerUrl?.split('/').pop() || '?';
   } catch {
-    return false;
+    return null;
   }
+}
+
+/** Which Chrome this profile was last started as (browserOnPort), written once its port answers. */
+const browserMarker = (account: BrowserAccount) => path.join(profileDir(account), 'launched-browser.txt');
+
+/**
+ * Is the Chrome on this port the one started on this account's profile? Ports are
+ * fixed per account, so another copy of the app (a second data folder: a test copy,
+ * the dev server) finds the other copy's Chrome there, signed in to that copy's
+ * Google account; it must not check, use or sign out that window. Started by this
+ * code: the id it wrote at start must match. Started before the id was kept: ours
+ * when the profile has been used by Chrome at all.
+ */
+function ownsBrowser(account: BrowserAccount, id: string): boolean {
+  try {
+    return readFileSync(browserMarker(account), 'utf8').trim() === id;
+  } catch {
+    return existsSync(path.join(profileDir(account), 'Local State'));
+  }
+}
+
+/** Is this account's Chrome (on its own profile) running with its debugging port open? */
+export async function chromeIsUp(account: BrowserAccount): Promise<boolean> {
+  const id = await browserOnPort(account);
+  return id !== null && ownsBrowser(account, id);
 }
 
 /** The proxy the account's Chrome was started with ('' none; null: started before proxies were kept). */
@@ -199,6 +226,16 @@ export async function openChrome(account: BrowserAccount, url: string = accountI
     console.warn(`[chrome] ${accountInfo(account).name}: restarting Chrome to go out through ${want ? 'its proxy' : 'no proxy'}.`);
     await closeChromeNow(account);
   }
+  if (await browserOnPort(account)) {
+    // Just started by this app's other process (Next or the worker): its id is written a moment later.
+    for (const until = Date.now() + 3000; Date.now() < until; ) {
+      await new Promise((r) => setTimeout(r, 300));
+      if (await chromeIsUp(account)) return;
+    }
+    throw new Error(
+      `Port ${accountInfo(account).port} for ${accountInfo(account).name} is taken by a Chrome on another profile (another copy of the app?). Close that copy's browser first.`,
+    );
+  }
   const dir = profileDir(account);
   mkdirSync(dir, { recursive: true });
   if (want) blockWebRtcLeak(dir);
@@ -225,7 +262,11 @@ export async function openChrome(account: BrowserAccount, url: string = accountI
   writeFileSync(proxyMarker(account), want);
   const deadline = Date.now() + 20_000;
   while (Date.now() < deadline) {
-    if (await chromeIsUp(account)) return;
+    const id = await browserOnPort(account);
+    if (id) {
+      writeFileSync(browserMarker(account), id);
+      return;
+    }
     await new Promise((r) => setTimeout(r, 300));
   }
   throw new Error(`Chrome for ${accountInfo(account).name} did not open its debugging port.`);

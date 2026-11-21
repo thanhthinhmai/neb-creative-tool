@@ -21,18 +21,18 @@ export interface TemplateSave {
   name: string;
 }
 
-/** The latest save of a video, polled while it runs. */
+/** The latest save of a video, polled while it runs, and why the video cannot be saved (null when it can). */
 export function useTemplateSave(projectId: string | null) {
   const router = useRouter();
   const [save, setSave] = useState<TemplateSave | null>(null);
+  const [blocked, setBlocked] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const fetchSave = useCallback(
     () =>
       projectId
         ? fetch(`/api/templates/save?projectId=${projectId}`, { cache: 'no-store' })
-            .then((r) => (r.ok ? (r.json() as Promise<{ save: TemplateSave | null }>) : null))
-            .then((j) => j?.save ?? null)
+            .then((r) => (r.ok ? (r.json() as Promise<{ save: TemplateSave | null; blocked?: string | null }>) : null))
             .catch(() => null)
         : Promise.resolve(null),
     [projectId],
@@ -42,7 +42,8 @@ export function useTemplateSave(projectId: string | null) {
   useEffect(() => {
     if (save?.status !== 'working') return;
     timer.current = setTimeout(() => {
-      void fetchSave().then((next) => {
+      void fetchSave().then((j) => {
+        const next = j?.save;
         if (!next) return;
         setSave(next);
         if (next.status === 'done') {
@@ -60,15 +61,17 @@ export function useTemplateSave(projectId: string | null) {
 
   useEffect(() => {
     let alive = true;
-    void fetchSave().then((s) => {
-      if (alive && s) setSave(s);
+    void fetchSave().then((j) => {
+      if (!alive || !j) return;
+      if (j.save) setSave(j.save);
+      setBlocked(j.blocked ?? null);
     });
     return () => {
       alive = false;
     };
   }, [fetchSave]);
 
-  return { save, setSave };
+  return { save, setSave, blocked };
 }
 
 /** The save form: name, what products it fits, a description. */
@@ -145,7 +148,7 @@ export function SaveTemplateDialog({
 
 /** A button that opens the save form, shows the save while it runs, and links to the template when done. */
 export function SaveTemplateButton(props: { projectId: string; defaultName: string; className?: string; label?: string }) {
-  const { save, setSave } = useTemplateSave(props.projectId);
+  const { save, setSave, blocked } = useTemplateSave(props.projectId);
   const [open, setOpen] = useState(false);
   const cls = props.className ?? buttonClass('secondary', 'md');
 
@@ -154,6 +157,15 @@ export function SaveTemplateButton(props: { projectId: string; defaultName: stri
       <a href={`/templates?tab=video&focus=${save.templateId}`} className={cls} title="Open the template">
         ✓ Template saved · Open
       </a>
+    );
+  // Refused before the form (lib/social/templateCheck.ts): disabled, the reason on hover (a disabled button shows no title, its wrapper does).
+  if (blocked && save?.status !== 'working')
+    return (
+      <span title={blocked} className="inline-flex cursor-not-allowed">
+        <button type="button" disabled aria-description={blocked} className={cls}>
+          {props.label ?? '☆ Save as template'}
+        </button>
+      </span>
     );
   return (
     <>

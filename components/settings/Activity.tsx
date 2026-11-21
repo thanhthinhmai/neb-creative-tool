@@ -35,13 +35,13 @@ function group(id: string): string {
   return 'Other';
 }
 
-/** Kind-wide events carry the kind itself ("codex", "browser:flow"); single accounts their id. */
-function who(id: string): string {
+/** Kind-wide events carry the kind itself ("codex", "browser:flow"); single accounts their id. API keys by name from `keyNames`. */
+function who(id: string, keyNames: Record<string, string> = {}): string {
   if (id === 'codex') return 'ChatGPT · direct (all)';
   if (id === 'claude') return 'Claude · plan (all)';
   if (/^browser:[a-z]+$/.test(id)) return `${accountLabel(id)} (all)`;
   if (/^key:[a-z]+$/.test(id)) return `${id.slice(4)} keys (all)`;
-  return accountLabel(id, id.startsWith('key:') ? `API key ${id.slice(4, 10)}…` : null);
+  return accountLabel(id, id.startsWith('key:') ? (keyNames[id] ?? `API key ${id.slice(4, 10)}…`) : null);
 }
 
 /**
@@ -53,6 +53,8 @@ export function ActivitySection() {
   const [events, setEvents] = useState<Event[] | null>(null);
   const [groupFilter, setGroupFilter] = useState('all');
   const [kindFilter, setKindFilter] = useState('all');
+  // "Etsy API · .env.local" rather than the key's hashed id.
+  const [keyNames, setKeyNames] = useState<Record<string, string>>({});
 
   useEffect(() => {
     let alive = true;
@@ -62,6 +64,15 @@ export function ActivitySection() {
         .then((j) => alive && j && setEvents(j.events))
         .catch(() => {});
     void load();
+    void fetch('/api/keys', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { providers?: { name: string; keys: { accountId: string; label: string | null; last4: string | null }[] }[] } | null) => {
+        if (!alive || !j?.providers) return;
+        const names: Record<string, string> = {};
+        for (const p of j.providers) for (const k of p.keys) names[k.accountId] = `${p.name} · ${k.label ?? `••••${k.last4}`}`;
+        setKeyNames(names);
+      })
+      .catch(() => {});
     const t = setInterval(load, 30_000);
     return () => {
       alive = false;
@@ -118,8 +129,8 @@ export function ActivitySection() {
                 <div className="min-w-0">
                   <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                     <Badge tone={k.tone}>{k.label}</Badge>
-                    <span className="min-w-0 max-w-full truncate font-medium text-ink" title={who(e.account)}>
-                      {who(e.account)}
+                    <span className="min-w-0 max-w-full truncate font-medium text-ink" title={who(e.account, keyNames)}>
+                      {who(e.account, keyNames)}
                     </span>
                   </div>
                   <p className="mt-1 break-words text-ink-2">{e.text}</p>

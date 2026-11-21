@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { modelChoiceProblem, normalizeImageChoice, normalizeVideoChoice } from '@/lib/providers/catalog';
 import { scriptProblemMessage } from '@/lib/domain/scriptCheck';
-import { and, desc, eq, inArray, ne } from 'drizzle-orm';
+import { and, desc, eq, inArray, notInArray } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import { currentBrand } from '@/lib/db/brand';
 import { runs, references } from '@/lib/db/schema';
@@ -12,6 +12,7 @@ import { getVoice, SPEED_OPTIONS } from '@/lib/domain/voices';
 import { PACES, type Pace } from '@/lib/domain/segmenter';
 import { stampCreator } from '@/lib/library/creator';
 import { withIdempotency } from '@/lib/api/idempotency';
+import { viaClaudeCode } from '@/lib/claudeCode/structured';
 
 export async function GET() {
   const brand = await currentBrand();
@@ -20,8 +21,8 @@ export async function GET() {
   const rows = await db
     .select()
     .from(runs)
-    // Script ads only: Social clones (voiceId "social") are listed on the Social page.
-    .where(and(eq(runs.brandId, brand.id), ne(runs.voiceId, 'social')))
+    // Script ads only: Social clones (voiceId "social") and Edit video uploads ("upload") have their own pages.
+    .where(and(eq(runs.brandId, brand.id), notInArray(runs.voiceId, ['social', 'upload'])))
     .orderBy(desc(runs.createdAt))
     .limit(25);
 
@@ -108,7 +109,7 @@ async function postHandler(req: Request) {
   // Recompute the quote server-side rather than trusting whatever the client
   // was shown — the dialog it saw came from the same function, so an honest
   // client gets an identical number and a tampered one gets corrected.
-  const quote = quoteRun({ script, speed, voiceId, pace });
+  const quote = quoteRun({ script, speed, voiceId, pace, models: { imageProvider, videoProvider, claudePlan: await viaClaudeCode().catch(() => false) } });
 
   const [created] = await db
     .insert(runs)

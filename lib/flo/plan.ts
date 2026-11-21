@@ -4,6 +4,7 @@ import { markNeedsLogin, noteFailure, noteStart, noteSuccess, orderOrWait, restN
 import { applyPriority } from '../accounts/priority';
 import { claudeEnv, claudeExe, claudeId, forgetClaudeStatus } from '../claudeCode/auth';
 import { ensureFresh } from '../claudeCode/fresh';
+import { NOT_SIGNED_IN } from '../claudeCode/structured';
 import { claudeFamily, claudeOrder, noteClaudeLimit, noteClaudeRateLimit } from '../claudeCode/usage';
 import { logSwitch } from '../accounts/events';
 import { FLO_TOOLS, type ToolContext } from './tools';
@@ -125,6 +126,8 @@ export async function* runFloOnPlan(args: {
       const proxyDown = err instanceof Error && err.name === 'ProxyDown';
       const limit = !proxyDown && LIMIT.test(message);
       const auth = !proxyDown && !limit && AUTH.test(message);
+      // No account was signed in at all: say what to do, and don't call that sign-in "expired".
+      if (auth && !ranked.length && !streamed) throw new Error(NOT_SIGNED_IN);
       if (limit) {
         await noteClaudeLimit(slot);
         if (!restNow(id, family)) noteFailure(id, { kind: 'rate', reason: `Claude plan limit: ${message.slice(0, 120)}`, model: null });
@@ -206,6 +209,9 @@ async function* onSlot(args: Parameters<typeof runFloOnPlan>[0], slot: number): 
       }
       if (m.type !== 'result') continue;
       if (m.subtype === 'success') {
+        // Signed out, Claude Code answers "Not logged in · Please run /login" as a successful result with nothing streamed.
+        const said = String((m as { result?: unknown }).result ?? '');
+        if (!text && !activity.length && AUTH.test(said)) throw new Error(`Claude · plan: ${said.slice(0, 200)}`);
         yield { type: 'done', text, activity };
         return;
       }

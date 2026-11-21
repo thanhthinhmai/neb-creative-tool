@@ -212,6 +212,16 @@ export const segments = pgTable(
     // Timing — written once by the segmenter, never updated.
     startS: doublePrecision('start_s').notNull(),
     endS: doublePrecision('end_s').notNull(),
+    /**
+     * Social: where this shot sits in the reference video (seconds), written
+     * when the run is made. A clone that skips shots has its own timeline, so
+     * startS/endS no longer point at the shot's stretch of the reference; the
+     * measured clip checks compare against this window instead
+     * (lib/social/clipQc.ts shotWindow). Null for an added scene, script ads
+     * and runs made before it existed (they keep the old rule).
+     */
+    refStartS: doublePrecision('ref_start_s'),
+    refEndS: doublePrecision('ref_end_s'),
     text: text('text').notNull(),
 
     styleId: text('style_id').notNull(),

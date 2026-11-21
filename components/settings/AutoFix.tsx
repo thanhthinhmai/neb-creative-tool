@@ -12,6 +12,7 @@ interface Settings {
   sameFault: number;
   refusals: number;
   budget: number;
+  flowCredits: number;
   speedMin: number;
   speedMax: number;
   motion: boolean;
@@ -31,7 +32,7 @@ interface Settings {
   agentFrameGens: number;
 }
 
-type NumKey = 'agentFrameGens' | 'agentGens' | 'maxTries' | 'sameFault' | 'refusals' | 'budget' | 'speedMin' | 'speedMax' | 'motionMin' | 'motionMax';
+type NumKey = 'agentFrameGens' | 'agentGens' | 'maxTries' | 'sameFault' | 'refusals' | 'budget' | 'flowCredits' | 'speedMin' | 'speedMax' | 'motionMin' | 'motionMax';
 
 const NUMBERS: { key: NumKey; label: string; hint: string; motion?: boolean }[] = [
   { key: 'maxTries', label: 'Tries per frame or clip', hint: 'The first generation included. After this the shot stops and you are told.' },
@@ -40,6 +41,7 @@ const NUMBERS: { key: NumKey; label: string; hint: string; motion?: boolean }[] 
   { key: 'agentFrameGens', label: 'QC agent redraws per frame', hint: 'What the QC agent may spend on the frames of one shot in its frame review, before the clips are made. 0 = earlier versions only.' },
   { key: 'agentGens', label: 'QC agent generations per shot', hint: 'What the QC agent may spend on one shot in its review, besides free cuts and earlier takes. 0 = free fixes only.' },
   { key: 'budget', label: 'Auto-fix budget per video (credits)', hint: 'What the fixes of one video may cost in all. 0 = no limit.' },
+  { key: 'flowCredits', label: 'Flow credits per run', hint: 'Google Flow plan credits the auto-fix and the QC agent may use on one video — Flow counts as free in the budget above. 0 = no limit.' },
   { key: 'speedMin', label: 'Slowest speed for a person', hint: '1 = real time. Product shots may be squeezed.' },
   { key: 'speedMax', label: 'Fastest speed for a person', hint: 'A clip at 1.9× between clips at 1.0× reads as fast-forward.' },
   { key: 'motionMin', label: 'Least motion', hint: 'Our clip moves less than this × the reference: too still (red). 0.6 caught the “lệch so với video gốc” shots.', motion: true },

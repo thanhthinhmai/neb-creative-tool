@@ -373,7 +373,7 @@ function AtOnceEditor({ row }: { row: AtOnceRow }) {
     row.source === 'here' ? 'set here' : row.source === 'env' ? `from .env.local (${row.env}=${row.envValue})` : `default (${row.fallback})`;
   return (
     <tr>
-      <Td className="min-w-[200px]">
+      <Td className="min-w-[200px] py-2.5">
         <div className="font-medium text-ink">{row.label}</div>
         <div className="text-[13px] text-ink-3">{row.about}</div>
       </Td>
@@ -420,7 +420,7 @@ export function AtOnceSection() {
       {!loaded ? (
         <p className="text-body text-ink-3">Reading…</p>
       ) : !atOnce.length ? (
-        <p className="text-body text-warn">The server answered without these settings: it still runs older code. Restart the app (npm run dev), then reload this page.</p>
+        <p className="text-body text-warn">The server answered without these settings: it still runs older code. Restart the app (quit and reopen it, or restart npm run dev), then reload this page.</p>
       ) : (
         <Table className="min-w-[640px]">
           <thead>

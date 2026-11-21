@@ -30,7 +30,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
   // videos from the same figures the server charges.
   // What each shot has cost and whether it keeps failing the same way (lib/queue/shotCosts.ts).
   const costs = await shotCosts(id).catch(() => ({}));
-  return NextResponse.json({ run, segments: rows, prices: currentPriceSheet(), costs, home: await runHome(run) });
+  return NextResponse.json({ run, segments: rows, prices: currentPriceSheet(run), costs, home: await runHome(run) });
 }
 
 /** Stop run. Cancellation is cooperative — the worker checks between stages. */

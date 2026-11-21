@@ -70,4 +70,10 @@ export async function prepareVoice(id: string): Promise<void> {
     if (error) console.warn(`[voice] transcript of project ${id}: ${error}`);
   }
   await rewriteVoice(id).catch((err) => console.warn(`[voice] lines of project ${id}:`, err instanceof Error ? err.message : err));
+  // Captions follow our AI voice only. Without one (a reference with no speech, a song) they would
+  // show nothing: the reference's on-screen text instead, as the wizard does when the sound changes.
+  const [after] = await db.select({ audioSource: socialProjects.audioSource, textMode: socialProjects.textMode }).from(socialProjects).where(eq(socialProjects.id, id));
+  if (after && after.audioSource !== 'voice' && after.textMode === 'captions') {
+    await db.update(socialProjects).set({ textMode: 'onscreen', updatedAt: new Date() }).where(eq(socialProjects.id, id));
+  }
 }

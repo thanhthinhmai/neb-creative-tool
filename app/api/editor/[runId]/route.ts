@@ -106,7 +106,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ runId: string 
     assets,
     characters: chars,
     project,
-    prices: currentPriceSheet(),
+    prices: currentPriceSheet(run),
     // What each shot has cost and whether it keeps failing the same way (lib/queue/shotCosts.ts).
     costs: await shotCosts(runId).catch(() => ({})),
     // Social clone or script ad: where "back" goes.

@@ -1,5 +1,5 @@
 import { estimateRun, type CreditEstimate } from './pricing';
-import { currentPriceSheet } from './priceSheet';
+import { currentPriceSheet, type ModelChoices } from './priceSheet';
 import { predictWordTimings } from './prosody';
 import { getVoice } from './voices';
 import { segmentAudio, type Pace } from './segmenter';
@@ -37,14 +37,16 @@ export interface Quote {
   };
 }
 
-export function quoteRun(input: { script: string; speed: number; voiceId?: string; pace?: Pace }): Quote {
+export function quoteRun(input: { script: string; speed: number; voiceId?: string; pace?: Pace; models?: ModelChoices }): Quote {
   // The voice matters: measured rates differ by ~25% between voices, which is
   // a whole clip either way on a 2-minute script.
   const voiceWps = input.voiceId ? getVoice(input.voiceId)?.wps : undefined;
   const words = predictWordTimings(input.script, input.speed, voiceWps);
   const plan = segmentAudio(words, input.pace ?? 'calm');
 
-  const prices = currentPriceSheet();
+  // The run's own models: gpt-image frames or a plan account cost what they bill, not the fal defaults
+  // (and the planner nothing when it runs on the Claude plan: models.claudePlan).
+  const prices = currentPriceSheet(input.models);
   const estimate = estimateRun({
     audioSeconds: plan.audioSeconds,
     // TTS bills the characters sent, not the seconds that come back.

@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import type { Page } from 'playwright-core';
 import {
   placeWindows,
@@ -200,14 +202,16 @@ export async function accountStatus(service: BrowserAccount): Promise<AccountSta
     checkedAt: Date.now(),
   };
   if (!(await chromeIsUp(service))) {
-    const known = await knownAccount(service);
+    // No Chrome profile here yet (account list restored or copied from another computer, sign-ins
+    // never are): whatever the list remembers was signed in elsewhere, not in this profile.
+    const known = existsSync(path.join(base.profile, 'Local State')) ? await knownAccount(service) : null;
     return {
       ...base,
       running: false,
       signedIn: false,
       email: null,
       url: null,
-      remembered: await knownSignedIn(service),
+      remembered: known ? await knownSignedIn(service) : false,
       credits: known?.credits ?? null,
       blocked: known?.blocked ?? null,
     };

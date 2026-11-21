@@ -183,8 +183,9 @@ export function RunProgress({ runId }: { runId: string }) {
           setData(payload);
           noticeFor(payload.run.status, payload.run.name);
           // Stop at a resting state — unless a frame is still being redrawn
-          // at the review, which is progress the page must keep showing.
-          const busy = payload.segments.some((s) => BUSY.has(s.state));
+          // at the review, or the auto-fix / autopilot is still at work (the QC
+          // agent, approving the frames, the export): progress the page must keep showing.
+          const busy = payload.segments.some((s) => BUSY.has(s.state)) || payload.run.qcRounds?.autoFix?.state === 'working';
           if (TERMINAL.has(payload.run.status) && !busy) return;
         }
       } catch {
@@ -343,7 +344,7 @@ export function RunProgress({ runId }: { runId: string }) {
     active === 'videos'
       ? 'Each clip takes 1–3 minutes at the vendor; they are made several at a time.'
       : active === 'images'
-        ? 'A frame takes a few seconds each.'
+        ? 'A frame takes from a few seconds to about a minute, depending on the image model.'
         : null;
 
   const kindLabel = social ? 'Social · clone' : run.mode === 'review_prompts' ? 'Script ad · review frames first' : 'Script ad · full auto';
@@ -426,7 +427,9 @@ export function RunProgress({ runId }: { runId: string }) {
             {RUN_STAGES.map((stage) => {
               const p = run.stages?.[stage];
               const state = p?.state ?? 'waiting';
-              const working = state === 'working';
+              // A stopped or failed run leaves the step it was on marked working: it is not.
+              const halted = state === 'working' && (run.status === 'cancelled' || run.status === 'failed');
+              const working = state === 'working' && !halted;
               // The checkpoint sits between Images and Videos.
               const paused = reviewing && stage === pausedStage;
               return (
@@ -463,7 +466,9 @@ export function RunProgress({ runId }: { runId: string }) {
                             ? 'Ready'
                             : working
                               ? 'Working'
-                              : 'Waiting'}
+                              : halted
+                                ? 'Stopped'
+                                : 'Waiting'}
                     </span>
                   </div>
                 </div>
@@ -555,7 +560,8 @@ export function RunProgress({ runId }: { runId: string }) {
                 Spent <b className="font-medium tabular-nums text-ink-2">${run.actualUsd.toFixed(2)}</b> so far
               </span>
             )}
-            {run.actualUsd == null && done && run.estimate?.total != null && <span>Spent: not recorded for this run</span>}
+            {/* At a review nothing is settled yet (the frames are paid when the run ends): not "not recorded". */}
+            {run.actualUsd == null && done && !REVIEW.has(run.status) && run.estimate?.total != null && <span>Spent: not recorded for this run</span>}
             <span className="ml-auto flex flex-wrap items-center gap-2">
               {canNotify === 'default' && (
                 <Button variant="ghost" size="sm" onClick={() => void Notification.requestPermission().then(setCanNotify)}>

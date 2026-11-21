@@ -76,6 +76,8 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   const name = String(body?.name ?? '').trim();
   if (!name) return NextResponse.json({ error: 'name is required' }, { status: 400 });
   await db.update(editProjects).set({ name: name.slice(0, 120), updatedAt: new Date() }).where(eq(editProjects.id, id));
+  // Videos lists the edit by its run: the same name there.
+  if (edit.runId) await db.update(runs).set({ name: name.slice(0, 120) }).where(eq(runs.id, edit.runId));
   return NextResponse.json({ ok: true });
 }
 

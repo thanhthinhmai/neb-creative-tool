@@ -119,6 +119,8 @@ export interface PlanResult {
     cacheReadTokens: number;
     cacheCreationTokens: number;
   };
+  /** Planned on the Claude plan (Claude Code), not the API key: nothing billed per call. */
+  onPlan?: boolean;
 }
 
 function buildUserMessage(req: PlanRequest): string {
@@ -249,7 +251,7 @@ ${styleLibraryBlock()}`,
       format: zodOutputFormat(ScenePlan),
     });
     validatePlan(plan, req);
-    return { plan, usage };
+    return { plan, usage, onPlan: true };
   }
 
   // Streamed, not a plain create(). A 25-segment plan is a long generation with

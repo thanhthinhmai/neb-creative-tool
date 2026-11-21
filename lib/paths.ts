@@ -75,3 +75,13 @@ export function releasesDir(): string {
   const data = dataDir();
   return data ? path.join(data, 'releases') : path.join(process.cwd(), 'releases');
 }
+
+/** Running inside the desktop app (Electron sets APP_RESOURCES_DIR): it starts the worker itself and starts it again when it stops. */
+export function isDesktop(): boolean {
+  return Boolean(process.env.APP_RESOURCES_DIR?.trim());
+}
+
+/** How to get a worker going again, in words for this install. */
+export function workerRestartHint(): string {
+  return isDesktop() ? 'restart it in Settings › Worker' : 'restart it (npm run worker)';
+}

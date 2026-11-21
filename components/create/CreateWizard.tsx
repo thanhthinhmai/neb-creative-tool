@@ -307,6 +307,13 @@ export function CreateWizard() {
   const shots = useMemo(() => project?.analysis?.detected ?? [], [project?.analysis?.detected]);
   const skipped = useMemo(() => new Set(project?.plan?.skipped ?? []), [project?.plan?.skipped]);
   const kept = (project?.plan?.shots ?? []).filter((s) => !skipped.has(s.refIndex));
+  // Skipped shots leave the video (lib/social/build.ts clonePieces): the summary counts what stays.
+  const keptS = skipped.size
+    ? kept.reduce((t, s) => {
+        const d = shots.find((x) => x.index === s.refIndex);
+        return t + (d ? d.endS - d.startS : 0);
+      }, 0)
+    : (project?.durationS ?? 0);
   const speech = (project?.referenceTranscript?.words.length ?? 0) >= 8;
   const effVoice = project?.voiceId ?? voiceId;
   const effText = project?.textMode ?? textMode;
@@ -323,8 +330,13 @@ export function CreateWizard() {
   // The estimate the run will hold, from the server: the plan's (skipped shots
   // included) or the template's. Read again when the plan changes.
   useEffect(() => {
-    const url = projectId ? `/api/social/${projectId}/estimate` : source === 'template' && templateId ? `/api/social/templates/${templateId}/estimate` : null;
-    if (!url) return;
+    const base = projectId ? `/api/social/${projectId}/estimate` : source === 'template' && templateId ? `/api/social/templates/${templateId}/estimate` : null;
+    if (!base) return;
+    // Priced at the models picked below: gpt-image or a plan account cost differently from fal.
+    const q = new URLSearchParams();
+    if (imageModel !== 'default') q.set('image', imageModel);
+    if (videoModel !== 'default') q.set('video', videoModel);
+    const url = q.size ? `${base}?${q}` : base;
     let alive = true;
     void fetch(url, { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
@@ -333,7 +345,7 @@ export function CreateWizard() {
     return () => {
       alive = false;
     };
-  }, [projectId, source, templateId, skipKey, project?.status]);
+  }, [projectId, source, templateId, skipKey, project?.status, imageModel, videoModel]);
 
   const canNext1 = source === 'reference' ? Boolean(videoFile || /^https?:\/\/\S+\.\S+/.test(link.trim())) : source === 'template' ? Boolean(templateId) : true;
   const canNext2 = Boolean(productName.trim() && (photos.length || project));
@@ -999,7 +1011,7 @@ export function CreateWizard() {
               <Fact
                 k="Shots"
                 v={
-                  project?.plan ? `${kept.length} · ${project.durationS.toFixed(1)}s` : template ? `${template.shots} · ${template.durationS.toFixed(0)}s` : '—'
+                  project?.plan ? `${kept.length} · ${keptS.toFixed(1)}s` : template ? `${template.shots} · ${template.durationS.toFixed(0)}s` : '—'
                 }
               />
               <Fact

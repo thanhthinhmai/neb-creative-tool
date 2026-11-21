@@ -39,10 +39,10 @@ interface Edit {
 }
 
 const IDEAS = [
-  'Xem video và tóm tắt từng cảnh giúp tôi',
-  'Ẩn hết chữ có sẵn trong video',
-  'Bỏ cảnh cuối và cắt video còn 15 giây',
-  'Đổi màu bàn thành gỗ sáng ở cảnh 1',
+  'Watch the video and sum up each shot for me',
+  'Hide all the text already in the video',
+  'Drop the last shot and cut the video to 15 seconds',
+  'Make the table light wood in shot 1',
 ];
 
 /** One uploaded video: its preview and shots on the left, the chat with the video editor agent on the right. */
@@ -253,7 +253,10 @@ export function EditWorkspace({ id }: { id: string }) {
                 <Button size="sm" variant="ghost" disabled={locked} onClick={() => setErasePanel((v) => !v)}>
                   {edit.erase.length ? `Erase (${edit.erase.length})` : 'Erase area'}
                 </Button>
-                <span className="min-w-0 flex-1 truncate text-caption text-ink-3">{edit.undo ? `Last: ${edit.undo}` : 'No changes yet'}</span>
+                {/* min-w: on a narrow toolbar it wraps to its own line instead of shrinking to a lone letter. */}
+                <span className="min-w-32 flex-1 truncate text-caption text-ink-3" title={edit.undo ? `Last: ${edit.undo}` : undefined}>
+                  {edit.undo ? `Last: ${edit.undo}` : 'No changes yet'}
+                </span>
                 <Button size="sm" variant="primary" disabled={locked} onClick={() => void action('export')}>
                   {busy === 'export' ? 'Rendering…' : 'Render final'}
                 </Button>
@@ -351,7 +354,7 @@ export function EditWorkspace({ id }: { id: string }) {
                       void send(input);
                     }
                   }}
-                  placeholder="e.g. Bỏ cảnh 3, ẩn chữ ở dưới, thêm chữ “Sale 50%” vào cảnh đầu…"
+                  placeholder="e.g. Drop shot 3, hide the text at the bottom, add “Sale 50%” to the first shot…"
                   className="min-h-[44px] flex-1 resize-none"
                   disabled={streaming}
                 />

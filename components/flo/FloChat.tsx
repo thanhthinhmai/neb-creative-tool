@@ -819,7 +819,8 @@ function ActivityChips(props: { activity: { label: string }[]; skill?: Skill | n
                 : 'border-line bg-subtle text-ink-3'
           }`}
         >
-          {a.label}
+          {/* A finished step drops its "…" ("Reading a document…" → "Reading a document"). */}
+          {props.pending && i === props.activity.length - 1 ? a.label : a.label.replace(/…$/, '')}
         </span>
       ))}
     </div>
@@ -886,6 +887,13 @@ function ToolbarButton(props: { icon: string; active: boolean; onClick: () => vo
 }
 
 function Popover(props: { children: React.ReactNode; onClose: () => void }) {
+  // Escape closes it wherever the focus is (after a click it sits on the toolbar button).
+  const { onClose } = props;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
   return (
     <>
       <div className="fixed inset-0 z-10" onClick={props.onClose} />

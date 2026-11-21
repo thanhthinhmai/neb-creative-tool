@@ -11,7 +11,7 @@ import { clipSecondsFor } from '../providers';
 import { framingOfFrames } from './analyze';
 import { freeLengthFor, socialPipeline } from './pipeline';
 import type { OverlayStyle } from '../domain/captions';
-import { currentPriceSheet } from '../domain/priceSheet';
+import { currentPriceSheet, type ModelChoices } from '../domain/priceSheet';
 import { usableGenLengths, RUN_STAGES, type GenLength } from '../domain/types';
 import { run as ffmpeg, frameSize } from '../render/ffmpeg';
 import { localPath, save } from '../storage';
@@ -229,9 +229,9 @@ export interface CloneEstimate {
  * it (GET /api/social/:id/estimate) and the run holds it. The person portraits
  * drawn for a run count as frames.
  */
-export function estimateClone(plan: StoredPlan, detected: DetectedShot[]): CloneEstimate {
+export function estimateClone(plan: StoredPlan, detected: DetectedShot[], models: ModelChoices = {}): CloneEstimate {
   const list = clonePieces(plan, detected);
-  const prices = currentPriceSheet();
+  const prices = currentPriceSheet(models);
   const aiShots = list.filter((s) => generated(s.spec.method));
   const aiSeconds = aiShots.reduce((n, s) => n + genLengthFor(s.seconds, s.spec.method), 0);
   const copying = socialPipeline() === 'copy';
@@ -251,8 +251,8 @@ export function estimateClone(plan: StoredPlan, detected: DetectedShot[]): Clone
 }
 
 /** The same estimate for a template run (createRunFromTemplate): every shot copied, its own lengths. */
-export function estimateTemplate(template: Pick<typeof socialTemplates.$inferSelect, 'shots'>): CloneEstimate {
-  const prices = currentPriceSheet();
+export function estimateTemplate(template: Pick<typeof socialTemplates.$inferSelect, 'shots'>, models: ModelChoices = {}): CloneEstimate {
+  const prices = currentPriceSheet(models);
   const shots = template.shots;
   const frameCount = shots.reduce((n, s) => n + (s.sceneEndAt != null || s.sceneEndUrl ? 2 : 1), 0) + (shots.some((s) => s.hasPerson) ? 1 : 0);
   const videoSeconds = shots.reduce((n, s) => n + s.genLength, 0);
@@ -295,7 +295,7 @@ export async function createSocialRun(
   const characterKey = plan.character && list.some((s) => s.spec.method === 'ai' && s.spec.hasPerson) ? 'model' : null;
   // A copied shot that shows a face gets our own person, never the reference's.
   const talentKey = copying && list.some((s) => s.spec.method === 'replicate' && s.spec.hasPerson) ? TALENT_KEY : null;
-  const estimate = estimateClone(plan, detected);
+  const estimate = estimateClone(plan, detected, { imageProvider, videoProvider });
 
   const detected0 = detected;
   const analysis = project.analysis as unknown as ReferenceAnalysis | null;
@@ -380,7 +380,7 @@ export async function createSocialRun(
     : [];
 
   let t = 0;
-  for (const [index, { spec, seconds, role, refIndex }] of list.entries()) {
+  for (const [index, { spec, seconds, role, refIndex, refStart, refEnd }] of list.entries()) {
     const photo = spec.photoIndex !== null ? photos[spec.photoIndex] : undefined;
     const detail = spec.detailPhotoIndex !== null && spec.detailPhotoIndex !== undefined ? photos[spec.detailPhotoIndex] : undefined;
     const ref = refIndex !== null ? detected0.find((d) => d.index === refIndex) : undefined;
@@ -396,6 +396,10 @@ export async function createSocialRun(
       role,
       startS,
       endS,
+      // The shot's own stretch of the reference: with shots skipped our timeline no
+      // longer matches it, and the measured clip checks need the right stretch.
+      refStartS: refStart,
+      refEndS: refEnd,
       text: spec.overlayText || `Shot ${index + 1}`,
       styleId: project.styleId,
       genLength,
@@ -593,7 +597,7 @@ export async function createRunFromTemplate(
   const shots = [...template.shots].sort((a, b) => a.index - b.index);
   const total = shots.reduce((n, s) => Math.max(n, s.endS), 0);
 
-  const estimate = estimateTemplate(template);
+  const estimate = estimateTemplate(template, { imageProvider, videoProvider });
 
   // The project's sound: the template's, with its lines rewritten for this product (lib/social/template.ts).
   const { audioUrl, voice } = await runSound(total, { ...project, referenceVideoUrl: template.referenceVideoUrl, musicUrl: project.musicUrl ?? template.musicUrl });
@@ -665,6 +669,9 @@ export async function createRunFromTemplate(
       role: i === 0 ? 'hook' : i === shots.length - 1 ? 'cta' : 'body',
       startS: shot.startS,
       endS: shot.endS,
+      // A template's shots sit on its reference's timeline (one is saved only from a run that does).
+      refStartS: shot.startS,
+      refEndS: shot.endS,
       text: overlayText || `Shot ${i + 1}`,
       styleId: template.styleId,
       genLength: shot.genLength as GenLength,

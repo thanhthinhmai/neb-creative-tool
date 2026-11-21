@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Badge, Card, CardHeader, List, Notice, type Tone } from '@/components/ui';
+import { Badge, Button, Card, CardHeader, List, Notice, toast, type Tone } from '@/components/ui';
 
 interface WorkerRow {
   id: string;
@@ -23,6 +23,8 @@ interface JobRow {
 }
 
 interface State {
+  /** The desktop app runs the worker itself (and can restart it); elsewhere it runs in a terminal. */
+  desktop?: boolean;
   workers: WorkerRow[];
   queue: { runsQueued: number; runsApproved: number; jobsQueued: number; jobsRunning: number };
   jobs: JobRow[];
@@ -46,14 +48,16 @@ function ago(iso: string, now: number): string {
 }
 
 /**
- * Settings › Worker, read-only: is a worker running, what is it on, what
- * waits, and the latest jobs. Read every 5 seconds while open. Starting and
- * stopping the worker stays in the terminal.
+ * Settings › Worker: is a worker running, what is it on, what
+ * waits, and the latest jobs. Read every 5 seconds while open. On desktop the
+ * app runs the worker and Restart stops an idle one (the app starts it again);
+ * elsewhere starting and stopping it stays in the terminal.
  */
 export function WorkerSection() {
   const [state, setState] = useState<State | null>(null);
   const [failed, setFailed] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+  const [restarting, setRestarting] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -76,8 +80,21 @@ export function WorkerSection() {
   }, []);
 
   if (!state) return failed ? <Notice tone="danger">Could not read the worker status.</Notice> : <p className="text-body text-ink-3">Reading…</p>;
-  const { workers, queue, jobs } = state;
+  const { workers, queue, jobs, desktop } = state;
   const waiting = queue.runsQueued + queue.runsApproved + queue.jobsQueued;
+  const busy = workers.some((w) => w.busyWith);
+
+  async function restart() {
+    setRestarting(true);
+    try {
+      const r = await fetch('/api/settings/worker', { method: 'POST' });
+      const j = (await r.json().catch(() => ({}))) as { error?: string };
+      if (!r.ok) toast(j.error ?? 'Could not restart the worker.', { tone: 'error' });
+      else toast('Worker restarting: it is back in a few seconds.', { tone: 'success' });
+    } finally {
+      setRestarting(false);
+    }
+  }
   const stat = (n: number, label: string) => (
     <div className="min-w-0 rounded-control border border-line px-3 py-2.5">
       <p className="text-[20px] font-semibold tabular-nums text-ink">{n}</p>
@@ -90,21 +107,39 @@ export function WorkerSection() {
       <Card>
         <CardHeader
           title="Status"
-          description="Read every 5 seconds. Starting and stopping the worker stays in the terminal."
+          description={
+            desktop
+              ? 'Read every 5 seconds. The app runs the worker and starts it again if it stops. Restart it after a restore so it reads the restored sign-ins.'
+              : 'Read every 5 seconds. Starting and stopping the worker stays in the terminal.'
+          }
           actions={
-            workers.length ? (
-              <Badge tone="success" pulse={workers.some((w) => w.busyWith)}>
-                {workers.some((w) => w.busyWith) ? 'Running · busy' : 'Running · idle'}
-              </Badge>
-            ) : (
-              <Badge tone={waiting ? 'danger' : 'warn'}>Not running</Badge>
-            )
+            <div className="flex flex-wrap items-center gap-2">
+              {workers.length ? (
+                <Badge tone="success" pulse={busy}>
+                  {busy ? 'Running · busy' : 'Running · idle'}
+                </Badge>
+              ) : (
+                <Badge tone={waiting ? 'danger' : 'warn'}>Not running</Badge>
+              )}
+              {desktop && workers.length > 0 && (
+                <Button size="sm" onClick={restart} disabled={busy || restarting} title={busy ? 'Busy: restart it when it is idle' : undefined}>
+                  {restarting ? 'Restarting…' : 'Restart'}
+                </Button>
+              )}
+            </div>
           }
         />
         {!workers.length ? (
           <Notice tone={waiting ? 'danger' : 'warn'} title="No worker running">
-            {waiting ? `${waiting} item${waiting === 1 ? '' : 's'} wait and will not move until one runs. ` : ''}Start it in a terminal in the project folder:{' '}
-            <code className="rounded bg-surface/70 px-1 font-mono text-[13px]">npm run worker</code>
+            {waiting ? `${waiting} item${waiting === 1 ? '' : 's'} wait and will not move until one runs. ` : ''}
+            {desktop ? (
+              'The app starts it again within a few seconds. If it stays stopped, quit and reopen the app; logs/worker.log in the data folder says why.'
+            ) : (
+              <>
+                Start it in a terminal in the project folder:{' '}
+                <code className="rounded bg-surface/70 px-1 font-mono text-[13px]">npm run worker</code>
+              </>
+            )}
           </Notice>
         ) : (
           <List bordered>

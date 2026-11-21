@@ -213,6 +213,10 @@ function childEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const envFile = path.join(DATA, '.env.local');
   const bin = pgBin();
   return {
+    // Links in webhook events (lib/webhooks publicUrl) when none is set: this app, not localhost:3000.
+    ...(url ? { APP_URL: url } : {}),
+    // Share links when no public URL is set (lib/webhooks shareBaseUrl): the address staff can open.
+    ...(lanUrl ? { CT_LAN_URL: lanUrl } : {}),
     ...process.env,
     ...(app.isPackaged ? {} : readEnvFile(path.join(resources, '.env.local'))),
     ...readEnvFile(envFile),
@@ -221,6 +225,8 @@ function childEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
     APP_DATA_DIR: DATA,
     APP_RESOURCES_DIR: resources,
     APP_ENV_FILE: envFile,
+    // Values from the project's .env.local are file values too (lib/settings/general.ts envLocal).
+    ...(app.isPackaged ? {} : { APP_ENV_BASE: path.join(resources, '.env.local') }),
     BACKUP_DIR: path.join(DATA, 'backup'),
     ...(bin ? { PG_BIN: bin } : {}),
     ...upscaler(),
@@ -332,6 +338,8 @@ let DB_DIR = '';
 let BROWSER_DIR = '';
 let db: EmbeddedDb | null = null;
 let url = '';
+/** Host with staff access: this computer's first office-network address (share links are built on it). */
+let lanUrl = '';
 let win: BrowserWindow | null = null;
 let splash: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -421,7 +429,7 @@ async function importOld(choice: ImportChoice) {
       .map((l) => l.replace('import failed: ', '• '));
     dialog.showMessageBoxSync({
       type: 'warning',
-      title: 'CreativeTool',
+      title: 'Creative Flow',
       message: 'Part of the data could not be brought in.',
       detail: `${lines.join('\n') || 'See logs/import.log.'}\n\nThe app starts with what was brought in. Try again later from Settings › Backup (database) and Account › Backup (accounts).`,
     });
@@ -458,9 +466,10 @@ async function testServer(raw: string): Promise<{ ok: boolean; url: string; erro
     const r = await fetch(`${target}/api/health`, { signal: AbortSignal.timeout(6000) });
     const j = (await r.json().catch(() => null)) as { ok?: boolean } | null;
     if (r.ok && j?.ok) return { ok: true, url: target };
-    return { ok: false, url: target, error: j ? 'The server answered, but its database is down.' : 'That address is not a CreativeTool server.' };
+    return { ok: false, url: target, error: j ? 'The server answered, but its database is down.' : 'That address is not a Creative Flow server.' };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
+    if (!target) return { ok: false, url: '', error: `"${raw.trim()}" is not an address. Type it like 192.168.1.20 or http://192.168.1.20:3210.` };
     return { ok: false, url: target, error: `No answer from ${target || raw}. Is the server on, and on the same network? (${msg})` };
   }
 }
@@ -526,7 +535,7 @@ function runSetup(): Promise<SetupChoice> {
       width: 700,
       height: 780,
       icon: icon(),
-      title: 'Set up CreativeTool',
+      title: 'Set up Creative Flow',
       autoHideMenuBar: true,
       webPreferences: { preload: path.join(dist, 'preload.cjs') },
     });
@@ -578,7 +587,7 @@ function startWorker() {
     const now = Date.now();
     restarts = [...restarts.filter((t) => now - t < 60_000), now];
     if (restarts.length > 3) {
-      dialog.showErrorBox('CreativeTool', `The worker keeps stopping (exit ${code}). Videos are not being made.\nSee logs/worker.log, then quit and open the app again.`);
+      dialog.showErrorBox('Creative Flow', `The worker keeps stopping (exit ${code}). Videos are not being made.\nSee logs/worker.log, then quit and open the app again.`);
       return;
     }
     log('desktop', `worker stopped (${code}), starting it again`);
@@ -602,7 +611,7 @@ async function waitForApp(timeoutMs: number) {
 function showWindow() {
   if (locked) return showLockWindow(licenseState().reason ?? 'The license stopped.');
   if (!win) {
-    win = new BrowserWindow({ width: 1440, height: 900, minWidth: 1024, minHeight: 640, show: false, icon: icon(), title: 'CreativeTool', autoHideMenuBar: true });
+    win = new BrowserWindow({ width: 1440, height: 900, minWidth: 1024, minHeight: 640, show: false, icon: icon(), title: 'Creative Flow', autoHideMenuBar: true });
     win.once('ready-to-show', () => {
       win?.show();
       splash?.close();
@@ -620,7 +629,7 @@ function showWindow() {
       e.preventDefault();
       win?.hide();
       if (process.platform === 'win32' && !readConfig().trayHintShown) {
-        tray?.displayBalloon({ title: 'CreativeTool is still running', content: 'Videos keep being made. Quit from this icon.' });
+        tray?.displayBalloon({ title: 'Creative Flow is still running', content: 'Videos keep being made. Quit from this icon.' });
         writeConfig({ trayHintShown: true });
       }
     });
@@ -636,7 +645,7 @@ function showWindow() {
 async function changeSetup() {
   const { response } = await dialog.showMessageBox({
     type: 'question',
-    title: 'CreativeTool',
+    title: 'Creative Flow',
     message: 'Change how this computer is used?',
     detail: 'The app closes and the setup window opens. Nothing is deleted: the data folder stays as it is.',
     buttons: ['Change setup', 'Cancel'],
@@ -659,7 +668,7 @@ function buildTray(staff: string[]) {
         ? nativeImage.createFromPath(path.join(resources, 'desktop', 'assets', 'trayTemplate.png'))
         : icon().resize({ width: 16, height: 16 }),
     );
-    tray.setToolTip('CreativeTool');
+    tray.setToolTip('Creative Flow');
     tray.on('click', showWindow);
   }
   const items: Electron.MenuItemConstructorOptions[] = [];
@@ -669,7 +678,7 @@ function buildTray(staff: string[]) {
     const s = licenseState();
     items.push({ label: locked ? 'Locked: enter a license key…' : s.ok ? `License: ${s.label}…` : 'License…', click: () => void manageLicense() }, { type: 'separator' });
   }
-  items.push({ label: 'Open CreativeTool', click: showWindow }, { label: 'Open in browser', click: () => void shell.openExternal(url) });
+  items.push({ label: 'Open Creative Flow', click: showWindow }, { label: 'Open in browser', click: () => void shell.openExternal(url) });
   if (db) {
     if (trayStaff.length) {
       items.push({ label: `Copy address for staff (${trayStaff[0]})`, click: () => clipboard.writeText(trayStaff[0]) });
@@ -738,12 +747,12 @@ async function updateNow(manual: boolean) {
     if (manual && mirroring) info(`Getting the new version from ${from}.`, 'It is already downloading. You are told when it is ready to install.');
     mirroring ??= mirror(source).finally(() => (mirroring = null));
     await mirroring;
-    if (manual && mirrorError) void dialog.showMessageBox({ type: 'warning', title: 'CreativeTool', message: `Could not get the new version from ${from}.`, detail: mirrorError });
+    if (manual && mirrorError) void dialog.showMessageBox({ type: 'warning', title: 'Creative Flow', message: `Could not get the new version from ${from}.`, detail: mirrorError });
   }
   await checkForUpdates(manual);
 }
 
-const info = (message: string, detail: string) => void dialog.showMessageBox({ type: 'info', title: 'CreativeTool', message, detail });
+const info = (message: string, detail: string) => void dialog.showMessageBox({ type: 'info', title: 'Creative Flow', message, detail });
 
 function startUpdates(source: Parameters<typeof initUpdates>[0]['source']) {
   initUpdates({ source, log: (l) => log('desktop', l), window: () => win, changed: () => buildTray(trayStaff) });
@@ -812,7 +821,7 @@ function licenseWindow(mode: LicenseMode, reason?: string, working = false): Pro
       height: 480,
       resizable: false,
       icon: icon(),
-      title: 'CreativeTool license',
+      title: 'Creative Flow license',
       autoHideMenuBar: true,
       webPreferences: { preload: path.join(dist, 'preload.cjs') },
     });
@@ -890,7 +899,7 @@ async function lock(reason: string) {
   log('desktop', `license: locked: ${reason}`);
   win?.hide();
   if (tray) buildTray(trayStaff);
-  tray?.setToolTip('CreativeTool: locked (license)');
+  tray?.setToolTip('Creative Flow: locked (license)');
   showLockWindow(reason, (await busyWork()).length > 0);
   if (!db) return;
   // A paid generation cut short is lost: the worker finishes what it started, takes nothing new.
@@ -958,10 +967,11 @@ async function startHost(importChoice: ImportChoice = {}) {
     throw new Error(`Port ${FIRST_PORT} is used by another program, and staff computers connect on it. Close that program, or turn off staff access in Change setup.`);
   }
   url = `http://127.0.0.1:${port}`;
+  const staff = lan ? lanAddresses().map((a) => `http://${a}:${port}`) : [];
+  lanUrl = staff[0] ?? '';
   startNext(port, lan ? '0.0.0.0' : '127.0.0.1');
   startWorker();
   await waitForApp(DEV ? 180_000 : 90_000);
-  const staff = lan ? lanAddresses().map((a) => `http://${a}:${port}`) : [];
   if (staff.length) log('desktop', `staff address: ${staff.join(', ')}`);
   buildTray(staff);
   showWindow();
@@ -981,7 +991,7 @@ async function startClient() {
     splash?.hide();
     const { response } = await dialog.showMessageBox({
       type: 'warning',
-      title: 'CreativeTool',
+      title: 'Creative Flow',
       message: 'The team server does not answer.',
       detail: r.error,
       buttons: ['Try again', 'Change server', 'Quit'],
@@ -1008,8 +1018,12 @@ async function start() {
   // The key first: a new install asks for it before the setup; an older one gets GRACE_DAYS.
   await checkLicenseAtStart(Boolean(cfg.mode));
   const forced = process.env.CT_MODE?.trim();
-  if (forced === 'host' || forced === 'client') cfg = { ...cfg, mode: forced };
-  else if (!cfg.mode) {
+  if (forced === 'host' || forced === 'client') {
+    cfg = { ...cfg, mode: forced };
+    // Tests only (scripts/ui-test/launch.mjs --from-real): a copy that starts from a dump and
+    // a generated folder, as the setup's "Bring in your data" does.
+    if (process.env.CT_IMPORT_DUMP?.trim()) importChoice = { dump: process.env.CT_IMPORT_DUMP.trim(), generated: process.env.CT_IMPORT_GENERATED?.trim() || undefined };
+  } else if (!cfg.mode) {
     const choice = await runSetup();
     if (choice.mode === 'host') {
       writeConfig({ mode: 'host', dataDir: choice.dataDir === defaultDataDir() ? undefined : choice.dataDir, lan: choice.lan });
@@ -1034,8 +1048,8 @@ async function start() {
     splash?.close();
     const { response } = await dialog.showMessageBox({
       type: 'error',
-      title: 'CreativeTool',
-      message: 'CreativeTool could not start.',
+      title: 'Creative Flow',
+      message: 'Creative Flow could not start.',
       detail: DATA ? `${msg}\n\nData: ${DATA}` : msg,
       buttons: ['Quit', 'Change setup'],
       cancelId: 0,
@@ -1087,7 +1101,8 @@ async function stopAll(workerWaitMs = 15_000) {
     db = null;
   }
   try {
-    writeFileSync(pidsFile(), '{}');
+    // Quit from the setup window: no data folder yet (the file would land in the working folder).
+    if (DATA) writeFileSync(pidsFile(), '{}');
   } catch {
     /* no data folder */
   }
@@ -1103,7 +1118,7 @@ async function quit() {
   if (busy.length) {
     const { response } = await dialog.showMessageBox({
       type: 'warning',
-      title: 'CreativeTool',
+      title: 'Creative Flow',
       message: 'The worker is still making something.',
       detail: `${busy.join('\n')}\n\nQuitting now cuts it short: it is marked failed (it can be retried), and what the AI service already charged for is lost. Waiting lets it finish (this can take minutes), then the app quits.`,
       buttons: ['Wait, then quit', 'Quit now', 'Cancel'],
@@ -1115,12 +1130,12 @@ async function quit() {
     quitting = true;
     if (response === 0) {
       win?.hide();
-      tray?.setToolTip('CreativeTool: finishing the current work, then quitting');
+      tray?.setToolTip('Creative Flow: finishing the current work, then quitting');
       await stopWorker(6 * 60 * 60_000);
     } else workerWaitMs = 0;
   }
   quitStarted = true;
-  tray?.setToolTip('CreativeTool: quitting');
+  tray?.setToolTip('Creative Flow: quitting');
   await stopAll(workerWaitMs);
   if (installUpdate(relaunch || restartForUpdate)) return;
   if (relaunch) app.relaunch();

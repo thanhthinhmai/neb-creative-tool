@@ -608,6 +608,24 @@
               "format": "uuid",
               "example": "3f1c2b8e-6a4d-4e2f-9b1a-0c5d7e8f9a10"
             }
+          },
+          {
+            "name": "image",
+            "in": "query",
+            "required": false,
+            "description": "The image model picked in the creator (a choice id from the model picker, e.g. \"openai\", \"codex\", \"flow:Nano Banana\"). Omitted = Settings › General. Plan-billed models (Flow, ChatGPT) price at 0 per image.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "video",
+            "in": "query",
+            "required": false,
+            "description": "The video model picked in the creator (e.g. \"fal\", \"grok\", \"flow:Veo 3.1 - Lite\"). Omitted = Settings › General. Plan-billed models (Flow, Grok · browser) price at 0 per second.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -1796,6 +1814,24 @@
               "type": "string",
               "format": "uuid",
               "example": "3f1c2b8e-6a4d-4e2f-9b1a-0c5d7e8f9a10"
+            }
+          },
+          {
+            "name": "image",
+            "in": "query",
+            "required": false,
+            "description": "The image model picked in the creator (a choice id from the model picker, e.g. \"openai\", \"codex\", \"flow:Nano Banana\"). Omitted = Settings › General. Plan-billed models (Flow, ChatGPT) price at 0 per image.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "video",
+            "in": "query",
+            "required": false,
+            "description": "The video model picked in the creator (e.g. \"fal\", \"grok\", \"flow:Veo 3.1 - Lite\"). Omitted = Settings › General. Plan-billed models (Flow, Grok · browser) price at 0 per second.",
+            "schema": {
+              "type": "string"
             }
           }
         ],

@@ -8,12 +8,12 @@ import { z } from 'zod';
 import { db } from '../db';
 import { jobs, projects, runs, segments, socialProjects } from '../db/schema';
 import type { AgentKit, KitTool, ToolImage, ToolOutput } from '../flo/kit';
-import { editClip, enqueueExport, enqueueRegenerate, recheckClip, restoreClip, restoreFrames } from '../queue/editorOps';
-import { keepShot } from '../queue/autoFix';
+import { editClip, enqueueExport, enqueueRegenerate, flowCreditsOf, recheckClip, restoreClip, restoreFrames } from '../queue/editorOps';
+import { flowCapProblem, keepShot } from '../queue/autoFix';
 import { run as ffmpeg } from '../render/ffmpeg';
 import { localPath } from '../storage';
 import { arenaOf, gensUsed, markArena } from './arena';
-import { qcReferenceFor, recheckFrames } from './clipQc';
+import { exportReference, recheckFrames } from './clipQc';
 import type { ClipQc, FrameQc } from './clipQcTypes';
 import { checkExport } from './exportQc';
 
@@ -54,6 +54,20 @@ async function load(runId: string) {
   if (!run) throw new Error('Run not found');
   const segs = await db.select().from(segments).where(eq(segments.runId, runId)).orderBy(asc(segments.index));
   return { run, segs };
+}
+
+/**
+ * A generation that would pass the run's Flow credit limit (Settings › QC &
+ * auto-fix › Flow credits per run, counted with the auto-fix's takes) is
+ * refused, with the same words the auto-fix stops with.
+ */
+async function refuseOverFlowCap(
+  seg: Seg,
+  run: { id: string; imageProvider: string | null; videoProvider: string | null },
+  opts: Parameters<typeof flowCreditsOf>[2],
+): Promise<void> {
+  const problem = await flowCapProblem(run.id, flowCreditsOf(seg, run, opts));
+  if (problem) throw new Error(`Refused: ${problem}. Use the free fixes (edit_clip, restore_take) or keep the shot as it is.`);
 }
 
 function shotOf(segs: Seg[], n: unknown): Seg {
@@ -265,6 +279,9 @@ export function qcAgentKit(runId: string, opts: { autoFix?: boolean; review?: { 
         const { segs } = await load(runId);
         const seg = shotOf(segs, input.shot);
         const [proj] = await db.select({ ref: socialProjects.referenceVideoUrl }).from(socialProjects).where(eq(socialProjects.runId, runId));
+        // Where the shot starts in the reference: its own stretch (a clone that skipped shots is on
+        // its own timeline), else the same second, as before those were stored.
+        const refStartS = seg.refStartS ?? seg.startS;
         const dir = await mkdtemp(path.join(os.tmpdir(), 'qca-crop-'));
         try {
           const images: ToolImage[] = [];
@@ -282,7 +299,7 @@ export function qcAgentKit(runId: string, opts: { autoFix?: boolean; review?: { 
               notes.push(`${k + 1}. ${it.source}: not available`);
               continue;
             }
-            const atS = it.source === 'clip' ? Math.max(0, it.at_s ?? 0) : it.source === 'reference_clip' ? seg.startS + Math.max(0, it.at_s ?? 0) : null;
+            const atS = it.source === 'clip' ? Math.max(0, it.at_s ?? 0) : it.source === 'reference_clip' ? refStartS + Math.max(0, it.at_s ?? 0) : null;
             images.push(await picture(await crop(file, it.box, atS, dir, k), 600));
             notes.push(`${k + 1}. ${it.source}${it.photo ? ` ${it.photo}` : ''}${atS != null ? ` at ${it.at_s ?? 0} s` : ''}`);
           }
@@ -322,11 +339,13 @@ export function qcAgentKit(runId: string, opts: { autoFix?: boolean; review?: { 
       run: async (input) => {
         const { run, segs } = await load(runId);
         const seg = shotOf(segs, input.shot);
+        const frameStage = run.status === 'awaiting_frame_review';
+        // The run's Flow credit limit (Settings › QC & auto-fix), before anything changes.
+        await refuseOverFlowCap(seg, run, { frameOnly: frameStage || Boolean(input.zoom_out), mode: 'frame_and_video' });
         const patch: Partial<Seg> = {};
         if (typeof input.picture === 'string' && input.picture.trim()) patch.frameSubject = input.picture.trim();
         if (typeof input.end_picture === 'string' && input.end_picture.trim()) patch.endFramePrompt = input.end_picture.trim();
         if (Object.keys(patch).length) await db.update(segments).set(patch).where(eq(segments.id, seg.id));
-        const frameStage = run.status === 'awaiting_frame_review';
         spend(seg.index + 1);
         const res = await enqueueRegenerate({
           segmentId: seg.id,
@@ -352,6 +371,7 @@ export function qcAgentKit(runId: string, opts: { autoFix?: boolean; review?: { 
         const { run, segs } = await load(runId);
         if (run.status !== 'ready') throw new Error(`The clips are made after the frames are approved (run is ${run.status}).`);
         const seg = shotOf(segs, input.shot);
+        await refuseOverFlowCap({ ...seg, needsEndFrame: seg.needsEndFrame && !input.drop_end_frame }, run, { videoProvider: input.video_model ? String(input.video_model) : null, mode: 'video_only' });
         const patch: Partial<Seg> = {};
         if (typeof input.motion === 'string' && input.motion.trim()) patch.animationSubject = input.motion.trim();
         if (input.drop_end_frame) Object.assign(patch, { endFrameUrl: null, needsEndFrame: false });
@@ -472,11 +492,8 @@ export function qcAgentKit(runId: string, opts: { autoFix?: boolean; review?: { 
         if (!proj?.exportUrl || !file) throw new Error('No export yet: export_video first.');
         const stale = segs.some((s) => proj.exportedAt && s.updatedAt > proj.exportedAt);
         const speed = run.speed && run.speed > 0 ? run.speed : 1;
-        const res = await checkExport({
-          exportUrl: proj.exportUrl,
-          shots: segs.map((g) => ({ startS: g.startS / speed, endS: g.endS / speed })),
-          referenceUrl: speed === 1 ? await qcReferenceFor(runId).catch(() => null) : null,
-        });
+        // Each shot against its own stretch of the reference (a clone that skipped shots is on its own timeline).
+        const res = await checkExport({ exportUrl: proj.exportUrl, ...(await exportReference(runId, segs, speed)) });
         const dir = await mkdtemp(path.join(os.tmpdir(), 'qca-exp-'));
         try {
           const out = path.join(dir, 'e.jpg');

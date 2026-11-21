@@ -5,6 +5,7 @@ import { socialProjects } from '@/lib/db/schema';
 import { currentUser } from '@/lib/auth/server';
 import { listVideos, PAGE_SIZE, RESTING, type Kind, type Range, type Sort, type StatusGroup } from '@/lib/library/videos';
 import { makerNames, mayChange } from '@/lib/library/creator';
+import { templateBlockers } from '@/lib/social/templateCheck';
 import { DraftsList } from '@/components/videos/DraftsList';
 import { VideosGrid, type VideoCard } from '@/components/videos/VideosGrid';
 import { VideosFilters } from '@/components/videos/VideosFilters';
@@ -26,6 +27,7 @@ const KINDS: { id: 'all' | Kind; label: string }[] = [
   { id: 'social', label: 'Social' },
   { id: 'ugc', label: 'UGC' },
   { id: 'vsl', label: 'VSL' },
+  { id: 'edit', label: 'Edit video' },
 ];
 
 const STATUS: Record<string, { label: string; tone: VideoCard['statusTone'] }> = {
@@ -43,7 +45,7 @@ const pick = <T extends string>(v: string | undefined, list: readonly T[], fallb
 
 export default async function VideosPage({ searchParams }: { searchParams: Promise<Params> }) {
   const sp = await searchParams;
-  const kind = pick(sp.kind, ['all', 'social', 'ugc', 'vsl'] as const, 'all');
+  const kind = pick(sp.kind, ['all', 'social', 'ugc', 'vsl', 'edit'] as const, 'all');
   const status = pick(sp.status, ['all', 'ready', 'review', 'working', 'failed'] as const, 'all') as StatusGroup | 'all';
   const range = pick(sp.range, ['all', 'today', 'week', 'month'] as const, 'all') as Range;
   const sort = pick(sp.sort, ['newest', 'oldest', 'name'] as const, 'newest') as Sort;
@@ -56,13 +58,14 @@ export default async function VideosPage({ searchParams }: { searchParams: Promi
   let data: Awaited<ReturnType<typeof listVideos>> | null = null;
   let drafts: { id: string; name: string; status: string; adKind: Kind; createdAt: Date; productName: string; createdBy: string | null }[] = [];
   let names = new Map<string, string>();
+  let blocked = new Map<string, string | null>();
   let dbError: string | null = null;
   try {
     const brand = await currentBrand();
     if (brand) {
       data = await listVideos({ brandId: brand.id, kind, q, status, range, sort, page: pageNo, mine });
-      // Drafts only on the first page of the plain view (they are not videos yet).
-      if (pageNo === 1 && (status === 'all' || status === 'working')) {
+      // Drafts only on the first page of the plain view (they are not videos yet); Edit video has none.
+      if (pageNo === 1 && kind !== 'edit' && (status === 'all' || status === 'working')) {
         const like = q ? `%${q}%` : null;
         drafts = await db
           .select({
@@ -88,6 +91,11 @@ export default async function VideosPage({ searchParams }: { searchParams: Promi
           .limit(30);
       }
       names = await makerNames([...data.rows.map((r) => r.createdBy), ...drafts.map((d) => d.createdBy)]);
+      // "Save as template" is offered only where the save would not be refused.
+      blocked = await templateBlockers(
+        data.rows.filter((r) => r.projectId && r.status === 'ready').map((r) => r.projectId!),
+        brand.id,
+      );
     }
   } catch (err) {
     dbError = describeDbError(err);
@@ -134,6 +142,8 @@ export default async function VideosPage({ searchParams }: { searchParams: Promi
       projectId: r.projectId,
       productName: r.productName,
       templateId: r.templateId,
+      editId: r.editId,
+      templateBlocked: r.projectId ? (blocked.get(r.projectId) ?? null) : null,
       saving: r.saving,
       shared: Boolean(r.shareToken),
       shareToken: r.shareToken,

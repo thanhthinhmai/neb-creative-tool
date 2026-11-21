@@ -1265,6 +1265,16 @@
           "description": "End on the timeline, seconds. Never changed by the editor.",
           "example": 9.1
         },
+        "refStartS": {
+          "type": "number",
+          "nullable": true,
+          "description": "Social: where this shot starts in the reference video, seconds (stored when the run is made; the measured clip checks use it). Null for added scenes, script ads and older runs."
+        },
+        "refEndS": {
+          "type": "number",
+          "nullable": true,
+          "description": "Social: where this shot ends in the reference video, seconds; see refStartS."
+        },
         "text": {
           "type": "string",
           "description": "Voiceover line this shot covers.",
@@ -1819,8 +1829,13 @@
         },
         "plannerEstimateUsd": {
           "type": "number",
-          "description": "Quote-time guess for the planning call.",
+          "description": "Quote-time guess for the planning call; 0 when the planner runs on the Claude plan (plannerOnPlan).",
           "example": 0.25
+        },
+        "plannerOnPlan": {
+          "type": "boolean",
+          "description": "The planner runs on the Claude plan: its estimate is 0.",
+          "example": false
         },
         "promptWriteEstimateUsd": {
           "type": "number",

@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self'" />
-    <title>CreativeTool license</title>
+    <title>Creative Flow license</title>
     <style>
       :root { --ink: #1f1d1a; --muted: #6b665e; --line: #e6e2dc; --bg: #faf9f7; --card: #fff; --accent: #1f1d1a; --ok: #2f7a3e; --bad: #b3261e; --warn: #8a5a00; }
       * { box-sizing: border-box; }
@@ -33,7 +33,7 @@
     <main>
       <header><img src="assets/icon.png" alt="" /><h1 id="title">Enter your license key</h1></header>
       <div class="reason" id="reason" hidden></div>
-      <p id="intro">CreativeTool needs a license key to run on this computer. Your administrator gives you one, like <b>CT-XXXX-XXXX-XXXX-XXXX</b>.</p>
+      <p id="intro">Creative Flow needs a license key to run on this computer. Your administrator gives you one, like <b>CT-XXXX-XXXX-XXXX-XXXX</b>.</p>
 
       <label for="key">License key</label>
       <input id="key" type="text" autocomplete="off" spellcheck="false" placeholder="CT-XXXX-XXXX-XXXX-XXXX" />
@@ -55,7 +55,7 @@
         const i = await window.license.info();
         $('days').textContent = i.offlineDays;
         if (i.mode === 'locked') {
-          $('title').textContent = 'CreativeTool is locked';
+          $('title').textContent = 'Creative Flow is locked';
           $('intro').textContent = i.working
             ? 'Work already started is finishing; nothing new starts. Nothing on this computer is deleted. Enter a valid key to go on.'
             : 'Nothing on this computer is deleted. Enter a valid key to go on.';

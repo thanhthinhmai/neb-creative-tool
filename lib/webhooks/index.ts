@@ -6,6 +6,7 @@ import { webhookDeliveries, webhookEndpoints } from '../db/schema';
 import { readJson, writeJson } from '../accounts/jsonFile';
 import { isSealed, seal, unseal } from '../accounts/vault';
 import { profileDir } from '../browser/chrome';
+import { isLoopback } from '../shareLink';
 
 /**
  * API webhooks (Settings › Webhooks): an address — an AI agent, a script, a
@@ -73,6 +74,23 @@ export function setPublicUrl(url: string): string {
   const u = checkUrl(url, 'The public URL');
   writeJson(settingsFile(), { publicUrl: `${u.origin}${u.pathname}`.replace(/\/+$/, '') });
   return publicUrl();
+}
+
+/**
+ * The address a share link (/share/…) is built on, for someone on another computer:
+ * the Public URL setting, else APP_URL, else this computer's office-network address
+ * (desktop with staff access: CT_LAN_URL, desktop/main.ts). A loopback address
+ * (127.0.0.1 / localhost, what the desktop app sets APP_URL to) never counts.
+ * Null: none is known — the page builds the link on its own address
+ * (lib/shareLink.ts says when only this computer can open it).
+ */
+export function shareBaseUrl(): string | null {
+  const s = readJson<{ publicUrl?: string }>(settingsFile(), () => ({}));
+  for (const u of [s.publicUrl, process.env.APP_URL, process.env.CT_LAN_URL]) {
+    const v = u?.trim().replace(/\/+$/, '');
+    if (v && /^https?:\/\//i.test(v) && !isLoopback(v)) return v;
+  }
+  return null;
 }
 
 /** A link: absolute on the public URL ("/runs/x" → "http://host/runs/x"); an absolute one is kept. */

@@ -1,6 +1,7 @@
 import { claudeModel } from '../anthropic';
 import { FAL_IMAGE_MODEL, FAL_IMAGE_EDIT_MODEL, FAL_REPLICA_IMAGE_MODEL, FAL_VIDEO_MODEL, FAL_VIDEO_RESOLUTION } from '../providers/fal';
 import { GROK_VIDEO_RESOLUTION } from '../providers/grok';
+import { OPENAI_IMAGE_MODEL } from '../providers/openai';
 import type { PriceSheet } from './pricing';
 import { billingEnabled } from './billing';
 import { getSetting } from '../settings/general';
@@ -85,40 +86,101 @@ export function videoUsdPerSecond(model: string, resolution: string): number {
   return (pixels * 24 * perM) / 1024 / 1_000_000;
 }
 
-export function currentPriceSheet(): PriceSheet {
+/** A run's own model choices (runs.imageProvider / videoProvider, "flow:Veo 3.1 - Lite"); null = Settings › General. */
+export interface ModelChoices {
+  imageProvider?: string | null;
+  videoProvider?: string | null;
+  /** Claude calls (the planner) go through the Claude plan (lib/claudeCode/structured.ts viaClaudeCode): priced 0. */
+  claudePlan?: boolean;
+}
+
+/** "flow:Nano Banana" → "flow"; no choice → the default in force. Placeholders price as fal (see the top). */
+function vendorOf(choice: string | null | undefined, setting: 'IMAGE_PROVIDER' | 'VIDEO_PROVIDER'): string {
+  const raw = choice && choice !== 'default' ? choice : getSetting(setting);
+  const vendor = (raw ?? '').split(':')[0];
+  return !vendor || vendor === 'mock' ? 'fal' : vendor;
+}
+
+/** Image and video vendors that bill a plan the user already pays for, not per item. */
+const PLAN_IMAGE = new Set(['flow', 'chatgpt', 'codex']);
+const PLAN_VIDEO = new Set(['flow', 'grokweb']);
+
+/**
+ * OpenAI gpt-image, one portrait frame (the app asks ~1024×1536) by quality
+ * (OPENAI_IMAGE_QUALITY, default medium). Token-billed by OpenAI ($30 per 1M
+ * image-output tokens for gpt-image-2.5); per-image figures from third-party
+ * price guides, checked 2026-11-20 — OpenAI's own calculator does not cover 2.5.
+ */
+const OPENAI_IMAGE_USD: Record<string, number> = { low: 0.005, medium: 0.041, high: 0.165, auto: 0.165 };
+
+/**
+ * The prices that apply to a run. Pass the run's own models: a run drawn on
+ * gpt-image or animated on Flow costs what THOSE bill, not the fal defaults.
+ * Plan-billed vendors (Google Flow, ChatGPT, Grok · browser) cost nothing per
+ * item: the plan is paid either way, and its limits are what pacing guards.
+ */
+export function currentPriceSheet(models: ModelChoices = {}): PriceSheet {
   const markup = Number(process.env.PRICE_MARKUP ?? 1);
   if (!Number.isFinite(markup) || markup <= 0) {
     throw new Error(`PRICE_MARKUP must be a positive number, got "${process.env.PRICE_MARKUP}"`);
   }
 
   const ttsModel = process.env.ELEVENLABS_MODEL ?? 'eleven_multilingual_v2';
-  const image = priced(IMAGE_USD, FAL_IMAGE_MODEL, 'image model');
-  // A frame with a continuity reference goes to the edit endpoint; both must be
-  // priced, and a run is quoted at the dearer of the two.
-  const edit = priced(IMAGE_USD, FAL_IMAGE_EDIT_MODEL, 'image edit model');
+  const imageVendor = vendorOf(models.imageProvider, 'IMAGE_PROVIDER');
+  const videoVendor = vendorOf(models.videoProvider, 'VIDEO_PROVIDER');
+
+  let imageUsd: number;
+  let replicaImageUsd: number;
+  let imageBasis: string;
+  if (PLAN_IMAGE.has(imageVendor)) {
+    imageUsd = replicaImageUsd = 0;
+    imageBasis = `${imageVendor} (your plan)`;
+  } else if (imageVendor === 'openai') {
+    const quality = process.env.OPENAI_IMAGE_QUALITY ?? 'medium';
+    imageUsd = replicaImageUsd = priced(OPENAI_IMAGE_USD, quality, 'OpenAI image quality');
+    imageBasis = `${OPENAI_IMAGE_MODEL} (${quality})`;
+  } else {
+    // A frame with a continuity reference goes to the edit endpoint; both must be
+    // priced, and a run is quoted at the dearer of the two.
+    imageUsd = Math.max(priced(IMAGE_USD, FAL_IMAGE_MODEL, 'image model'), priced(IMAGE_USD, FAL_IMAGE_EDIT_MODEL, 'image edit model'));
+    replicaImageUsd = priced(IMAGE_USD, FAL_REPLICA_IMAGE_MODEL, 'Social copy image model');
+    imageBasis = FAL_IMAGE_MODEL;
+  }
+
+  let videoUsdPerSec: number;
+  let videoBasis: string;
+  if (PLAN_VIDEO.has(videoVendor)) {
+    videoUsdPerSec = 0;
+    videoBasis = `${videoVendor} (your plan)`;
+  } else if (videoVendor === 'grok') {
+    videoUsdPerSec = priced(GROK_USD_PER_SEC, GROK_VIDEO_RESOLUTION, 'Grok video resolution');
+    videoBasis = `grok @ ${GROK_VIDEO_RESOLUTION}`;
+  } else {
+    videoUsdPerSec = videoUsdPerSecond(FAL_VIDEO_MODEL, FAL_VIDEO_RESOLUTION);
+    videoBasis = `${FAL_VIDEO_MODEL} @ ${FAL_VIDEO_RESOLUTION}`;
+  }
 
   return {
     billing: billingEnabled(),
     markup,
     ttsUsdPer1kChars: priced(TTS_USD_PER_1K_CHARS, ttsModel, 'TTS model'),
-    imageUsd: Math.max(image, edit),
-    replicaImageUsd: priced(IMAGE_USD, FAL_REPLICA_IMAGE_MODEL, 'Social copy image model'),
-    videoUsdPerSec:
-      getSetting('VIDEO_PROVIDER') === 'grok'
-        ? priced(GROK_USD_PER_SEC, GROK_VIDEO_RESOLUTION, 'Grok video resolution')
-        : videoUsdPerSecond(FAL_VIDEO_MODEL, FAL_VIDEO_RESOLUTION),
+    imageUsd,
+    replicaImageUsd,
+    videoUsdPerSec,
     llm: ratesOf(claudeModel()),
     // Planner: a ~6k-token cached system prompt plus the script in, a scene
     // plan and adaptive thinking out. Replaced by the measured figure at
     // settlement; only sizes the hold.
-    plannerEstimateUsd: 0.25,
+    // On the Claude plan nothing is billed per call.
+    plannerEstimateUsd: models.claudePlan ? 0 : 0.25,
+    plannerOnPlan: Boolean(models.claudePlan),
     // One short rewrite of a prompt pair.
     promptWriteEstimateUsd: 0.05,
     basis: {
       tts: ttsModel,
-      image: FAL_IMAGE_MODEL,
-      video: `${FAL_VIDEO_MODEL} @ ${FAL_VIDEO_RESOLUTION}`,
-      llm: claudeModel(),
+      image: imageBasis,
+      video: videoBasis,
+      llm: models.claudePlan ? `${claudeModel()} (your Claude plan)` : claudeModel(),
     },
   };
 }

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { randomBytes } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { db } from '@/lib/db';
+import { shareBaseUrl } from '@/lib/webhooks';
 import { staticAds } from '@/lib/db/schema';
 import { notFound, staticInBrand } from '@/lib/api/guard';
 
@@ -27,5 +28,6 @@ export async function POST(req: Request) {
     if (!ad.shareToken) await db.update(staticAds).set({ shareToken: token }).where(eq(staticAds.id, ad.id));
     tokens.push(token);
   }
-  return NextResponse.json({ tokens, path: tokens.length ? `/share/static/${tokens.join(',')}` : null });
+  // base: the address someone on another computer opens it on (null: none known, the page uses its own).
+  return NextResponse.json({ tokens, path: tokens.length ? `/share/static/${tokens.join(',')}` : null, base: shareBaseUrl() });
 }

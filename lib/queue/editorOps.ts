@@ -6,6 +6,9 @@ import { db } from '../db';
 import { runs, segments, clipAssets, characters, jobs, references } from '../db/schema';
 import * as credits from '../db/credits';
 import { clipSecondsFor, imageProviderFor, replicaImageProviderFor, videoProviderFor } from '../providers';
+import { normalizeImageChoice, normalizeVideoChoice } from '../providers/catalog';
+import { flowGenerationCredits } from '../providers/flowCredits';
+import { getSetting } from '../settings/general';
 import { getStyle } from '../domain/styles';
 import { composeFramePrompt, composeAnimationPrompt, withReferenceGuide } from '../domain/compose';
 import { estimateRegen, estimateNewClip, estimateFrameRedraw, type RegenMode } from '../domain/pricing';
@@ -15,7 +18,7 @@ import { EXPORT_RATIOS, renderRun } from '../render/render';
 import { persistRemote, save, localPath } from '../storage';
 import { makeKenBurnsClip, KENBURNS_VERSION } from '../render/kenburns';
 import { actionWindow, composeReplicaMotion, cropFrameToReference, drawReplicaFrames, fitClipToShot, framingOf, zoomOutFrame } from '../social/replica';
-import { adRefsFor, avoidNamesFor, checkAdShotFrames, checkClip, checkFrames, checkShotFrames, qcFlags, qcReferenceFor } from '../social/clipQc';
+import { adRefsFor, avoidNamesFor, checkAdShotFrames, checkClip, checkFrames, checkShotFrames, qcFlags, shotReferenceFor, type ShotPlace } from '../social/clipQc';
 import { withClipHistory } from '../social/clipHistory';
 import { assertArenaGen } from '../social/arena';
 import type { ClipPost } from '../social/templateTypes';
@@ -52,6 +55,23 @@ import { removeVeoWatermark } from '../render/veoWatermark';
  */
 
 // ── Enqueue (request side) ───────────────────────────────────────────────────
+
+/**
+ * The Flow plan credits a regeneration takes (lib/providers/flowCredits.ts):
+ * its clip on Flow by model and length, its frames on Flow; none off Flow.
+ * The run's models, or the other video model this take is switched to; a run
+ * with no choice uses the default in force (Settings › General).
+ */
+export function flowCreditsOf(
+  seg: { genLength: number; needsEndFrame: boolean },
+  run: { imageProvider: string | null; videoProvider: string | null },
+  opts: { videoProvider?: string | null; frameOnly?: boolean; mode: RegenMode },
+): number {
+  const videoChoice = normalizeVideoChoice(opts.videoProvider ?? run.videoProvider) ?? normalizeVideoChoice(getSetting('VIDEO_PROVIDER'));
+  const imageChoice = normalizeImageChoice(run.imageProvider) ?? normalizeImageChoice(getSetting('IMAGE_PROVIDER'));
+  const frames = opts.frameOnly || opts.mode === 'frame_and_video' ? (seg.needsEndFrame ? 2 : 1) : 0;
+  return flowGenerationCredits({ videoChoice, imageChoice, genLength: seg.genLength, video: !opts.frameOnly, frames });
+}
 
 export async function enqueueRegenerate(args: {
   segmentId: string;
@@ -109,9 +129,11 @@ export async function enqueueRegenerate(args: {
   }
 
   if (args.zoomOut) args = { ...args, frameOnly: true };
+  // The run's models, or the other video model this take is switched to.
+  const prices = currentPriceSheet({ imageProvider: run.imageProvider, videoProvider: args.videoProvider ?? run.videoProvider });
   const cost = args.frameOnly
-    ? estimateFrameRedraw(args.zoomOut ? false : seg.needsEndFrame, currentPriceSheet(), Boolean(seg.sceneUrl))
-    : estimateRegen(args.mode, seg.genLength as GenLength, currentPriceSheet(), { copied: Boolean(seg.sceneUrl), needsEndFrame: seg.needsEndFrame });
+    ? estimateFrameRedraw(args.zoomOut ? false : seg.needsEndFrame, prices, Boolean(seg.sceneUrl))
+    : estimateRegen(args.mode, seg.genLength as GenLength, prices, { copied: Boolean(seg.sceneUrl), needsEndFrame: seg.needsEndFrame });
   await credits.spend({
     brandId: run.brandId,
     amount: cost,
@@ -138,6 +160,9 @@ export async function enqueueRegenerate(args: {
         startFrameUrl,
         ...(args.autoFix ? { autoFix: args.autoFix } : {}),
         ...(args.videoProvider ? { videoProvider: args.videoProvider } : {}),
+        // Plan credits are not money (priced $0 above), so they are kept apart: the auto-fix's
+        // "Flow credits per run" adds these up (lib/queue/autoFix.ts runFlowCredits).
+        flowCredits: flowCreditsOf(seg, run, { videoProvider: args.videoProvider, frameOnly: args.frameOnly, mode: args.mode }),
       },
     })
     .returning({ id: jobs.id });
@@ -166,7 +191,7 @@ export async function enqueueCreateClip(args: {
   if (!run) throw new Error('Run not found');
 
   const writePrompts = args.writePrompts ?? true;
-  const cost = estimateNewClip(args.genLength, currentPriceSheet(), { writePrompts });
+  const cost = estimateNewClip(args.genLength, currentPriceSheet(run), { writePrompts });
   await credits.spend({
     brandId: run.brandId,
     amount: cost,
@@ -344,11 +369,18 @@ function cleanPost(post: ClipPost | null | undefined, rawSeconds: number, keep: 
 }
 
 /** The reference stretch a hand-held shot takes its camera from (post.handheld), or null. */
-export async function cameraFor(seg: { runId: string; startS: number }, post: ClipPost | null | undefined): Promise<{ referenceFile: string; referenceStartS: number } | null> {
+export async function cameraFor(seg: ShotPlace & { runId: string }, post: ClipPost | null | undefined): Promise<{ referenceFile: string; referenceStartS: number } | null> {
   if (!post?.handheld) return null;
-  const url = await qcReferenceFor(seg.runId).catch(() => null);
-  const file = url ? localPath(url) : null;
-  return file ? { referenceFile: file, referenceStartS: seg.startS } : null;
+  // The shot's own stretch of the reference (a clone that skipped shots is on its own timeline).
+  const ref = await shotReferenceFor(seg).catch(() => null);
+  const file = ref ? localPath(ref.url) : null;
+  return file && ref ? { referenceFile: file, referenceStartS: ref.startS } : null;
+}
+
+/** A copied shot's reference for its clip check: the video, and where the shot starts in it. */
+async function clipReference(seg: ShotPlace & { runId: string }): Promise<{ referenceUrl: string | null; referenceStartS: number | null }> {
+  const ref = await shotReferenceFor(seg).catch(() => null);
+  return { referenceUrl: ref?.url ?? null, referenceStartS: ref?.startS ?? null };
 }
 
 /**
@@ -465,7 +497,7 @@ export async function recheckClip(segmentId: string): Promise<void> {
     motion: seg.animationSubject || seg.animationPrompt,
     cameraFixed: Boolean(seg.cameraFixed),
     person: seg.shotType === 'character',
-    referenceUrl: copied ? await qcReferenceFor(seg.runId).catch(() => null) : null,
+    ...(copied ? await clipReference(seg) : { referenceUrl: null }),
     ad: copied ? null : { styleId: seg.styleId },
   });
   await db.update(segments).set({ qc, qualityFlags: qc ? qcFlags(qc) : [], updatedAt: new Date() }).where(eq(segments.id, seg.id));
@@ -1130,7 +1162,7 @@ async function executeRegenerate(job: Job): Promise<void> {
       motion: seg.animationSubject || animationPrompt,
       cameraFixed: Boolean(seg.cameraFixed),
       person: seg.shotType === 'character',
-      referenceUrl: copied ? await qcReferenceFor(run.id).catch(() => null) : null,
+      ...(copied ? await clipReference(seg) : { referenceUrl: null }),
       ad: copied ? null : { styleId: seg.styleId },
     });
     const made = { ...clip, qc };

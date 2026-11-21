@@ -2,6 +2,7 @@ import { createReadStream, statSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { NextResponse } from 'next/server';
 import { requireUser } from '@/lib/auth/server';
+import { workerRestartHint } from '@/lib/paths';
 import {
   backupDb,
   dbBackupState,
@@ -114,7 +115,7 @@ export async function POST(req: Request) {
         return NextResponse.json({
           ok: true,
           safety: safety.name,
-          note: `Restored ${body.name}. The database as it was is kept as ${safety.name}. Restart the worker; if you are signed out, sign in again.`,
+          note: `Restored ${body.name}. The database as it was is kept as ${safety.name}. The worker: ${workerRestartHint()}. If you are signed out, sign in again.`,
           ...status(),
         });
       } catch (e) {

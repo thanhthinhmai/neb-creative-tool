@@ -61,6 +61,8 @@ export async function bestWindows(
   referenceUrl: string,
   limits: { speedMin: number; speedMax: number },
   count = 3,
+  /** Where the shot starts in the reference video (lib/social/clipQc.ts shotWindow); its place in the run by default. */
+  referenceStartS: number = seg.startS,
 ): Promise<WindowPick[]> {
   const rawFile = seg.rawVideoUrl ? localPath(seg.rawVideoUrl) : null;
   const refFile = localPath(referenceUrl);
@@ -69,7 +71,7 @@ export async function bestWindows(
   const seconds = seg.endS - seg.startS;
   if (!(rawLen > 0) || !(seconds > 0)) return [];
   const span = Math.max(0.3, seconds - 0.05);
-  const [raw, ref] = await Promise.all([motionTrack(rawFile, 0, rawLen), motionTrack(refFile, seg.startS, span)]);
+  const [raw, ref] = await Promise.all([motionTrack(rawFile, 0, rawLen), motionTrack(refFile, referenceStartS, span)]);
   if (!raw || !ref) return [];
   const person = seg.shotType === 'character';
   // A person plays near real time (the user's "lúc nhanh lúc chậm"); a product shot may be squeezed, up to all of the clip.

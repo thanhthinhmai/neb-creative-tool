@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { Badge, Button, buttonClass, confirmDialog, cx, Notice, toast } from '@/components/ui';
+import { LOCAL_ONLY_NOTE, shareLinkOf } from '@/lib/shareLink';
 
 /** Pieces both static ad editors use: the editable name, the check of the rendered files, the ZIP. */
 
@@ -179,6 +180,7 @@ export function ZipLink(props: { ids: string[]; label?: string; className?: stri
 /** Share ads for review: makes (or reuses) their link and offers to copy it — or to stop sharing (the link stops working). */
 export function ShareButton(props: { ids: string[]; label?: string; className?: string; onRevoked?: () => void }) {
   const [link, setLink] = useState<string | null>(null);
+  const [local, setLocal] = useState(false);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   async function share() {
@@ -186,7 +188,11 @@ export function ShareButton(props: { ids: string[]; label?: string; className?: 
     const res = await fetch('/api/static/share', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids: props.ids }) }).catch(() => null);
     const j = res ? await res.json().catch(() => ({})) : {};
     setBusy(false);
-    if (j.path) setLink(`${window.location.origin}${j.path}`);
+    if (j.path) {
+      const made = shareLinkOf(j, window.location.origin);
+      setLink(made.url);
+      setLocal(made.local);
+    }
     else toast.error(j.error ?? 'Could not make a link.');
   }
   async function revoke() {
@@ -231,7 +237,7 @@ export function ShareButton(props: { ids: string[]; label?: string; className?: 
             </Button>
           </div>
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-            <p className="text-caption font-normal text-ink-3">Anyone who can reach this app can open it.</p>
+            <p className={cx('text-caption font-normal', local ? 'text-warn' : 'text-ink-3')}>{local ? LOCAL_ONLY_NOTE : 'Anyone who can reach this app can open it.'}</p>
             <div className="flex items-center gap-1">
               <Button size="sm" variant="ghost" href={link} external>
                 Open

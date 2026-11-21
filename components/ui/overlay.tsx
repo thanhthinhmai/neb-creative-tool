@@ -347,7 +347,8 @@ export function Menu({
   const props = { onClick: toggle, 'aria-expanded': open, 'aria-haspopup': 'menu' as const, 'aria-label': label, title: label };
   const itemCls = (it: MenuItem) =>
     cx(
-      'flex h-9 w-full items-center gap-2.5 rounded-lg px-3 text-left text-[14px] outline-none hover:bg-subtle focus:bg-subtle disabled:opacity-45',
+      // min-h, not h: a two-line item (label + hint, or a long label) grows instead of overlapping the next one.
+      'flex min-h-9 w-full items-center gap-2.5 rounded-lg px-3 py-1.5 text-left text-[14px] outline-none hover:bg-subtle focus:bg-subtle disabled:opacity-45',
       it.danger ? 'text-danger' : 'text-ink',
     );
   return (
