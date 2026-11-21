@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { Locator, Page } from 'playwright-core';
-import { accountInfo, attach, backgroundTab, BrowserBusy, busyHere, exclusive, type BrowserAccount } from './chrome';
+import { accountInfo, attach, backgroundTab, BrowserBusy, busyHere, exclusive, revealWindows, type BrowserAccount } from './chrome';
 import { knownAccounts, rememberAccount, rememberBlocked } from './known';
 import { clearNeedsLogin, markNeedsLogin, noteFailure, noteStart, noteStrike, noteSuccess, orderOrWait, restNow } from '../accounts/health';
 import { applyPriority } from '../accounts/priority';
@@ -252,6 +252,8 @@ export async function chatgptImage(args: { prompt: string; aspectRatio: string; 
         if (signedOut) {
           await rememberAccount(account, false, null).catch(() => {});
           markNeedsLogin(id, `${accountInfo(account).name} is not signed in.`);
+          // Signed out: its window comes back on the screen for the sign-in.
+          await revealWindows(account);
         }
         if (atLimit) {
           await rememberBlocked(account, `${accountInfo(account).name} is at its image limit: ${message.slice(34, 200)}`).catch(() => {});

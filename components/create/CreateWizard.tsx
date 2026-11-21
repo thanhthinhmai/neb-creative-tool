@@ -1,5 +1,6 @@
 'use client';
 
+import { isSong } from '@/lib/voice/lines';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -76,7 +77,7 @@ interface Project {
   templateId: string | null;
   voiceId: string | null;
   voiceLines: EditableLine[] | null;
-  referenceTranscript: { words: unknown[] } | null;
+  referenceTranscript: { words: unknown[]; text?: string } | null;
   textMode: TextMode;
   runId: string | null;
   referenceVideoUrl: string;
@@ -546,6 +547,13 @@ export function CreateWizard() {
                         />
                       </label>
                     </div>
+                    {/* Next stays greyed until there is a video: say why, rather than a button that does nothing. */}
+                    {!videoFile && link.trim() && !canNext1 && (
+                      <p className="mt-2 text-[13.5px] text-danger">
+                        That is not a link. Paste the post&apos;s full address (starting with https://), or upload the video file.
+                      </p>
+                    )}
+                    {!videoFile && !link.trim() && <p className="mt-2 text-[13.5px] text-ink-3">Paste a link or upload a file to go on.</p>}
                   </Block>
                 )}
                 {source === 'template' && (
@@ -764,6 +772,20 @@ export function CreateWizard() {
                           disabled={{ voice: !project.voiceLines, music: !project.musicUrl }}
                           labels={{ voice: 'New words + AI voice', reference: "Reference's sound", music: 'My music', none: 'Silent' }}
                         />
+                        {/* Why a sound cannot be picked, on the page (a greyed button alone said nothing). */}
+                        {!project.voiceLines && (
+                          <p className="mt-2 text-[13.5px] text-ink-3">
+                            &quot;New words + AI voice&quot; needs our own lines, rewritten from what the reference says.{' '}
+                            {!project.referenceTranscript
+                              ? 'Write down what it says first (below).'
+                              : !speech
+                                ? 'This reference has no voiceover to rewrite — keep its sound, add your music, or go silent.'
+                                : isSong(project.referenceTranscript.text)
+                                  ? 'It is a song (lyrics, not lines), so its music stays and nothing is read over it.'
+                                  : 'Our lines could not be written yet. Reload the page in a moment, or pick another sound.'}
+                          </p>
+                        )}
+                        {!project.musicUrl && <p className="mt-1 text-[13.5px] text-ink-3">&quot;My music&quot;: add a track under Music first.</p>}
                         {speech && project.audioSource === 'reference' && (
                           <Notice tone="warn" className="mt-2">
                             The reference&apos;s voice talks about its own product. Pick &quot;New words + AI voice&quot; to use our lines.
@@ -1017,7 +1039,10 @@ export function CreateWizard() {
               <Fact
                 k="Sound"
                 v={
-                  (!project || project.audioSource === 'voice'
+                  // A reference not analysed yet: its sound is chosen from what it says, after the analysis.
+                  !project && source === 'reference'
+                    ? 'Set after the analysis'
+                    : (!project || project.audioSource === 'voice'
                     ? `New words · ${voice?.name ?? ''}`
                     : project.audioSource === 'reference'
                       ? "Reference's"
@@ -1026,7 +1051,7 @@ export function CreateWizard() {
                         : 'Silent') + (project?.musicUrl && project.audioSource !== 'music' ? ' + music' : '')
                 }
               />
-              <Fact k="On screen" v={effText === 'onscreen' ? 'On-screen text' : effText === 'captions' ? 'Captions' : 'None'} />
+              <Fact k="On screen" v={!project && source === 'reference' ? 'Set after the analysis' : effText === 'onscreen' ? 'On-screen text' : effText === 'captions' ? 'Captions' : 'None'} />
               {project && <Fact k="Style" v={STYLES.find((s) => s.id === project.styleId)?.name ?? project.styleId} />}
             </dl>
             {estimate && (

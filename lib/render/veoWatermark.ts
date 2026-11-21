@@ -113,7 +113,7 @@ async function frameSize(file: string): Promise<{ w: number; h: number } | null>
  * against the patch border (tried first) failed on textured wood, where the mark's core
  * was darker than the border.
  */
-async function present(src: string, dir: string, p: ReturnType<typeof place>, tag: string, image = false): Promise<boolean> {
+async function present(src: string, dir: string, p: ReturnType<typeof place>, tag: string, image = false, c = 255): Promise<{ found: boolean; scale: number }> {
   const raw = path.join(dir, `probe-${tag}.gray`);
   // A still image is one 0.04 s frame: fps=4 would make none of it.
   // Grey before the crop: on 4:2:0 video ffmpeg rounds an odd crop width and position to even,
@@ -122,7 +122,7 @@ async function present(src: string, dir: string, p: ReturnType<typeof place>, ta
   const buf = await readFile(raw);
   const n = p.w * p.h;
   const frames = Math.floor(buf.length / n);
-  if (!frames) return false;
+  if (!frames) return { found: false, scale: 0 };
   const mean = new Float64Array(n);
   for (let k = 0; k < frames * n; k++) mean[k % n] += buf[k] / frames;
   const detail = (img: ArrayLike<number>) => {
@@ -138,8 +138,99 @@ async function present(src: string, dir: string, p: ReturnType<typeof place>, ta
   let mt = 0, mm = 0, tt = 0;
   for (let k = 0; k < n; k++) { mt += M[k] * T[k]; mm += M[k] * M[k]; tt += T[k] * T[k]; }
   const corr = mm > 0 && tt > 0 ? mt / Math.sqrt(mm * tt) : 0;
-  if (process.env.MARK_DEBUG) console.log(`[mark] ${tag} at ${p.x},${p.y}: shape match ${corr.toFixed(2)}`);
-  return corr > 0.3;
+  if (!image) {
+    if (process.env.MARK_DEBUG) console.log(`[mark] ${tag} at ${p.x},${p.y}: shape match ${corr.toFixed(2)}`);
+    return { found: corr > 0.3, scale: 1 };
+  }
+  // A still image. The edge match above missed the sparkle on light, textured pictures (sand
+  // drawn with strokes: match 0.1, the mark left in plain sight, 2026-11-21 real frames) —
+  // the strokes' edges drown the mark's soft ones. Here the whole patch is fitted instead:
+  // brightness = plane (the background's slope) + g·a, by least squares, and the mark is
+  // there when the a-term explains the patch (partial correlation), at strength g / (c − bg).
+  const fit = fitMark(mean, p);
+  const lift = c - fit.bg;
+  // Capped at the measured map (1): no real frame needed more, and texture under the mark
+  // inflated the fit on sand (1.2, a dark smudge left where the mark was).
+  const scale = lift > 6 ? Math.max(0, Math.min(1, fit.g / lift)) : 0;
+  // Fit and strength together: a real sparkle read 0.21 (half behind a glove) to 0.47 (sand);
+  // a bright bar crossing a picture without one fitted 0.48 at strength 0.16 (0.08), nothing
+  // else over 0.13 (37 unmarked pictures, 2026-11-21).
+  const found = (corr > 0.3 && scale > 0.15) || (fit.r > 0.2 && fit.r * scale > 0.17);
+  if (process.env.MARK_DEBUG)
+    console.log(`[mark] image ${tag} at ${p.x},${p.y}: edge match ${corr.toFixed(2)}, fit ${fit.r.toFixed(2)}, background ${fit.bg.toFixed(0)}, strength ${scale.toFixed(2)} → ${found ? 'taken out' : 'left'}`);
+  return { found, scale };
+}
+
+/**
+ * brightness ≈ background surface (quadratic in x, y) + g·alpha over the patch, by
+ * iteratively reweighted least squares: pixels far off the fit (Tukey) count less each round,
+ * so an object edge crossing the patch (a glove next to the sparkle, 2026-11-21: plain least
+ * squares read strength 0 and left the mark) does not decide the background. Returns g, how
+ * much of the patch the mark explains (r, signed: the share of the background-only error it
+ * removes, as a correlation), and the background level under the mark's centre.
+ */
+function fitMark(img: ArrayLike<number>, p: ReturnType<typeof place>): { g: number; r: number; bg: number } {
+  const n = p.w * p.h;
+  const feats = (k: number) => {
+    const x = (k % p.w) / p.w - 0.5;
+    const y = Math.floor(k / p.w) / p.h - 0.5;
+    return [1, x, y, x * x, y * y, x * y, p.alpha[k]];
+  };
+  const F = Array.from({ length: n }, (_, k) => feats(k));
+  const w = new Float64Array(n).fill(1);
+  const fit = (cols: number) => {
+    const A = Array.from({ length: cols }, () => new Array<number>(cols + 1).fill(0));
+    for (let k = 0; k < n; k++) {
+      if (!w[k]) continue;
+      const x = F[k];
+      for (let i = 0; i < cols; i++) {
+        A[i][cols] += w[k] * x[i] * img[k];
+        for (let j = 0; j < cols; j++) A[i][j] += w[k] * x[i] * x[j];
+      }
+    }
+    return gauss(A);
+  };
+  const resid = (beta: number[], cols: number, k: number) => {
+    let v = 0;
+    for (let i = 0; i < cols; i++) v += beta[i] * F[k][i];
+    return img[k] - v;
+  };
+  let beta: number[] | null = null;
+  for (let round = 0; round < 6; round++) {
+    beta = fit(7);
+    if (!beta) return { g: 0, r: 0, bg: 128 };
+    const e = Array.from({ length: n }, (_, k) => resid(beta!, 7, k));
+    const abs = e.map(Math.abs).sort((a, b) => a - b);
+    const scale = Math.max(1, 1.4826 * abs[Math.floor(n / 2)]) * 4.685;
+    for (let k = 0; k < n; k++) w[k] = Math.abs(e[k]) < scale ? (1 - (e[k] / scale) ** 2) ** 2 : 0;
+  }
+  if (!beta) return { g: 0, r: 0, bg: 128 };
+  // The same weights, the background alone: how much error the mark term takes away.
+  const bgOnly = fit(6);
+  let full = 0, base = 0;
+  for (let k = 0; k < n; k++) {
+    full += w[k] * resid(beta, 7, k) ** 2;
+    if (bgOnly) base += w[k] * resid(bgOnly, 6, k) ** 2;
+  }
+  const share = base > 0 ? Math.max(0, 1 - full / base) : 0;
+  return { g: beta[6], r: Math.sign(beta[6]) * Math.sqrt(share), bg: beta[0] };
+}
+
+/** Gaussian elimination with partial pivoting on an augmented matrix; null when singular. */
+function gauss(m: number[][]): number[] | null {
+  const n = m.length;
+  for (let c = 0; c < n; c++) {
+    let piv = c;
+    for (let r = c + 1; r < n; r++) if (Math.abs(m[r][c]) > Math.abs(m[piv][c])) piv = r;
+    if (Math.abs(m[piv][c]) < 1e-9) return null;
+    [m[c], m[piv]] = [m[piv], m[c]];
+    for (let r = 0; r < n; r++) {
+      if (r === c) continue;
+      const f = m[r][c] / m[c][c];
+      for (let k = c; k <= n; k++) m[r][k] -= f * m[c][k];
+    }
+  }
+  return m.map((row, i) => row[n] / row[i]);
 }
 
 /** The clip with Flow's mark (Veo or Omni, by model) taken out; the original bytes when that cannot be done. */
@@ -172,12 +263,13 @@ async function takeOut(data: Buffer, ext: string, marks: Mark[], image: boolean)
       for (const [i, mark] of marks.entries()) {
         const p = place(mark, size);
         if (p.x < 0 || p.y < 0 || p.x + p.w > size.w || p.y + p.h > size.h) continue;
-        if (!(await present(src, dir, p, String(i), image))) continue;
+        const probe = await present(src, dir, p, String(i), image, mark.c);
+        if (!probe.found) continue;
         found++;
         for (let j = 0; j < p.h; j++)
           for (let k = 0; k < p.w; k++) {
             const at = (p.y + j) * size.w + p.x + k;
-            mask[at] = Math.min(240, Math.max(mask[at], Math.round(p.alpha[j * p.w + k] * 255)));
+            mask[at] = Math.min(240, Math.max(mask[at], Math.round(p.alpha[j * p.w + k] * probe.scale * 255)));
           }
       }
       if (!found) return data;
@@ -222,3 +314,6 @@ async function takeOut(data: Buffer, ext: string, marks: Mark[], image: boolean)
     await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 }
+
+/** For the measuring scripts (scripts/qc-arena): where the image mark lands on a picture. */
+export const imageMarkAt = (size: { w: number; h: number }) => ({ ...place(IMAGE[0], size), c: IMAGE[0].c });

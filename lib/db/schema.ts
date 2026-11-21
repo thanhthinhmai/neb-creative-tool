@@ -9,6 +9,7 @@ import {
   timestamp,
   uniqueIndex,
   uuid,
+  type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import type { OverlayStyle } from '../domain/captions';
 import type { ClipQc, ClipVersion, FrameQc, FrameVersion, QcRounds } from '../social/clipQcTypes';
@@ -172,10 +173,27 @@ export const runs = pgTable(
     batchId: uuid('batch_id'),
     /** The whole-run QC rounds (all frames, all clips, speed) and the auto-fix state (lib/queue/autoFix.ts). */
     qcRounds: jsonb('qc_rounds').$type<QcRounds | null>(),
+    /** The library folder it is filed in (folders.id); null = none. A folder deleted leaves its videos unfiled. */
+    folderId: uuid('folder_id').references((): AnyPgColumn => folders.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index('runs_brand_idx').on(t.brandId, t.createdAt)],
+  (t) => [index('runs_brand_idx').on(t.brandId, t.createdAt), index('runs_folder_idx').on(t.folderId)],
+);
+
+/** Library folders (/folders): a name per brand; videos are filed in one each (runs.folder_id). */
+export const folders = pgTable(
+  'folders',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    brandId: uuid('brand_id')
+      .notNull()
+      .references(() => brands.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    createdBy: uuid('created_by'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('folders_brand_idx').on(t.brandId, t.name)],
 );
 
 /**

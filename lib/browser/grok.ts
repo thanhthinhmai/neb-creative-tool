@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import type { Page } from 'playwright-core';
-import { accountInfo, attach, backgroundTab, BrowserBusy, busyHere, exclusive, type BrowserAccount } from './chrome';
+import { accountInfo, attach, backgroundTab, BrowserBusy, busyHere, exclusive, revealWindows, type BrowserAccount } from './chrome';
 import { knownAccounts, rememberAccount, rememberBlocked } from './known';
 import { clearNeedsLogin, markNeedsLogin, noteFailure, noteStart, noteStrike, noteSuccess, orderOrWait, restNow } from '../accounts/health';
 import { applyPriority } from '../accounts/priority';
@@ -238,6 +238,8 @@ export async function grokVideo(args: GrokVideoArgs, signal?: AbortSignal): Prom
         if (signedOut) {
           await rememberAccount(account, false, null).catch(() => {});
           markNeedsLogin(id, `${accountInfo(account).name} is not signed in.`);
+          // Signed out: its window comes back on the screen for the sign-in.
+          await revealWindows(account);
         }
         if (atLimit) {
           await rememberBlocked(account, `${accountInfo(account).name}: ${message.slice(0, 200)}`).catch(() => {});

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Avatar, LogoMark, Menu } from '@/components/ui';
 
@@ -48,6 +48,7 @@ const ICONS: Record<string, React.ReactNode> = {
       <path d="M7 3v18M3 7.5h4M3 12h18M3 16.5h4M17 3v18M17 7.5h4M17 16.5h4" />
     </>
   ),
+  folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />,
   template: (
     <>
       <rect x="3" y="3" width="18" height="7" rx="1" />
@@ -125,6 +126,7 @@ const CREATE: Item[] = [
 const LIBRARY: Item[] = [
   { href: '/videos', label: 'Videos', icon: 'videos', also: ['/runs', '/editor', '/social'] },
   { href: '/templates', label: 'Templates', icon: 'template' },
+  { href: '/folders', label: 'Folders', icon: 'folder' },
 ];
 /** For everyone: the API reference (Swagger), for people and agents working with the API. */
 const DEVELOPER: Item[] = [{ href: '/docs', label: 'API docs', icon: 'code', external: true }];
@@ -141,8 +143,10 @@ const OWNER: Item[] = [
  *         left drawer over the page.
  * The layout renders this next to <main> inside a `md:flex` row.
  */
-export function Sidebar({ username, role }: { username: string; role: 'owner' | 'member' }) {
+export function Sidebar({ username, role, folderView }: { username: string; role: 'owner' | 'member'; folderView?: boolean }) {
   const path = usePathname();
+  // A folder opens as the Videos list (/videos?folder=…): it belongs to Folders in the menu.
+  const navPath = folderView && path === '/videos' ? '/folders' : path;
   const [drawer, setDrawer] = useState(false);
   const [lastPath, setLastPath] = useState(path);
 
@@ -191,7 +195,7 @@ export function Sidebar({ username, role }: { username: string; role: 'owner' | 
                 <Icon name="close" size={20} />
               </button>
             </div>
-            <Nav path={path} role={role} />
+            <Nav path={navPath} role={role} />
             <UserCard username={username} role={role} />
           </div>
         </div>
@@ -202,7 +206,7 @@ export function Sidebar({ username, role }: { username: string; role: 'owner' | 
         <div className="mb-7">
           <Brand />
         </div>
-        <Nav path={path} role={role} />
+        <Nav path={navPath} role={role} />
         <UserCard username={username} role={role} />
       </aside>
     </>
@@ -284,4 +288,10 @@ function UserCard({ username, role }: { username: string; role: 'owner' | 'membe
       />
     </div>
   );
+}
+
+/** The sidebar, knowing whether the Videos list is showing a folder (?folder=). */
+export function SidebarWithFolder(props: { username: string; role: 'owner' | 'member' }) {
+  const folder = useSearchParams().get('folder');
+  return <Sidebar {...props} folderView={Boolean(folder)} />;
 }

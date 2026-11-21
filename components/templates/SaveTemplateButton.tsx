@@ -158,13 +158,17 @@ export function SaveTemplateButton(props: { projectId: string; defaultName: stri
         ✓ Template saved · Open
       </a>
     );
-  // Refused before the form (lib/social/templateCheck.ts): disabled, the reason on hover (a disabled button shows no title, its wrapper does).
+  // Refused before the form (lib/social/templateCheck.ts): disabled, with the reason ON the page
+  // under it, as "Open in Editor" does — a reason only on hover read as a button that does nothing.
   if (blocked && save?.status !== 'working')
     return (
-      <span title={blocked} className="inline-flex cursor-not-allowed">
-        <button type="button" disabled aria-description={blocked} className={cls}>
-          {props.label ?? '☆ Save as template'}
-        </button>
+      <span className="flex max-w-[280px] flex-col items-start sm:items-end">
+        <span title={blocked} className="inline-flex cursor-not-allowed">
+          <button type="button" disabled aria-description={blocked} className={cls}>
+            {props.label ?? '☆ Save as template'}
+          </button>
+        </span>
+        <span className="mt-1 text-caption text-ink-3 sm:text-right">{blocked}</span>
       </span>
     );
   return (

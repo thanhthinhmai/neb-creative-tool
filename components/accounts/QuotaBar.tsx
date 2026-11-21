@@ -12,7 +12,8 @@ export function QuotaBar(props: { label: string; percent: number | null; resetsA
   const pct = props.percent == null ? null : Math.max(0, Math.min(100, props.percent));
   const past = props.resetsAt != null && props.resetsAt < now;
   const tone = pct == null || past ? 'bg-ink-4' : pct >= 90 ? 'bg-danger' : pct >= 75 ? 'bg-warn' : 'bg-success';
-  const reset = props.resetsAt ? (past ? 'reset since' : `resets ${resetLabel(props.resetsAt, now)}`) : '';
+  // Past its reset time: a new window, nothing known to be used in it yet (the 0% is that, not a reading).
+  const reset = props.resetsAt ? (past ? `new window since ${resetLabel(props.resetsAt, now)}` : `resets ${resetLabel(props.resetsAt, now)}`) : '';
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-[13px] text-ink-2">
       <span className="flex min-w-0 flex-1 basis-[220px] items-center gap-2.5 sm:max-w-[340px]">

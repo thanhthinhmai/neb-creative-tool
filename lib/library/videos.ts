@@ -28,6 +28,8 @@ export interface VideoQuery {
   page?: number;
   /** Only this user's videos. */
   mine?: string | null;
+  /** Only the videos filed in this folder (folders.id), or 'none' for those in no folder. */
+  folder?: string | null;
 }
 
 export interface VideoRow {
@@ -52,6 +54,8 @@ export interface VideoRow {
   editId: string | null;
   /** A template save of this video running now (it takes minutes). */
   saving: boolean;
+  /** The library folder it is filed in (folders.id); null = none. */
+  folderId: string | null;
 }
 
 const KIND = sql`coalesce((select sp.ad_kind from social_projects sp where sp.run_id = r.id order by sp.created_at desc limit 1), case r.voice_id when 'social' then 'social' when 'upload' then 'edit' else 'vsl' end)`;
@@ -66,6 +70,8 @@ function where(q: VideoQuery, withKind: boolean): SQL {
   if (withKind && q.kind && q.kind !== 'all') parts.push(sql`${KIND} = ${q.kind}`);
   if (q.status && q.status !== 'all') parts.push(sql`${STATUS_GROUP} = ${q.status}`);
   if (q.mine) parts.push(sql`r.created_by = ${q.mine}`);
+  if (q.folder === 'none') parts.push(sql`r.folder_id is null`);
+  else if (q.folder) parts.push(sql`r.folder_id = ${q.folder}`);
   const term = q.q?.trim();
   if (term) {
     const like = `%${term.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
@@ -120,7 +126,7 @@ export async function getVideo(brandId: string, id: string): Promise<VideoRow | 
 async function selectRows(filter: SQL, order: SQL, limit: number, offset: number): Promise<VideoRow[]> {
   const raw = rowsOf(
     await db.execute(sql`
-      select r.id, r.name, r.status, r.created_at, r.audio_seconds, r.created_by, r.share_token, r.review,
+      select r.id, r.name, r.status, r.created_at, r.audio_seconds, r.created_by, r.share_token, r.review, r.folder_id,
         ${KIND} as kind,
         sp.id as project_id, sp.product_name,
         p.export_url, p.exported_at,
@@ -158,6 +164,7 @@ async function selectRows(filter: SQL, order: SQL, limit: number, offset: number
     templateId: (r.template_id as string | null) ?? null,
     editId: (r.edit_id as string | null) ?? null,
     saving: Boolean(r.saving),
+    folderId: (r.folder_id as string | null) ?? null,
   }));
 }
 

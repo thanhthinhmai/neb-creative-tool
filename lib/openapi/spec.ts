@@ -51,7 +51,7 @@ const TAG_ORDER = [
   'Pricing',
 ];
 
-const DESCRIPTION = `REST API of Creative-tool: AI Copywriter, Video Ads, Static Ads, the video library, and the accounts, keys, proxies and settings behind them.
+const DESCRIPTION = `REST API of Creative Flow: AI Copywriter, Video Ads, Static Ads, the video library, and the accounts, keys, proxies and settings behind them.
 
 ### Conventions
 - Every route lives under \`/api\` on the app's own origin (Next.js route handlers in \`app/api/**/route.ts\`). There is no version prefix.
@@ -157,7 +157,7 @@ export async function buildSpec(): Promise<Record<string, unknown>> {
 
   return {
     openapi: '3.0.0',
-    info: { title: 'Creative-tool API', description: DESCRIPTION, version: '1.0', contact: {} },
+    info: { title: 'Creative Flow API', description: DESCRIPTION, version: '1.0', contact: {} },
     servers: [],
     tags: orderedTags,
     paths: orderedPaths,

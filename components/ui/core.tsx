@@ -138,7 +138,8 @@ export function PageHeader({
           {description && <p className="mt-2 max-w-[680px] text-body text-ink-3">{description}</p>}
         </div>
       </div>
-      {actions && <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">{actions}</div>}
+      {/* Top-aligned: a disabled button with its reason under it stands level with the others. */}
+      {actions && <div className="flex w-full flex-wrap items-start gap-2 sm:w-auto">{actions}</div>}
     </header>
   );
 }

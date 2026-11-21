@@ -810,7 +810,7 @@ async function sweep(runId: string, dry: boolean, depth = 0): Promise<{ stage: S
       // arena. A review that failed stops above (the user approves); one gone stale starts again.
       if (s.agentFrameReview && !run.qcRounds?.arena && (!review || review.state === 'working')) {
         const { startAgentReview } = await import('../social/qcReview');
-        await setState(runId, rounds, { state: 'working', note: 'every frame passed the checks — the QC agent is reviewing the frames before the clips are made', spent: +spent.toFixed(2) }, run.name);
+        await setState(runId, rounds, { state: 'working', note: 'the frames passed the automatic checks — the QC agent is reviewing them and may redraw some (a redrawn frame can show a red check until it is looked at again) before the clips are made', spent: +spent.toFixed(2) }, run.name);
         await startAgentReview(runId, s.agentFrameGens, (id) => autoFixRun(id), 'frame');
         return { stage, plan: [], waiting: true };
       }
@@ -824,7 +824,7 @@ async function sweep(runId: string, dry: boolean, depth = 0): Promise<{ stage: S
       // arena, whose arms are compared without it; not when it already ran (or died).
       if (s.agentReview && !run.qcRounds?.arena && (!review || review.state === 'working')) {
         const { startAgentReview } = await import('../social/qcReview');
-        await setState(runId, rounds, { state: 'working', note: 'every shot passed the checks — the QC agent is reviewing the clips before export', spent: +spent.toFixed(2) }, run.name);
+        await setState(runId, rounds, { state: 'working', note: 'the shots passed the automatic checks — the QC agent is reviewing the clips and may remake some before export', spent: +spent.toFixed(2) }, run.name);
         await startAgentReview(runId, s.agentGens, (id) => autoFixRun(id));
         return { stage, plan: [], waiting: true };
       }

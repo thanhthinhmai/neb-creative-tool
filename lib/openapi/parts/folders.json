@@ -1,0 +1,498 @@
+{
+  "tags": [
+    {
+      "name": "Folders",
+      "description": "Library folders: named groups of videos per brand. A video (run) is filed in at most one folder (runs.folder_id); deleting a folder leaves its videos unfiled. The Videos list filters by folder with ?folder=<id> or ?folder=none."
+    }
+  ],
+  "paths": {
+    "/api/folders": {
+      "get": {
+        "summary": "List the brand's folders",
+        "description": "Every folder of the current brand, by name (case-insensitive), each with how many videos are filed in it and a cover (the first frame of its newest video that has one), plus how many of the brand's videos are in no folder. With no brand configured: { folders: [], unfiled: 0 }.",
+        "operationId": "Folders_list",
+        "tags": [
+          "Folders"
+        ],
+        "responses": {
+          "200": {
+            "description": "The folders.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderListResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Make a folder",
+        "description": "Creates a folder in the current brand, recorded as made by the signed-in user (folders.created_by).",
+        "operationId": "Folders_create",
+        "tags": [
+          "Folders"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "maxLength": 80,
+                    "description": "Folder name: spaces collapsed, trimmed, cut at 80 characters. Unique per brand, any case.",
+                    "example": "Spring sale"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Made.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderCreateResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No name, or no brand yet. Messages: \"Give the folder a name.\" / \"No brand yet.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A folder of that name (any case) already exists in the brand.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/folders/{id}": {
+      "patch": {
+        "summary": "Rename a folder",
+        "description": "The owner may rename any folder; a member only the folders they made (folders.created_by).",
+        "operationId": "Folders_rename",
+        "tags": [
+          "Folders"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Folder id (folders.id)",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "maxLength": 80,
+                    "description": "Folder name: spaces collapsed, trimmed, cut at 80 characters. Unique per brand, any case.",
+                    "example": "Spring sale"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Renamed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderRenameResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No name. Message: \"Give the folder a name.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member renaming a folder someone else made.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such folder in the current brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another folder of that name (any case) already exists in the brand.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete a folder",
+        "description": "Deletes the folder. Its videos are not touched: runs.folder_id is set to null by the foreign key (ON DELETE SET NULL). The owner may delete any folder; a member only the folders they made.",
+        "operationId": "Folders_delete",
+        "tags": [
+          "Folders"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Folder id (folders.id)",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member deleting a folder someone else made.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such folder in the current brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/videos/folder": {
+      "post": {
+        "summary": "File videos in a folder",
+        "description": "Sets runs.folder_id on the given videos of the current brand (ids of other brands, or not uuids, are skipped). folderId null takes them out of any folder. Anyone signed in may file videos; it changes nothing but the folder.",
+        "operationId": "Videos_file",
+        "tags": [
+          "Folders"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "ids"
+                ],
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "maxItems": 500,
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "description": "Run ids of the videos (at most 500 are read)."
+                  },
+                  "folderId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "nullable": true,
+                    "description": "The folder; null or left out = no folder."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Filed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideosFileResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No ids. Message: \"Pick a video first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No brand, or the folder is not in the current brand. Message: \"That folder is gone — reload the page.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "schemas": {
+    "FolderDto": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "createdBy",
+        "createdAt",
+        "count",
+        "cover"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "example": "Spring sale"
+        },
+        "createdBy": {
+          "type": "string",
+          "format": "uuid",
+          "nullable": true,
+          "description": "app_users.id of who made it."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "count": {
+          "type": "integer",
+          "description": "Videos filed in it.",
+          "example": 4
+        },
+        "cover": {
+          "type": "string",
+          "nullable": true,
+          "description": "First frame of its newest video that has one (a /generated/… URL)."
+        }
+      }
+    },
+    "FolderListResponseDto": {
+      "type": "object",
+      "required": [
+        "folders",
+        "unfiled"
+      ],
+      "properties": {
+        "folders": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/FolderDto"
+          }
+        },
+        "unfiled": {
+          "type": "integer",
+          "description": "The brand's videos in no folder.",
+          "example": 12
+        }
+      }
+    },
+    "FolderRefDto": {
+      "type": "object",
+      "required": [
+        "id",
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string"
+        }
+      }
+    },
+    "FolderCreateResponseDto": {
+      "type": "object",
+      "required": [
+        "folder"
+      ],
+      "properties": {
+        "folder": {
+          "$ref": "#/components/schemas/FolderRefDto"
+        }
+      }
+    },
+    "FolderRenameResponseDto": {
+      "type": "object",
+      "required": [
+        "ok",
+        "name"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "example": true
+        },
+        "name": {
+          "type": "string"
+        }
+      }
+    },
+    "VideosFileResponseDto": {
+      "type": "object",
+      "required": [
+        "ok",
+        "moved",
+        "folder"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "example": true
+        },
+        "moved": {
+          "type": "integer",
+          "description": "Videos whose folder was set.",
+          "example": 3
+        },
+        "folder": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/FolderRefDto"
+            }
+          ],
+          "nullable": true,
+          "description": "The folder, or null when taken out of any."
+        }
+      }
+    }
+  }
+}

@@ -443,10 +443,15 @@ export function RunProgress({ runId }: { runId: string }) {
                       {working ? <Spinner size={16} className="mt-0.5 text-accent" /> : <StepDot state={state} paused={paused} />}
                       <span className="min-w-0">
                         <span className="block text-body font-medium text-ink">
-                          {STAGE_LABEL[stage]}
+                          {social && stage === 'voiceover' ? 'Sound' : STAGE_LABEL[stage]}
                           {STAGE_MODEL[stage] && <span className="ml-2 text-caption font-normal text-ink-3">{STAGE_MODEL[stage]}</span>}
                         </span>
-                        <span className="block text-caption text-ink-3">{STAGE_HINT[stage]}</span>
+                        <span className="block text-caption text-ink-3">
+                          {/* A clone may keep the reference's own sound or your music: nothing is read aloud then. */}
+                          {social && stage === 'voiceover'
+                            ? "The sound the clone uses — new lines read by the AI voice, the reference's own sound or your music. Its timing sets the cuts."
+                            : STAGE_HINT[stage]}
+                        </span>
                         {working && FAN_OUT.includes(stage) && p?.submitted ? (
                           <span className="mt-1.5 block h-1 w-56 max-w-full overflow-hidden rounded-full bg-accent-line">
                             <span

@@ -44,6 +44,13 @@ export interface VideoCard {
   reviewOld: boolean;
   maker: string | null;
   canChange: boolean;
+  /** The library folder it is filed in (/folders); null = none. */
+  folderId: string | null;
+}
+
+export interface FolderChoice {
+  id: string;
+  name: string;
 }
 
 const ICON = {
@@ -152,7 +159,7 @@ async function shareLink(ids: string[]): Promise<string | null> {
   return url;
 }
 
-export function VideosGrid({ items }: { items: VideoCard[] }) {
+export function VideosGrid({ items, folders = [] }: { items: VideoCard[]; folders?: FolderChoice[] }) {
   const router = useRouter();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   // "Select" shows every checkbox (they otherwise appear on hover, or always on a phone).
@@ -172,6 +179,7 @@ export function VideosGrid({ items }: { items: VideoCard[] }) {
     };
   }, [idsKey]);
   const [busy, setBusy] = useState<string | null>(null);
+  const [moving, setMoving] = useState<string[] | null>(null);
 
   function toggle(id: string, on: boolean) {
     setSelected((cur) => {
@@ -258,13 +266,16 @@ export function VideosGrid({ items }: { items: VideoCard[] }) {
               <Button size="sm" disabled={Boolean(busy)} onClick={() => void shareLink([...selected]).then(() => router.refresh())}>
                 Share for review
               </Button>
+              <Button size="sm" disabled={Boolean(busy)} onClick={() => setMoving([...selected])}>
+                Move to folder
+              </Button>
               <Button size="sm" variant="danger" disabled={Boolean(busy)} onClick={() => void deleteSelected()}>
                 {busy === 'delete' ? 'Deleting…' : `Delete ${selected.size}`}
               </Button>
             </span>
           </>
         ) : (
-          <Button size="sm" variant="ghost" onClick={() => setSelecting((s) => !s)} title="Tick videos to download, share or delete several at once">
+          <Button size="sm" variant="ghost" onClick={() => setSelecting((s) => !s)} title="Tick videos to download, share, file or delete several at once">
             {selecting ? 'Done' : 'Select'}
           </Button>
         )}
@@ -272,9 +283,29 @@ export function VideosGrid({ items }: { items: VideoCard[] }) {
 
       <div className="grid grid-cols-1 gap-4 min-[420px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
         {items.map((v) => (
-          <Card key={v.id} v={v} ab={ab[v.id] ?? null} selected={selected.has(v.id)} anySelected={selected.size > 0 || selecting} onToggle={toggle} />
+          <Card
+            key={v.id}
+            v={v}
+            ab={ab[v.id] ?? null}
+            folderName={folders.find((f) => f.id === v.folderId)?.name ?? null}
+            selected={selected.has(v.id)}
+            anySelected={selected.size > 0 || selecting}
+            onToggle={toggle}
+            onMove={() => setMoving([v.id])}
+          />
         ))}
       </div>
+      {moving && (
+        <MoveDialog
+          ids={moving}
+          current={moving.length === 1 ? (items.find((v) => v.id === moving[0])?.folderId ?? null) : undefined}
+          folders={folders}
+          onClose={(done) => {
+            setMoving(null);
+            if (done) setSelected(new Set());
+          }}
+        />
+      )}
     </>
   );
 }
@@ -282,15 +313,19 @@ export function VideosGrid({ items }: { items: VideoCard[] }) {
 function Card({
   v,
   ab,
+  folderName,
   selected,
   anySelected,
   onToggle,
+  onMove,
 }: {
   v: VideoCard;
   ab: { label: string; count: number } | null;
+  folderName: string | null;
   selected: boolean;
   anySelected: boolean;
   onToggle: (id: string, on: boolean) => void;
+  onMove: () => void;
 }) {
   const router = useRouter();
   const [renaming, setRenaming] = useState(false);
@@ -388,6 +423,11 @@ function Card({
         {v.seconds ? ` · ${v.seconds.toFixed(0)}s` : ''}
         {v.maker ? ` · by ${v.maker}` : ''}
       </p>
+      {folderName && (
+        <Link href={`/videos?folder=${v.folderId}`} className="truncate text-[12.5px] text-ink-3 hover:text-ink hover:underline" title={`In the folder ${folderName}`}>
+          ▸ {folderName}
+        </Link>
+      )}
       <div className="mt-auto flex items-center gap-1.5 pt-2">
         <Button size="sm" variant="secondary" href={v.editId ? home : v.ready ? `/editor/${v.id}` : `/runs/${v.id}`} className="min-w-0 flex-1">
           {v.editId ? 'Open in Edit video' : v.ready ? 'Open editor' : 'Open'}
@@ -439,6 +479,7 @@ function Card({
             v.ready ? { label: v.shared ? 'Copy review link' : 'Share for review', onSelect: () => void shareLink([v.id]).then(() => router.refresh()) } : null,
             v.shared ? { label: 'Stop sharing', onSelect: () => void unshare() } : null,
             'divider',
+            { label: v.folderId ? 'Move to another folder' : 'Move to folder', onSelect: onMove },
             { label: 'Rename', onSelect: () => setRenaming(true), disabled: !v.canChange },
             { label: 'Delete', danger: true, onSelect: () => void remove(), disabled: !v.canChange },
           ]}
@@ -496,6 +537,92 @@ function RenameDialog({ v, onClose }: { v: VideoCard; onClose: () => void }) {
       <Field label="Name" hint="Used in the library, downloads and review links.">
         <Input data-autofocus value={name} onChange={(e) => setName(e.target.value)} maxLength={140} onKeyDown={(e) => e.key === 'Enter' && void save()} />
       </Field>
+    </Modal>
+  );
+}
+
+/** File videos in a folder (or take them out of any), making a new folder on the way if asked. */
+function MoveDialog({ ids, current, folders, onClose }: { ids: string[]; current?: string | null; folders: FolderChoice[]; onClose: (done: boolean) => void }) {
+  const router = useRouter();
+  // '' = no folder; 'new' = a folder made here.
+  const [pick, setPick] = useState<string>(current ?? (folders[0]?.id || 'new'));
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const n = ids.length;
+  async function save() {
+    setBusy(true);
+    let folderId: string | null = pick || null;
+    if (pick === 'new') {
+      const res = await fetch('/api/folders', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }) }).catch(() => null);
+      const j = res ? await res.json().catch(() => ({})) : {};
+      if (!res?.ok) {
+        setBusy(false);
+        return toast.error(j.error ?? 'Could not make the folder.');
+      }
+      folderId = j.folder.id;
+    }
+    const res = await fetch('/api/videos/folder', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids, folderId }) }).catch(
+      () => null,
+    );
+    const j = res ? await res.json().catch(() => ({})) : {};
+    setBusy(false);
+    if (!res?.ok) return toast.error(j.error ?? 'Could not move.');
+    const what = n > 1 ? `${n} videos` : 'The video';
+    toast(j.folder ? `${what} filed in ${j.folder.name}.` : `${what} taken out of the folder.`, {
+      tone: 'success',
+      action: j.folder ? { label: 'Open folder', onClick: () => router.push(`/videos?folder=${j.folder.id}`) } : undefined,
+    });
+    onClose(true);
+    router.refresh();
+  }
+  const same = pick !== 'new' && current !== undefined && (pick || null) === current;
+  return (
+    <Modal
+      open
+      onClose={() => onClose(false)}
+      title={n > 1 ? `Move ${n} videos to a folder` : 'Move to folder'}
+      footer={
+        <>
+          <Button variant="ghost" onClick={() => onClose(false)}>
+            Cancel
+          </Button>
+          <Button variant="primary" disabled={busy || same || (pick === 'new' && !name.trim())} onClick={() => void save()}>
+            {busy ? 'Moving…' : pick === 'new' ? 'Make folder and move' : pick ? 'Move' : 'Take out of folder'}
+          </Button>
+        </>
+      }
+    >
+      <div className="flex max-h-[50vh] flex-col gap-1 overflow-y-auto" role="radiogroup" aria-label="Folder">
+        {folders.map((f) => (
+          <label key={f.id} className="flex cursor-pointer items-center gap-2.5 rounded-control px-2 py-2 text-[14px] hover:bg-subtle">
+            <input type="radio" name="folder" checked={pick === f.id} onChange={() => setPick(f.id)} className="accent-[var(--color-accent)]" />
+            <span className="min-w-0 flex-1 truncate">{f.name}</span>
+            {current === f.id && <span className="text-caption text-ink-3">now here</span>}
+          </label>
+        ))}
+        <label className="flex cursor-pointer items-center gap-2.5 rounded-control px-2 py-2 text-[14px] hover:bg-subtle">
+          <input type="radio" name="folder" checked={pick === 'new'} onChange={() => setPick('new')} className="accent-[var(--color-accent)]" />
+          <span>New folder…</span>
+        </label>
+        {pick === 'new' && (
+          <div className="px-2 pb-2 pl-8">
+            <Input
+              data-autofocus
+              value={name}
+              placeholder="Folder name"
+              onChange={(e) => setName(e.target.value)}
+              maxLength={80}
+              onKeyDown={(e) => e.key === 'Enter' && name.trim() && void save()}
+            />
+          </div>
+        )}
+        {current !== null && (
+          <label className="flex cursor-pointer items-center gap-2.5 rounded-control px-2 py-2 text-[14px] text-ink-2 hover:bg-subtle">
+            <input type="radio" name="folder" checked={pick === ''} onChange={() => setPick('')} className="accent-[var(--color-accent)]" />
+            <span>No folder (take out)</span>
+          </label>
+        )}
+      </div>
     </Modal>
   );
 }

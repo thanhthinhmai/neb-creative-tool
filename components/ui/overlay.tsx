@@ -294,7 +294,16 @@ export function Menu({
 }) {
   const [open, setOpen] = useState(false);
   const [focus, setFocus] = useState(-1);
+  // Opened above on its own when it would run past the bottom of the window: a menu hanging
+  // below the page made the page longer, and the sidebar's background ended short of it.
+  // Measured as it mounts (before it is painted) and moved by its style: no second render.
   const box = useRef<HTMLDivElement>(null);
+  const place = (el: HTMLDivElement | null) => {
+    if (!el || up) return;
+    const at = box.current?.getBoundingClientRect();
+    const h = el.offsetHeight;
+    if (at && at.bottom + h + 12 > window.innerHeight && at.top - h - 12 > 0) Object.assign(el.style, { top: 'auto', bottom: '100%', marginTop: '0', marginBottom: '0.5rem' });
+  };
   // A divider only between items: none first, last, or twice in a row.
   const list: (MenuItem | 'divider')[] = [];
   for (const it of items.filter(Boolean) as (MenuItem | 'divider')[]) {
@@ -362,6 +371,7 @@ export function Menu({
       )}
       {open && (
         <div
+          ref={place}
           role="menu"
           className={cx(
             'absolute z-40 min-w-48 animate-pop-in rounded-xl border border-line bg-surface p-1.5 shadow-pop',

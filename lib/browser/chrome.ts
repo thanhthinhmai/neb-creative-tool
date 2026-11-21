@@ -329,8 +329,12 @@ export async function closeHungTabs(account: BrowserAccount): Promise<number> {
  */
 const OFFSCREEN = { left: -25000, top: -25000, width: 1280, height: 900 };
 
-/** Every window of this Chrome off the screen (hide) or back in the middle of it (show). */
-export async function placeWindows(browser: Browser, where: 'hide' | 'show'): Promise<void> {
+/**
+ * Every window of this Chrome off the screen (hide) or back in the middle of it (show).
+ * `reveal`: only the windows kept off the screen come back (a window the person placed or
+ * minimized on the screen is left where it is) — an account that is not signed in.
+ */
+export async function placeWindows(browser: Browser, where: 'hide' | 'show' | 'reveal'): Promise<void> {
   const cdp = await browser.newBrowserCDPSession();
   try {
     const { targetInfos } = (await cdp.send('Target.getTargets')) as { targetInfos: { targetId: string; type: string }[] };
@@ -345,6 +349,7 @@ export async function placeWindows(browser: Browser, where: 'hide' | 'show'): Pr
       // Hiding never restores a minimized (or maximized / fullscreen) window: restoring can take
       // the keyboard focus from what the person is doing. Only a window shown on the screen moves.
       if (where === 'hide' && bounds.windowState !== 'normal') continue;
+      if (where === 'reveal' && !(bounds.left === OFFSCREEN.left && bounds.top === OFFSCREEN.top)) continue;
       // Position and size only apply to a "normal" window.
       if (bounds.windowState !== 'normal') await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
       await cdp.send('Browser.setWindowBounds', { windowId, bounds: where === 'hide' ? OFFSCREEN : { left: 80, top: 40, width: 1280, height: 900 } });
@@ -355,13 +360,37 @@ export async function placeWindows(browser: Browser, where: 'hide' | 'show'): Pr
 }
 
 /**
+ * Is this account signed in, by its last check? Only then are its windows kept off the
+ * screen: a window that still needs a sign-in must stay where the person can see and
+ * click it (the owner's call, 2026-11-21). Never checked counts as not signed in.
+ */
+async function hideable(account: BrowserAccount): Promise<boolean> {
+  const { knownSignedIn } = await import('./known'); // known.ts imports this file
+  return (await knownSignedIn(account).catch(() => null)) === true;
+}
+
+/**
+ * Bring this account's windows back on the screen when it turns out not to be signed in
+ * (a job or a check found it signed out): the person has to sign in there. Never throws.
+ */
+export async function revealWindows(account: BrowserAccount): Promise<void> {
+  if (!(await chromeIsUp(account).catch(() => false))) return;
+  const browser = await chromium.connectOverCDP(debugUrl(account), { timeout: 10_000 }).catch(() => null);
+  if (!browser) return;
+  await placeWindows(browser, 'reveal').catch(() => {});
+  await browser.close().catch(() => {});
+}
+
+/**
  * Attach to this account's Chrome (starting it if needed); its windows are kept off the
- * screen (placeWindows) unless `show` (the sign-in window, connectAccount).
+ * screen (placeWindows) when the account is signed in, unless `show` (the sign-in window,
+ * connectAccount). Not signed in, a window kept off the screen comes back on it.
  * Close with `browser.close()` only detaches.
  */
 export async function attach(account: BrowserAccount, opts?: { show?: boolean }): Promise<{ browser: Browser; context: BrowserContext }> {
+  const hide = !opts?.show && (await hideable(account));
   // Inside exclusive() the window is ours: a Chrome on the wrong proxy is restarted.
-  await openChrome(account, undefined, { restart: holding.has(account), minimized: !opts?.show });
+  await openChrome(account, undefined, { restart: holding.has(account), minimized: hide });
   const browser = await chromium.connectOverCDP(debugUrl(account), { timeout: 30_000 }).catch(async (err) => {
     // A frozen tab blocks the connect: close it and try once more.
     if (!/Timeout/i.test(String(err)) || !(await closeHungTabs(account).catch(() => 0))) throw err;
@@ -369,7 +398,8 @@ export async function attach(account: BrowserAccount, opts?: { show?: boolean })
   });
   const context = browser.contexts()[0];
   if (!context) throw new Error(`Chrome for ${accountInfo(account).name} has no window open.`);
-  if (!opts?.show) await placeWindows(browser, 'hide').catch(() => {});
+  if (hide) await placeWindows(browser, 'hide').catch(() => {});
+  else if (!opts?.show) await placeWindows(browser, 'reveal').catch(() => {});
   return { browser, context };
 }
 

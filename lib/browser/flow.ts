@@ -3,7 +3,7 @@ import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { Locator, Page } from 'playwright-core';
-import { accountInfo, attach, backgroundTab, BrowserBusy, busyHere, closeChromeNow, exclusive, profileDir, shared, slotsHere, type BrowserAccount } from './chrome';
+import { accountInfo, attach, backgroundTab, BrowserBusy, busyHere, closeChromeNow, exclusive, profileDir, revealWindows, shared, slotsHere, type BrowserAccount } from './chrome';
 import { clearFlags, knownAccounts, knownAllSync, rememberAccount, rememberBlocked, rememberCredits, rememberFlag, rememberVideoLengths } from './known';
 import { AllAccountsResting, blockedReason, WAIT_FOR_PACE_MS, WAIT_FOR_REST_MS, clearNeedsLogin, health, restNow, markNeedsLogin, noteFailure, noteStart, noteSuccess, orderOrWait } from '../accounts/health';
 
@@ -968,6 +968,8 @@ async function runOn<T>(account: BrowserAccount, signal: AbortSignal | undefined
         if (message.startsWith(FLOW_NOT_SIGNED_IN)) {
           await rememberAccount(account, false, null).catch(() => {});
           markNeedsLogin(id, `${accountInfo(account).name} is not signed in.`);
+          // Signed out: its window comes back on the screen for the sign-in.
+          await revealWindows(account);
         }
         if (/Start button is disabled/.test(message)) {
           const credits = await noteCredits(page, account, true).catch(() => null);

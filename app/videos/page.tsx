@@ -1,4 +1,4 @@
-import { and, desc, eq, ilike, isNull, or } from 'drizzle-orm';
+import { and, count, desc, eq, ilike, isNull, or } from 'drizzle-orm';
 import { db, describeDbError } from '@/lib/db';
 import { currentBrand } from '@/lib/db/brand';
 import { socialProjects } from '@/lib/db/schema';
@@ -6,6 +6,7 @@ import { currentUser } from '@/lib/auth/server';
 import { listVideos, PAGE_SIZE, RESTING, type Kind, type Range, type Sort, type StatusGroup } from '@/lib/library/videos';
 import { makerNames, mayChange } from '@/lib/library/creator';
 import { templateBlockers } from '@/lib/social/templateCheck';
+import { listFolders, type FolderRow } from '@/lib/library/folders';
 import { DraftsList } from '@/components/videos/DraftsList';
 import { VideosGrid, type VideoCard } from '@/components/videos/VideosGrid';
 import { VideosFilters } from '@/components/videos/VideosFilters';
@@ -39,7 +40,7 @@ const STATUS: Record<string, { label: string; tone: VideoCard['statusTone'] }> =
 };
 const WORKING = { label: 'Working', tone: 'accent' as const };
 
-type Params = { kind?: string; q?: string; status?: string; range?: string; sort?: string; page?: string; mine?: string };
+type Params = { kind?: string; q?: string; status?: string; range?: string; sort?: string; page?: string; mine?: string; folder?: string };
 
 const pick = <T extends string>(v: string | undefined, list: readonly T[], fallback: T): T => (list.includes(v as T) ? (v as T) : fallback);
 
@@ -54,18 +55,24 @@ export default async function VideosPage({ searchParams }: { searchParams: Promi
 
   const user = await currentUser();
   const mine = sp.mine === '1' && user ? user.id : null;
+  // A folder (from /folders): its id, or "none" for the videos in no folder.
+  const folder = sp.folder === 'none' || /^[0-9a-f-]{36}$/i.test(sp.folder ?? '') ? sp.folder! : null;
+  let folderList: FolderRow[] = [];
 
   let data: Awaited<ReturnType<typeof listVideos>> | null = null;
   let drafts: { id: string; name: string; status: string; adKind: Kind; createdAt: Date; productName: string; createdBy: string | null }[] = [];
+  // Drafts per kind (listed above the videos), so a tab with only drafts does not read 0.
+  const draftCounts: Record<string, number> = {};
   let names = new Map<string, string>();
   let blocked = new Map<string, string | null>();
   let dbError: string | null = null;
   try {
     const brand = await currentBrand();
     if (brand) {
-      data = await listVideos({ brandId: brand.id, kind, q, status, range, sort, page: pageNo, mine });
-      // Drafts only on the first page of the plain view (they are not videos yet); Edit video has none.
-      if (pageNo === 1 && kind !== 'edit' && (status === 'all' || status === 'working')) {
+      data = await listVideos({ brandId: brand.id, kind, q, status, range, sort, page: pageNo, mine, folder });
+      folderList = await listFolders(brand.id);
+      // Drafts only on the first page of the plain view (they are not videos yet, nor in folders); Edit video has none.
+      if (pageNo === 1 && !folder && kind !== 'edit' && (status === 'all' || status === 'working')) {
         const like = q ? `%${q}%` : null;
         drafts = await db
           .select({
@@ -90,6 +97,25 @@ export default async function VideosPage({ searchParams }: { searchParams: Promi
           .orderBy(desc(socialProjects.createdAt))
           .limit(30);
       }
+      if (!folder && (status === 'all' || status === 'working')) {
+        const like = q ? `%${q}%` : null;
+        const perKind = await db
+          .select({ kind: socialProjects.adKind, n: count() })
+          .from(socialProjects)
+          .where(
+            and(
+              eq(socialProjects.brandId, brand.id),
+              isNull(socialProjects.runId),
+              like ? or(ilike(socialProjects.name, like), ilike(socialProjects.productName, like)) : undefined,
+              mine ? eq(socialProjects.createdBy, mine) : undefined,
+            ),
+          )
+          .groupBy(socialProjects.adKind);
+        for (const r of perKind) {
+          draftCounts[r.kind] = (draftCounts[r.kind] ?? 0) + Number(r.n);
+          draftCounts.all = (draftCounts.all ?? 0) + Number(r.n);
+        }
+      }
       names = await makerNames([...data.rows.map((r) => r.createdBy), ...drafts.map((d) => d.createdBy)]);
       // "Save as template" is offered only where the save would not be refused.
       blocked = await templateBlockers(
@@ -103,7 +129,7 @@ export default async function VideosPage({ searchParams }: { searchParams: Promi
 
   const query = (patch: Partial<Params>) => {
     const next = new URLSearchParams();
-    const all = { kind, q, status, range, sort, page: String(pageNo), mine: sp.mine, ...patch };
+    const all = { kind, q, status, range, sort, page: String(pageNo), mine: sp.mine, folder: folder ?? undefined, ...patch };
     for (const [k, v] of Object.entries(all)) {
       if (
         !v ||
@@ -151,16 +177,25 @@ export default async function VideosPage({ searchParams }: { searchParams: Promi
       reviewOld: Boolean(r.review && r.exportedAt && new Date(r.review.at) < r.exportedAt),
       maker: r.createdBy ? (names.get(r.createdBy) ?? null) : null,
       canChange: mayChange(user, r.createdBy),
+      folderId: r.folderId,
     };
   });
+  const inFolder = folder === 'none' ? { name: 'Not in a folder' } : folder ? folderList.find((f) => f.id === folder) : null;
 
   return (
     <PageShell width="wide">
       <AutoRefresh active={working} />
       <PageHeader
-        eyebrow="Library"
-        title="Videos"
-        description="Every video ad you have made — search, filter, download, share for review, or make one again for another product."
+        eyebrow={inFolder ? 'Library · Folders' : 'Library'}
+        title={inFolder ? inFolder.name : 'Videos'}
+        back={inFolder ? { href: '/folders', label: 'All folders' } : undefined}
+        description={
+          folder === 'none'
+            ? 'The videos not filed in any folder. File one from its ⋯ menu, or tick several and use Move to folder.'
+            : inFolder
+            ? 'The videos filed in this folder. Move a video in or out from its ⋯ menu, or tick several and use Move to folder.'
+            : 'Every video ad you have made — search, filter, download, share for review, or make one again for another product.'
+        }
         actions={
           <Button href="/create" variant="primary">
             ✦ New video ad
@@ -177,7 +212,7 @@ export default async function VideosPage({ searchParams }: { searchParams: Promi
       <PageTabs
         className="mb-4"
         value={kind}
-        tabs={KINDS.map((t) => ({ id: t.id, label: t.label, count: data?.counts[t.id] ?? 0, href: query({ kind: t.id, page: '1' }) }))}
+        tabs={KINDS.map((t) => ({ id: t.id, label: t.label, count: (data?.counts[t.id] ?? 0) + (draftCounts[t.id] ?? 0), href: query({ kind: t.id, page: '1' }) }))}
       />
       <VideosFilters q={q} status={status} range={range} sort={sort} mine={Boolean(mine)} />
 
@@ -198,10 +233,12 @@ export default async function VideosPage({ searchParams }: { searchParams: Promi
 
       {cards.length === 0 ? (
         <Empty
-          title={filtered ? 'No video matches' : 'No videos here yet'}
+          title={filtered ? 'No video matches' : folder ? 'This folder is empty' : 'No videos here yet'}
           action={
             filtered ? (
               <Button href={query({ q: '', status: 'all', range: 'all', mine: undefined, page: '1' })}>Clear the filters</Button>
+            ) : folder ? (
+              <Button href="/videos">Go to all videos</Button>
             ) : (
               <Button href="/create" variant="primary">
                 Make your first video
@@ -209,10 +246,14 @@ export default async function VideosPage({ searchParams }: { searchParams: Promi
             )
           }
         >
-          {filtered ? 'Try another word, or clear the filters.' : 'Start from a proven reference video — the creator walks you through it.'}
+          {filtered
+            ? 'Try another word, or clear the filters.'
+            : folder
+              ? 'No video is filed here yet. On Videos, open a video’s ⋯ menu (or tick several) and choose Move to folder.'
+              : 'Start from a proven reference video — the creator walks you through it.'}
         </Empty>
       ) : (
-        <VideosGrid items={cards} />
+        <VideosGrid items={cards} folders={folderList.map((f) => ({ id: f.id, name: f.name }))} />
       )}
 
       {data && data.pages > 1 && (

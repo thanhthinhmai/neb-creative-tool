@@ -231,7 +231,11 @@ export async function accountStatus(service: BrowserAccount): Promise<AccountSta
         await rememberAccount(service, found.signedIn, found.email).catch(() => {});
         // Health (lib/accounts/health.ts): a signed-out window is left out of jobs until it is signed in.
         if (found.signedIn) clearNeedsLogin(`browser:${service}`);
-        else markNeedsLogin(`browser:${service}`, `${info.name} is not signed in.`);
+        else {
+          markNeedsLogin(`browser:${service}`, `${info.name} is not signed in.`);
+          // Not signed in: its window must be where the person can sign in (not off the screen).
+          await placeWindows(browser, 'reveal').catch(() => {});
+        }
         if (credits) await rememberCredits(service, credits).catch(() => {});
         const known = await knownAccount(service);
         return {

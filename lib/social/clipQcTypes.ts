@@ -98,7 +98,7 @@ export const FRAME_QC_LABEL: Record<FrameQcKind, string> = {
   proportions: 'Product proportions or drape wrong',
   wrong_side: 'Wrong side of the product',
   design_wrong: 'Design detail wrong (name, number, patch, trim, logo)',
-  material_wrong: 'Lettering made wrong (stitched vs printed)',
+  material_wrong: 'Material, colour or finish wrong (e.g. stitched vs printed)',
   hands_or_set: 'Hands, set or light unlike the reference',
   added_text: 'Added text or logo',
   not_photographic: 'Looks illustrated, not a photo',
