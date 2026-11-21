@@ -1,5 +1,5 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { imageDifference, UNCHANGED_BELOW } from './sameImage';
+import { imageDifference, stillTheReference, UNCHANGED_BELOW } from './sameImage';
 import os from 'node:os';
 import path from 'node:path';
 import type { ImageProvider } from '../providers';
@@ -352,6 +352,9 @@ export async function drawReplicaFrames(args: {
       const url = await draw(scene, instruction);
       const diff = await imageDifference(scene, url);
       if (diff == null || diff >= UNCHANGED_BELOW) return url;
+      // A close edit reads as low as a handed-back copy (sameImage.ts): look before refusing it.
+      const still = await stillTheReference({ sceneUrl: scene, url, photos });
+      if (still === false) return url;
       console.warn(`[replica] the image model returned the reference frame unchanged (difference ${diff.toFixed(1)})${attempt < 2 ? ': drawing again' : ''}`);
       if (attempt >= 2) throw new Error('The image model returned the reference frame unchanged (our product was never drawn in). Redraw again, or change the picture text.');
     }

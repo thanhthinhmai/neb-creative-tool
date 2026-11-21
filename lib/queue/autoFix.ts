@@ -187,7 +187,11 @@ const frameRed = (qc: FrameQc | null | undefined, strict: boolean) => (qc ? redI
 function frameFaults(segs: Seg[], strict: boolean): Fault[] {
   const out: Fault[] = [];
   for (const seg of segs) {
-    if (seg.state === 'needs_review' && (seg.qualityFlags ?? []).includes('frame_failed')) {
+    // Any shot left needing review at the frame stage is a fault: the first draw failed
+    // ('frame_failed'), or a redraw did ('generation_failed' — the image model handed the
+    // reference frame back unchanged, 2026-11-21). Only the first was counted before, so a
+    // failed redraw was neither red nor unchecked and the sweep said "every frame passed".
+    if (seg.state === 'needs_review') {
       out.push({ seg, stage: 'frame', signal: REFUSED.test(seg.error ?? '') ? 'refused' : 'failed', reason: seg.error ?? 'the frame failed' });
       continue;
     }
@@ -576,6 +580,9 @@ async function setState(runId: string, prev: QcRounds | null, next: Omit<AutoFix
   const before = prev?.autoFix;
   await saveRounds(runId, { autoFix: { ...next, at: new Date().toISOString() } });
   const changed = before?.state !== next.state || (next.state === 'stopped' && before?.note !== next.note);
+  // The auto-fix let go of the run (stopped on a shot out of tries, the QC agent could not look…):
+  // Approve can be pressed now, so a run with Auto approve is approved here.
+  if (next.state !== 'working') await approveWhenAllowed(runId);
   if (!changed) return;
   if (next.state === 'stopped') {
     await notifyEvent({ at: Date.now(), account: `run:${runId}`, kind: 'qc-stopped', text: `“${runName}” auto-fix stopped: ${next.note ?? ''} /runs/${runId}` }).catch(() => {});
@@ -692,7 +699,10 @@ async function deliver(runId: string, segs: Seg[], rounds: QcRounds | null, spen
 async function sweep(runId: string, dry: boolean, depth = 0): Promise<{ stage: Stage | null; plan: AutoFixPlan[]; waiting: boolean }> {
   const s = readAutoFixSettings();
   const none = { stage: null, plan: [], waiting: false };
-  if (!s.enabled && !dry) return none;
+  if (!s.enabled && !dry) {
+    await approveWhenAllowed(runId);
+    return none;
+  }
   const loaded = await loadRun(runId);
   const run = loaded.run;
   let segs = loaded.segs;
@@ -700,8 +710,12 @@ async function sweep(runId: string, dry: boolean, depth = 0): Promise<{ stage: S
   // A QC arena's shared start stays as drawn: it is copied, never fixed. Every arm runs the auto-fix.
   if (run.qcRounds?.arena?.arm === 'base' || run.qcRounds?.arena?.autoFix === false) return none;
   const stage: Stage | null = run.status === 'awaiting_frame_review' ? 'frame' : run.status === 'ready' ? 'clip' : null;
+  if (stage === 'frame' && !s.frames && !dry) await approveWhenAllowed(runId);
   if (!stage || (stage === 'frame' && !s.frames) || (stage === 'clip' && !s.clips)) return { ...none, stage };
   const autopilot = s.autopilot && !dry;
+  // The frame stage of the autopilot, also for a run that asks for it alone (an import row's
+  // "Auto approve": frames approved once they pass, the clips made; export stays the user's).
+  const framePilot = (s.autopilot || Boolean(run.qcRounds?.autoApprove)) && !dry;
 
   const runJobs = await db.select().from(jobs).where(and(eq(jobs.runId, runId), inArray(jobs.kind, ['regenerate_segment', 'render_export'])));
   const segJobs = runJobs.filter((j) => j.kind === 'regenerate_segment');
@@ -716,14 +730,14 @@ async function sweep(runId: string, dry: boolean, depth = 0): Promise<{ stage: S
   const review = stage === 'frame' ? rounds?.agentFrameReview : rounds?.agentReview;
   if (review?.state === 'working' && Date.now() - new Date(review.startedAt).getTime() < 3 * 3_600_000) return { stage, plan: [], waiting: true };
   // It finished the frames: its judgment stands (it saw what the checks flagged) — make the clips.
-  if (autopilot && stage === 'frame' && review?.state === 'done') {
+  if (framePilot && stage === 'frame' && review?.state === 'done') {
     await setState(runId, rounds, { state: 'working', note: `the QC agent reviewed the frames — making the clips${review.note ? ` (${review.note.slice(0, 300)})` : ''}`, spent: +segJobs.filter((j) => autoOf(j)).reduce((n, j) => n + charged(j), 0).toFixed(2) }, run.name);
     await db.update(runs).set({ status: 'approved', updatedAt: new Date() }).where(and(eq(runs.id, runId), eq(runs.status, 'awaiting_frame_review')));
     return { stage, plan: [], waiting: false };
   }
   // It could not review the frames (no Claude, sign-in gone, errors): the clips are the money,
   // so nobody pays for them unseen. The run waits at frame review for the user's Approve.
-  if (autopilot && stage === 'frame' && review?.state === 'failed' && s.agentFrameReview && !run.qcRounds?.arena) {
+  if (framePilot && stage === 'frame' && review?.state === 'failed' && s.agentFrameReview && !run.qcRounds?.arena) {
     const spentSoFar = +segJobs.filter((j) => autoOf(j)).reduce((n, j) => n + charged(j), 0).toFixed(2);
     if (!dry) await setState(runId, rounds, { state: 'stopped', note: `no clip is made until you approve the frames: ${(review.note ?? 'the QC agent could not review them').replace(/^the QC agent stopped without finishing/, 'the QC agent could not review them').slice(0, 400)}`, spent: spentSoFar }, run.name);
     return { stage, plan: [], waiting: false };
@@ -805,7 +819,7 @@ async function sweep(runId: string, dry: boolean, depth = 0): Promise<{ stage: S
 
   if (!faults.length) {
     if (dry) return { stage, plan: [], waiting: false };
-    if (autopilot && stage === 'frame') {
+    if (framePilot && stage === 'frame') {
       // Before any clip is paid for, once: the QC agent's look at the frames. Not in a QC
       // arena. A review that failed stops above (the user approves); one gone stale starts again.
       if (s.agentFrameReview && !run.qcRounds?.arena && (!review || review.state === 'working')) {
@@ -948,4 +962,37 @@ async function sweep(runId: string, dry: boolean, depth = 0): Promise<{ stage: S
   if (queued) await setState(runId, rounds, { state: 'working', note: stopped.length ? stopped.join(' · ') : null, spent: +spent.toFixed(2) }, run.name);
   else await setState(runId, rounds, { state: 'stopped', note: stopped.join(' · '), spent: +spent.toFixed(2) }, run.name);
   return { stage, plan, waiting: false };
+}
+
+/**
+ * "Auto approve" (an import row's flag, runs.qc_rounds.autoApprove): Approve is pressed for the
+ * user as soon as it could be pressed — every frame drawn, none being drawn, and the auto-fix /
+ * QC agent not at work (finished, stopped, or turned off). Also when a frame still has a red
+ * check: the owner's call (2026-11-21), "when it can go on to the videos, press the button".
+ * The automatic checks and fixes still run first; the frame-stage autopilot path (frames all
+ * green → the QC agent's look → approve) is taken before this when nothing is red.
+ */
+async function approveWhenAllowed(runId: string): Promise<void> {
+  const { run, segs } = await loadRun(runId);
+  if (!run || run.status !== 'awaiting_frame_review' || !run.qcRounds?.autoApprove) return;
+  const fix = run.qcRounds.autoFix;
+  if (fix?.state === 'working' && Date.now() - new Date(fix.at).getTime() < 30 * 60_000) return;
+  const review = run.qcRounds.agentFrameReview;
+  if (review?.state === 'working' && Date.now() - new Date(review.startedAt).getTime() < 3 * 3_600_000) return;
+  if (segs.some((g) => ['queued', 'frame_working', 'video_working'].includes(g.state))) return;
+  if (segs.some((g) => !g.frameUrl)) return;
+  const [moved] = await db
+    .update(runs)
+    .set({ status: 'approved', updatedAt: new Date() })
+    .where(and(eq(runs.id, runId), eq(runs.status, 'awaiting_frame_review')))
+    .returning({ id: runs.id });
+  if (!moved) return;
+  const red = segs.filter((g) => g.frameQc?.verdict === 'fail').map((g) => g.index + 1);
+  console.log(`[auto-fix] run ${runId}: auto approve — making the clips${red.length ? ` (shot ${red.join(', ')} still red)` : ''}`);
+  await notifyEvent({
+    at: Date.now(),
+    account: `run:${runId}`,
+    kind: 'qc-done',
+    text: `“${run.name}” approved on its own (Auto approve)${red.length ? ` with shot ${red.join(', ')} still flagged` : ''} — the clips are being made. /runs/${runId}`,
+  }).catch(() => {});
 }

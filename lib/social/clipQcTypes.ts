@@ -261,6 +261,12 @@ export interface AutoFixState {
 }
 
 export interface QcRounds {
+  /**
+   * An import row's "Auto approve": Approve is pressed for the user as soon as it could be — every
+   * frame drawn, nothing being redrawn, the auto-fix / QC agent done — even with a red frame
+   * left (lib/queue/autoFix.ts approveWhenAllowed). Frames all green go the autopilot's way.
+   */
+  autoApprove?: boolean;
   frames?: QcRound | null;
   clips?: QcRound | null;
   speed?: { key: string; verdict: 'pass' | 'fail'; shots: SpeedRow[]; checkedAt: string } | null;

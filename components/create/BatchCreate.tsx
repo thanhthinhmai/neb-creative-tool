@@ -144,6 +144,11 @@ export function BatchCreate() {
         title="One template, many products"
         description="Each product becomes its own video made from the template. They are prepared one after another and each stops at its frame review — nothing past the frames is made until you approve it."
         back={{ href: '/create', label: 'Video Ads' }}
+        actions={
+          <Button variant="secondary" href="/create/import">
+            Import a file of reference videos
+          </Button>
+        }
       />
 
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">

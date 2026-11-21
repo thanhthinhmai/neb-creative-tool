@@ -35,6 +35,16 @@ async function postHandler(_req: Request, ctx: { params: Promise<{ id: string }>
       { status: 409 },
     );
   }
+  // The auto-fix or the QC agent at work: it may queue a redraw a moment from now, and the clips
+  // would then be made from frames it is replacing. Its own approval (autopilot) does not come here.
+  // A "working" not touched for 30 minutes is a crashed one and does not block.
+  const fix = (run.qcRounds as { autoFix?: { state: string; at: string } | null } | null)?.autoFix;
+  if (fix?.state === 'working' && Date.now() - new Date(fix.at).getTime() < 30 * 60_000) {
+    return NextResponse.json(
+      { error: 'The auto-fix / QC agent is still checking and redrawing the frames. Approve once it is done.' },
+      { status: 409 },
+    );
+  }
 
   // A plan-only review (runs from before the checkpoint moved) has no frames
   // yet: approving it draws them and stops again, rather than going straight

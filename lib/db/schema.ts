@@ -741,7 +741,10 @@ export const videoBatches = pgTable(
       .notNull()
       .references(() => brands.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
-    templateId: uuid('template_id').notNull(),
+    /** The template every product is made from; null for an import (each row its own reference video). */
+    templateId: uuid('template_id'),
+    /** template: one template, many products (/create/batch); import: a file of reference videos + products (/create/import). */
+    kind: text('kind').$type<'template' | 'import'>().notNull().default('template'),
     /** [{ productName, link?, photos: [{url}], facts?, projectId?, status: queued|preparing|created|failed, error? }] */
     items: jsonb('items').$type<BatchItem[]>().notNull().default([]),
     options: jsonb('options').$type<Record<string, string | null>>().notNull().default({}),
@@ -763,6 +766,19 @@ export interface BatchItem {
   projectId?: string | null;
   status: 'queued' | 'preparing' | 'created' | 'failed';
   error?: string | null;
+  /** Import only: the reference video this row clones (a post link). */
+  videoLink?: string | null;
+  /** Import only: photo links to download (when no product link gives them). */
+  photoLinks?: string[];
+  /** Import only: social / ugc / vsl, the video's own name, and notes for the writer. */
+  adKind?: 'social' | 'ugc' | 'vsl' | null;
+  name?: string | null;
+  brief?: string | null;
+  /** Import only: this row's image / video model (catalog ids); null = the import's own. */
+  imageModel?: string | null;
+  videoModel?: string | null;
+  /** Import only: press Approve for the user as soon as it can be pressed (runs.qc_rounds.autoApprove); null = the import's own. */
+  autoApprove?: boolean | null;
 }
 
 /**

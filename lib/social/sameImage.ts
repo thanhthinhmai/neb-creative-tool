@@ -1,8 +1,11 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import type Anthropic from '@anthropic-ai/sdk';
+import { z } from 'zod';
 import { run as ffmpeg } from '../render/ffmpeg';
 import { localPath } from '../storage';
+import { imageBlock, isMock, qcModel, structured } from './analyze';
 
 /**
  * How different two pictures are, as the mean absolute difference of their
@@ -39,5 +42,49 @@ export async function imageDifference(aUrl: string, bUrl: string): Promise<numbe
   }
 }
 
-/** Below this the redraw is the reference frame handed back. */
+/**
+ * Below this the redraw MAY be the reference frame handed back — never proof of it.
+ * 2026-11-21: Nano Banana edits keep the scene so closely (only the garment
+ * changes) that correct redraws read 2.1–5.0 (a fade-to-black end frame 2.1, a
+ * black jersey swapped for a black jersey 4.9), while gpt-image's handed-back
+ * copies, re-rendered with noise, read 6–15. No pixel measure separates them, so
+ * a low reading is settled by looking (stillTheReference).
+ */
 export const UNCHANGED_BELOW = Number(process.env.SAME_IMAGE_BELOW ?? 10);
+
+const StillModel = z.object({
+  replaced: z.boolean().describe('true when the product in NEW is our product (the PRODUCT PHOTOS), false when it is still the reference product'),
+  why: z.string().describe('One short sentence: the lettering / colours / marks you compared.'),
+});
+
+const STILL_SYSTEM = `An image model was asked to redraw a REFERENCE photo with our product (shown in the PRODUCT PHOTOS) in place of the reference's product, keeping the scene. It sometimes hands the reference back instead, re-rendered almost unchanged.
+
+Decide one thing: is the product in NEW our product, or still the reference's product?
+- Compare the product itself: team name and script, numbers, player name, colours, patches, logos. Ignore the set, the light, the framing and any caption text.
+- A very dark frame (a fade to black) is normal: look closely at the faint lettering and shapes.
+- replaced = true when NEW shows our product's lettering/colours/marks (even if imperfect); false when it still shows the reference's.`;
+
+/**
+ * Whether a low-difference redraw really put our product in: Claude compares the
+ * product in the new frame against the reference and the product photos. Null when
+ * it cannot tell (checks off, mock, error) — the caller then keeps its old rule.
+ */
+export async function stillTheReference(args: { sceneUrl: string; url: string; photos: string[] }): Promise<boolean | null> {
+  if (isMock() || process.env.CLIP_QC === 'off') return null;
+  try {
+    const content: Anthropic.Beta.BetaContentBlockParam[] = [
+      { type: 'text', text: 'REFERENCE:' },
+      await imageBlock(args.sceneUrl),
+      { type: 'text', text: 'NEW:' },
+      await imageBlock(args.url),
+      { type: 'text', text: 'PRODUCT PHOTOS (our product):' },
+    ];
+    for (const p of args.photos.slice(0, 2)) content.push(await imageBlock(p));
+    const out = await structured<z.infer<typeof StillModel>>({ system: STILL_SYSTEM, content, format: StillModel, model: qcModel() });
+    console.log(`[replica] look at a low-difference redraw: ${out.replaced ? 'our product' : 'still the reference'} (${out.why})`);
+    return !out.replaced;
+  } catch (err) {
+    console.warn('[replica] could not look at the redraw:', err instanceof Error ? err.message : err);
+    return null;
+  }
+}

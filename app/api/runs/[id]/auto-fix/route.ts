@@ -15,7 +15,9 @@ import { and, eq } from 'drizzle-orm';
  *         the auto-fix off; the rounds it needs still run and are kept)
  *   GET   the whole-run rounds and the auto-fix state (runs.qc_rounds); each shot's
  *         fixes are in GET /api/runs/{id} → costs[segmentId].autoFix
- *   PATCH { segmentId, keep: boolean }  keep a shot as it is (the auto-fix skips it) or let it be fixed again. Free.
+ *   PATCH { segmentId, keep: boolean }  keep a shot as it is (the auto-fix skips it) or let it be fixed again. Free;
+ *         keeping one sweeps the run again (auto-fix on, at the frame review or after the clips), which may
+ *         approve the frames (autopilot / Auto approve) or queue fixes of other red shots.
  *   PATCH { segmentId, restoreMotion: true }  put back the motion text the motion plan rewrote. Free.
  *   POST  sweep the run now instead of waiting for its next job — e.g. right
  *         after turning the auto-fix on. Answers at once; the sweep (rounds,
@@ -66,5 +68,9 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   if (body?.keep === false) keep.delete(seg.id);
   else keep.add(seg.id);
   const qcRounds = await saveRounds(id, { keep: [...keep] });
+  // Keeping a shot is "good enough, go on": a sweep that stopped on it (tries used up) looks again,
+  // and with nothing else red it carries on — the autopilot or an import's Auto approve then
+  // approves the frames (it stood still before, the run waiting with nothing left to fix).
+  if (body?.keep !== false && readAutoFixSettings().enabled && ['awaiting_frame_review', 'ready'].includes(run.status)) void autoFixRun(id);
   return NextResponse.json({ ok: true, qcRounds });
 }

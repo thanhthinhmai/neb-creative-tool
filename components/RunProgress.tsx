@@ -19,7 +19,7 @@ import { ScriptVoicePanel } from './ScriptVoicePanel';
 import { SaveTemplateButton } from './templates/SaveTemplateButton';
 import { ExportsButton } from './editor/ExportsPanel';
 import { HookVariantsButton, VariantSwitch } from './social/HookVariants';
-import { Badge, Button, buttonClass, Card, Field, IconButton, Notice, PageHeader, SectionHeader, Spinner, Textarea, confirmDialog } from '@/components/ui';
+import { Badge, Button, buttonClass, Card, Field, IconButton, Notice, PageHeader, SectionHeader, Spinner, Textarea, confirmDialog, toast } from '@/components/ui';
 
 const STAGE_LABEL: Record<RunStage, string> = {
   voiceover: 'Voiceover',
@@ -46,6 +46,13 @@ const FAN_OUT: RunStage[] = ['images', 'videos'];
 const REVIEW = new Set(['awaiting_frame_review', 'awaiting_prompt_review']);
 const TERMINAL = new Set(['ready', 'failed', 'cancelled', ...REVIEW]);
 const BUSY = new Set(['queued', 'frame_working', 'video_working']);
+const REVIEW_STATES = new Set(['awaiting_frame_review', 'awaiting_prompt_review']);
+/** The auto-fix state says working, and said it lately (a crashed one left "working" behind must not lock the review for ever). */
+function autoFixWorking(rounds: { autoFix?: { state: string; at: string } | null } | null | undefined): boolean {
+  const a = rounds?.autoFix;
+  return a?.state === 'working' && Date.now() - new Date(a.at).getTime() < AUTO_FIX_STALE_MS;
+}
+const AUTO_FIX_STALE_MS = 30 * 60_000;
 
 interface Segment {
   id: string;
@@ -185,8 +192,16 @@ export function RunProgress({ runId }: { runId: string }) {
           // Stop at a resting state — unless a frame is still being redrawn
           // at the review, or the auto-fix / autopilot is still at work (the QC
           // agent, approving the frames, the export): progress the page must keep showing.
-          const busy = payload.segments.some((s) => BUSY.has(s.state)) || payload.run.qcRounds?.autoFix?.state === 'working';
-          if (TERMINAL.has(payload.run.status) && !busy) return;
+          const busy = payload.segments.some((s) => BUSY.has(s.state)) || autoFixWorking(payload.run.qcRounds);
+          // At the frame review the page keeps looking, slower: the auto-fix or the QC agent can
+          // start redrawing a frame after the page last looked (it stopped, and showed the frames
+          // as ready with Approve enabled while a redraw ran — the server then refused the approve).
+          const reviewingNow = REVIEW_STATES.has(payload.run.status);
+          if (TERMINAL.has(payload.run.status) && !busy && !reviewingNow) return;
+          if (!busy && reviewingNow) {
+            if (alive) timer = setTimeout(poll, 3000);
+            return;
+          }
         }
       } catch {
         // transient — keep polling
@@ -232,6 +247,8 @@ export function RunProgress({ runId }: { runId: string }) {
   const reviewing = REVIEW.has(run.status);
   const ready = run.status === 'ready';
   const anyBusy = segments.some((s) => BUSY.has(s.state));
+  /** The auto-fix or the QC agent is at work on this run (it may queue redraws at any moment). */
+  const fixing = autoFixWorking(run.qcRounds);
   // Runs that stopped after Planning (the checkpoint's old position) have no
   // frames yet. Their pause belongs on Images, and approving draws the frames
   // and stops again — it must not look like, or be, "make the videos".
@@ -260,8 +277,11 @@ export function RunProgress({ runId }: { runId: string }) {
     setActionError(null);
     const res = await fetch(`/api/runs/${runId}/approve`, { method: 'POST' });
     if (!res.ok) {
-      setActionError((await res.json().catch(() => ({}))).error ?? 'Could not approve.');
+      const why = (await res.json().catch(() => ({}))).error ?? 'Could not approve.';
+      setActionError(why);
+      toast.error(why);
       setApproving(false);
+      refresh();
       return;
     }
     setApproving(false);
@@ -328,7 +348,11 @@ export function RunProgress({ runId }: { runId: string }) {
       ? 'Clone ready'
       : 'VSL ready'
     : reviewing
-      ? 'Frames ready for your review'
+      ? anyBusy
+        ? 'Redrawing frames — review them when they are done'
+        : fixing
+          ? 'Checking the frames (auto-fix / QC agent)'
+          : 'Frames ready for your review'
       : run.status === 'failed'
         ? 'Run failed'
         : run.status === 'cancelled'
@@ -406,7 +430,7 @@ export function RunProgress({ runId }: { runId: string }) {
 
       <Card padded={false} className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-3 px-5 py-4">
-          {running ? <Spinner size={16} className="text-accent" /> : <span className={`size-2.5 shrink-0 rounded-full ${dot}`} />}
+          {running || (reviewing && (anyBusy || fixing)) ? <Spinner size={16} className="text-accent" /> : <span className={`size-2.5 shrink-0 rounded-full ${dot}`} />}
           <div className="min-w-0 flex-1">
             <p className="text-subsection text-ink">{headline}</p>
             <p className="text-secondary text-ink-3">
@@ -493,8 +517,8 @@ export function RunProgress({ runId }: { runId: string }) {
               <Button
                 variant="primary"
                 onClick={() => void approve()}
-                disabled={approving || anyBusy}
-                title={anyBusy ? 'Wait for the frames being redrawn to finish' : undefined}
+                disabled={approving || anyBusy || fixing}
+                title={anyBusy ? 'Wait for the frames being redrawn to finish' : fixing ? 'Wait for the auto-fix / QC agent to finish' : undefined}
               >
                 {approving
                   ? 'Starting…'
@@ -505,9 +529,15 @@ export function RunProgress({ runId }: { runId: string }) {
               <Button variant="secondary" onClick={() => void stop()}>
                 Discard run
               </Button>
-              {anyBusy && (
+              {(anyBusy || fixing) && (
                 <span className="flex items-center gap-1.5 text-caption text-warn">
-                  <Spinner size={12} /> Redrawing a frame…
+                  <Spinner size={12} />
+                  {anyBusy
+                    ? `Redrawing shot ${segments
+                        .filter((s) => BUSY.has(s.state))
+                        .map((s) => s.index + 1)
+                        .join(', ')} — approve when it is done.`
+                    : 'The auto-fix / QC agent is checking the frames and may redraw some — approve when it is done.'}
                 </span>
               )}
             </div>

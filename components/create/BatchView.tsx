@@ -7,6 +7,9 @@ import { Badge, Button, Card, Notice, PageHeader, PageShell, Spinner, confirmDia
 interface Item {
   productName: string;
   link?: string | null;
+  videoLink?: string | null;
+  photoLinks?: string[];
+  autoApprove?: boolean | null;
   photos: { url: string }[];
   status: 'queued' | 'preparing' | 'created' | 'failed';
   error?: string | null;
@@ -17,6 +20,8 @@ interface Batch {
   id: string;
   name: string;
   templateName: string | null;
+  kind?: 'template' | 'import';
+  options?: Record<string, string | null>;
   status: 'running' | 'done' | 'stopped';
   running: boolean;
   estimateTotal: number | null;
@@ -176,9 +181,15 @@ export function BatchView({ id }: { id: string }) {
   return (
     <PageShell width="wide">
       <PageHeader
-        eyebrow="Video Ads · batch"
+        eyebrow={b.kind === 'import' ? 'Video Ads · import' : 'Video Ads · batch'}
         title={<span className="block break-words">{b.name}</span>}
-        description={`${b.items.length} products from ${b.templateName ? `“${b.templateName}”` : 'a template'}${b.estimateTotal ? ` · estimated ${b.estimateTotal.toFixed(2)}` : ''}. Each video stops at its frame review.`}
+        description={
+          b.kind === 'import'
+            ? b.items.length === 1
+              ? '1 video from a file. It waits at its frame review unless it approves its own frames.'
+              : `${b.items.length} videos from a file, made one at a time: the next one starts when the one before waits at its frame review.`
+            : `${b.items.length} products from ${b.templateName ? `“${b.templateName}”` : 'a template'}${b.estimateTotal ? ` · estimated ${b.estimateTotal.toFixed(2)}` : ''}. Each video stops at its frame review.`
+        }
         back={{ href: '/create/batch', label: 'Batches' }}
         actions={
           interrupted ? (
@@ -234,12 +245,25 @@ export function BatchView({ id }: { id: string }) {
                       {it.productName || it.link}
                     </p>
                     <p className="truncate text-caption text-ink-3" title={it.link ?? undefined}>
-                      {it.link ?? `${it.photos.length} photo${it.photos.length === 1 ? '' : 's'}`}
+                      {it.link ??
+                        (!it.photos.length && it.photoLinks?.length
+                          ? `${it.photoLinks.length} photo link${it.photoLinks.length === 1 ? '' : 's'}`
+                          : `${it.photos.length} photo${it.photos.length === 1 ? '' : 's'}`)}
                     </p>
+                    {it.videoLink && (
+                      <p className="truncate text-caption text-ink-3" title={it.videoLink}>
+                        Reference: {it.videoLink}
+                      </p>
+                    )}
                   </div>
                 </div>
                 <div className="flex shrink-0 flex-wrap items-center gap-2">
-                  {it.status === 'queued' && <Badge>Not started</Badge>}
+                  {it.status === 'queued' && <Badge>{b.kind === 'import' ? 'In the queue' : 'Not started'}</Badge>}
+                  {(it.autoApprove ?? b.options?.autoApprove === 'yes') && b.kind === 'import' && (
+                    <Badge tone="accent" title="Approve is pressed for you as soon as it can be (checks and fixes done); the clips are then made">
+                      Auto approve
+                    </Badge>
+                  )}
                   {it.status === 'preparing' && (
                     <Badge tone="accent">
                       <Spinner /> Preparing

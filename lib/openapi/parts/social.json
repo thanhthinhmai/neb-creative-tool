@@ -2048,6 +2048,120 @@
           }
         }
       }
+    },
+    "/api/social/imports/parse": {
+      "post": {
+        "summary": "Read an import file (nothing starts)",
+        "description": "Reads a CSV (comma, semicolon or tab) or Excel .xlsx file (its first sheet; .xls refused), max 5MB. The first row is the headers, matched loosely in English or Vietnamese: Video link / Link video mẫu, Product name / Tên sản phẩm, Product link / Link sản phẩm, Photo links / Ảnh, Kind / Loại, Video name / Tên video, Notes / Ghi chú, Facts / Thông tin, Image model / Model ảnh, Video model / Model video, Auto approve / Tự duyệt (yes/no, có/không). Model cells are matched against the pickers' lists: an id, the full label or its end (\"Nano Banana 2.1\", \"Omni 1.2 Flash\"); empty or \"default\" = the import's choice; a name that fits several, an unknown one or a model not ready now (account not signed in) is a row problem. Answers every row with what is wrong in it, and problems with the file as a whole (a missing column, unused columns, more than 100 rows). Nothing is saved.",
+        "operationId": "SocialImports_parse",
+        "tags": [
+          "Video Ads Batches"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "The .csv or .xlsx file."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The rows.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialImportParseResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No file, over 5MB, no brand, or the file cannot be read (not CSV/xlsx, no rows under the header, an .xls file).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/social/imports": {
+      "post": {
+        "summary": "Start an import: many clones, one at a time",
+        "description": "Starts a video_batches row of kind \"import\" (template_id null) and processes it in the background (lib/social/batch.ts startImport). Each row in turn: the product page is read when given, the photos downloaded and stored, a Social project created from the reference link (status downloading → analysing → planning → ready, as POST /api/social), then its run created with the row's models, else options.imageProvider / videoProvider (each row's models are checked to be known and ready before anything starts); a row with autoApprove (or options.autoApprove) gets runs.qc_rounds.autoApprove. The next row starts only when this run has left draft / queued / running / approved_plan — i.e. it waits at its frame review, or failed (at most 30 minutes for the analysis and 90 for the frames, then the next one starts anyway). No clip is made before a run's frames are approved: by a person, by the autopilot when it is on, or for a row with autoApprove as soon as Approve could be pressed. Followed with GET /api/social/batches/{id}; stop / resume as for a template batch. Any row with a problem refuses the whole request.",
+        "operationId": "SocialImports_start",
+        "tags": [
+          "Video Ads Batches"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialImportStartDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Started.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialBatchStartResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No rows, more than 100, no brand, or a row with a problem (message \"Video <n>: …\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "schemas": {
@@ -3372,6 +3486,11 @@
             "created",
             "failed"
           ]
+        },
+        "videoLink": {
+          "type": "string",
+          "nullable": true,
+          "description": "Import only: the reference video this row clones."
         }
       }
     },
@@ -3398,9 +3517,10 @@
         },
         "templateId": {
           "type": "string",
-          "description": "Template used.",
+          "description": "Template used. Null for an import.",
           "example": "7b0e4a2c-1d3f-4c5b-8a6e-9f0d1c2b3a4e",
-          "format": "uuid"
+          "format": "uuid",
+          "nullable": true
         },
         "templateName": {
           "type": "string",
@@ -3467,6 +3587,15 @@
           "description": "Last change.",
           "example": "2026-10-20T09:15:00.000Z",
           "format": "date-time"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "template",
+            "import"
+          ],
+          "description": "template: one template, many products (POST /api/social/batches); import: a file of reference videos (POST /api/social/imports).",
+          "example": "template"
         }
       }
     },
@@ -3835,6 +3964,251 @@
       "required": [
         "projectId"
       ]
+    },
+    "SocialImportRowDto": {
+      "type": "object",
+      "description": "One row of an import file.",
+      "required": [
+        "line",
+        "videoLink",
+        "productName",
+        "productLink",
+        "photoLinks",
+        "adKind",
+        "name",
+        "brief",
+        "facts",
+        "problems",
+        "imageModel",
+        "videoModel",
+        "autoApprove",
+        "imageModelText",
+        "videoModelText"
+      ],
+      "properties": {
+        "line": {
+          "type": "integer",
+          "description": "Row in the file (the header is row 1).",
+          "example": 2
+        },
+        "videoLink": {
+          "type": "string",
+          "description": "The reference video (TikTok, Instagram, YouTube Shorts, Facebook…), checked as POST /api/social checks videoLink.",
+          "example": "https://www.tiktok.com/@shop/video/7300000000000000000"
+        },
+        "productName": {
+          "type": "string",
+          "description": "Product name, max 140; may be empty when productLink gives one.",
+          "example": "Linen shirt"
+        },
+        "productLink": {
+          "type": "string",
+          "description": "Product page: its title, photos and facts are read from it (lib/static/sources.ts fetchProduct). Empty when not given.",
+          "example": "https://example.com/products/linen-shirt"
+        },
+        "photoLinks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 10,
+          "description": "Photo URLs, downloaded when the row runs (public addresses only, 15MB each). Used before the product page's photos."
+        },
+        "adKind": {
+          "type": "string",
+          "enum": [
+            "social",
+            "ugc",
+            "vsl"
+          ],
+          "nullable": true,
+          "description": "The row's kind; null = options.adKind (default social)."
+        },
+        "name": {
+          "type": "string",
+          "description": "The video's own name, max 140; empty = \"<product> clone\"."
+        },
+        "brief": {
+          "type": "string",
+          "description": "Notes for the writer, max 2000 (added after options.notes)."
+        },
+        "facts": {
+          "type": "string",
+          "description": "Product facts, max 4000 (the page's facts are added)."
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What is wrong (empty = it can be made)."
+        },
+        "imageModel": {
+          "type": "string",
+          "nullable": true,
+          "description": "The row's image model, a catalog id (GET /api/image-models), e.g. \"flow:Nano Banana 2.1\" or \"openai\"; null = options.imageProvider."
+        },
+        "videoModel": {
+          "type": "string",
+          "nullable": true,
+          "description": "The row's video model, a catalog id (GET /api/video-models), e.g. \"flow:Omni 1.2 Flash\"; null = options.videoProvider."
+        },
+        "autoApprove": {
+          "type": "boolean",
+          "nullable": true,
+          "description": "Press Approve for the user as soon as it could be pressed (runs.qc_rounds.autoApprove): every frame drawn, none being redrawn, the auto-fix and QC agent finished, stopped or off — also with a frame still flagged by its check. Frames all green with the auto-fix on take the autopilot's frame path first (the QC agent's look when Settings › QC & auto-fix has it, then approve). The clips are then made and paid for. null = options.autoApprove."
+        },
+        "imageModelText": {
+          "type": "string",
+          "description": "Image model as written in the file."
+        },
+        "videoModelText": {
+          "type": "string",
+          "description": "Video model as written in the file."
+        }
+      }
+    },
+    "SocialImportParseResponseDto": {
+      "type": "object",
+      "required": [
+        "rows",
+        "problems"
+      ],
+      "properties": {
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/SocialImportRowDto"
+          }
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Problems with the file as a whole."
+        }
+      }
+    },
+    "SocialImportStartDto": {
+      "type": "object",
+      "required": [
+        "rows"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Import name; default \"Import · <date>\"."
+        },
+        "rows": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "required": [
+              "videoLink"
+            ],
+            "properties": {
+              "videoLink": {
+                "type": "string",
+                "description": "The reference video (TikTok, Instagram, YouTube Shorts, Facebook…), checked as POST /api/social checks videoLink.",
+                "example": "https://www.tiktok.com/@shop/video/7300000000000000000"
+              },
+              "productName": {
+                "type": "string",
+                "description": "Product name, max 140; may be empty when productLink gives one.",
+                "example": "Linen shirt"
+              },
+              "productLink": {
+                "type": "string",
+                "description": "Product page: its title, photos and facts are read from it (lib/static/sources.ts fetchProduct). Empty when not given.",
+                "example": "https://example.com/products/linen-shirt"
+              },
+              "photoLinks": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 10,
+                "description": "Photo URLs, downloaded when the row runs (public addresses only, 15MB each). Used before the product page's photos."
+              },
+              "adKind": {
+                "type": "string",
+                "enum": [
+                  "social",
+                  "ugc",
+                  "vsl"
+                ],
+                "nullable": true,
+                "description": "The row's kind; null = options.adKind (default social)."
+              },
+              "name": {
+                "type": "string",
+                "description": "The video's own name, max 140; empty = \"<product> clone\"."
+              },
+              "brief": {
+                "type": "string",
+                "description": "Notes for the writer, max 2000 (added after options.notes)."
+              },
+              "facts": {
+                "type": "string",
+                "description": "Product facts, max 4000 (the page's facts are added)."
+              },
+              "imageModel": {
+                "type": "string",
+                "nullable": true,
+                "description": "The row's image model, a catalog id (GET /api/image-models), e.g. \"flow:Nano Banana 2.1\" or \"openai\"; null = options.imageProvider."
+              },
+              "videoModel": {
+                "type": "string",
+                "nullable": true,
+                "description": "The row's video model, a catalog id (GET /api/video-models), e.g. \"flow:Omni 1.2 Flash\"; null = options.videoProvider."
+              },
+              "autoApprove": {
+                "type": "boolean",
+                "nullable": true,
+                "description": "Press Approve for the user as soon as it could be pressed (runs.qc_rounds.autoApprove): every frame drawn, none being redrawn, the auto-fix and QC agent finished, stopped or off — also with a frame still flagged by its check. Frames all green with the auto-fix on take the autopilot's frame path first (the QC agent's look when Settings › QC & auto-fix has it, then approve). The clips are then made and paid for. null = options.autoApprove."
+              }
+            }
+          }
+        },
+        "options": {
+          "type": "object",
+          "description": "For every row (\"default\" or empty = not set).",
+          "properties": {
+            "imageProvider": {
+              "type": "string",
+              "description": "Image model (lib/providers/catalog.ts), e.g. \"flow:Nano Banana Pro\"."
+            },
+            "videoProvider": {
+              "type": "string",
+              "description": "Video model, e.g. \"flow:Veo 3.1 - Fast\"."
+            },
+            "adKind": {
+              "type": "string",
+              "enum": [
+                "social",
+                "ugc",
+                "vsl"
+              ],
+              "description": "Kind for rows that give none."
+            },
+            "notes": {
+              "type": "string",
+              "description": "Notes added before each row's own, max 600."
+            },
+            "talent": {
+              "type": "string",
+              "description": "Who stands in for the reference's person, max 600."
+            },
+            "autoApprove": {
+              "type": "boolean",
+              "description": "Auto approve for rows whose file says neither (default false)."
+            }
+          }
+        }
+      }
     }
   }
 }

@@ -124,7 +124,12 @@ export function CreateWizard() {
   const [aspect, setAspect] = useState('9:16');
   const [link, setLink] = useState('');
   const [videoFile, setVideoFile] = useState<File | null>(null);
-  const [photos, setPhotos] = useState<File[]>([]);
+  // Files picked here, or image links pasted (the server downloads those: lib/api/fetchUrl.ts formFiles).
+  const [photos, setPhotos] = useState<(File | string)[]>([]);
+  const [photoLink, setPhotoLink] = useState('');
+  const [photoLinkError, setPhotoLinkError] = useState<string | null>(null);
+  // Links whose picture does not show here (a shop refusing hot-linking): they may still download on the server.
+  const [noPreview, setNoPreview] = useState<Set<string>>(new Set());
   const [productName, setProductName] = useState('');
   const [facts, setFacts] = useState('');
   const [brief, setBrief] = useState('');
@@ -320,7 +325,16 @@ export function CreateWizard() {
   const effText = project?.textMode ?? textMode;
   const voice = VOICES.find((v) => v.id === effVoice);
   const template = templates.find((t) => t.id === templateId);
-  const photoUrls = useMemo(() => photos.map((f) => URL.createObjectURL(f)), [photos]);
+  const photoUrls = useMemo(() => photos.map((f) => (typeof f === 'string' ? f : URL.createObjectURL(f))), [photos]);
+
+  /** Add the image links pasted (several at once, split by spaces, commas or lines). */
+  function addPhotoLinks() {
+    const links = photoLink.match(/https?:\/\/[^\s,;|"'<>]+/gi) ?? [];
+    if (!links.length) return setPhotoLinkError('Paste an image link starting with https://');
+    setPhotoLinkError(null);
+    setPhotos((p) => [...p, ...links.filter((l) => !p.includes(l))].slice(0, 10));
+    setPhotoLink('');
+  }
   const localVideo = useMemo(() => (videoFile ? URL.createObjectURL(videoFile) : null), [videoFile]);
 
   // A project made from a template (also after a reload, when the page no longer knows it started there).
@@ -554,6 +568,10 @@ export function CreateWizard() {
                       </p>
                     )}
                     {!videoFile && !link.trim() && <p className="mt-2 text-[13.5px] text-ink-3">Paste a link or upload a file to go on.</p>}
+                    {/* Many references at once: a file, one row per video (lib/social/batch.ts startImport). */}
+                    <Link href="/create/import" className="mt-2 inline-flex items-center gap-1 text-[14px] font-medium text-accent hover:underline">
+                      Many videos at once — import a CSV or Excel file →
+                    </Link>
                   </Block>
                 )}
                 {source === 'template' && (
@@ -620,9 +638,24 @@ export function CreateWizard() {
                 <Block title="Product photos" hint="Front, back and close-ups of every mark. Each shot is drawn from the photo of the side it shows.">
                   <div className="flex flex-wrap gap-2">
                     {photoUrls.map((u, i) => (
-                      <span key={u} className="relative">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={u} alt="" className="size-24 rounded-control border border-line object-cover" />
+                      <span key={u} className="relative" title={typeof photos[i] === 'string' ? `${u} — downloaded when the analysis starts` : undefined}>
+                        {noPreview.has(u) ? (
+                          <span className="grid size-24 place-items-center rounded-control border border-line bg-subtle px-1 text-center text-caption text-ink-3">
+                            No preview
+                          </span>
+                        ) : (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={u}
+                            alt=""
+                            referrerPolicy="no-referrer"
+                            className="size-24 rounded-control border border-line bg-subtle object-cover"
+                            onError={() => setNoPreview((cur) => new Set(cur).add(u))}
+                          />
+                        )}
+                        {typeof photos[i] === 'string' && (
+                          <span className="absolute bottom-1 left-1 rounded bg-ink/75 px-1.5 py-0.5 text-caption font-medium text-white">link</span>
+                        )}
                         <button
                           onClick={() => setPhotos((p) => p.filter((_, k) => k !== i))}
                           aria-label="Remove photo"
@@ -644,6 +677,31 @@ export function CreateWizard() {
                       />
                     </label>
                   </div>
+                  <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                    <Input
+                      value={photoLink}
+                      onChange={(e) => {
+                        setPhotoLink(e.target.value);
+                        setPhotoLinkError(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          addPhotoLinks();
+                        }
+                      }}
+                      placeholder="…or paste image links (https://…), several at once"
+                      className="min-w-0 flex-1"
+                      aria-label="Image links"
+                    />
+                    <Button variant="secondary" disabled={!photoLink.trim() || photos.length >= 10} onClick={addPhotoLinks}>
+                      Add links
+                    </Button>
+                  </div>
+                  {photoLinkError && <p className="mt-1.5 text-[13.5px] text-danger">{photoLinkError}</p>}
+                  <p className="mt-1.5 text-caption text-ink-3">
+                    Links are downloaded when you go on (PNG, JPEG or WebP, up to 15MB each). At most 10 photos in all.
+                  </p>
                 </Block>
                 <Block
                   title="Product facts"

@@ -286,7 +286,7 @@
             }
           }
         ],
-        "description": "Mark a shot to keep (the auto-fix never regenerates it, whatever the QC says) or let it be fixed again. Free. With restoreMotion: true, put back the motion text the motion plan rewrote (free).",
+        "description": "Mark a shot to keep (the auto-fix never regenerates it, whatever the QC says) or let it be fixed again. Free. With restoreMotion: true, put back the motion text the motion plan rewrote (free). Keeping a shot (keep true) also sweeps the run again when the auto-fix is on and the run is at its frame review or ready: a sweep that stopped on that shot carries on, which may approve the frames (autopilot, or an import row's Auto approve: runs.qc_rounds.autoApprove) or queue paid fixes of other red shots.",
         "requestBody": {
           "required": true,
           "content": {

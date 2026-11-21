@@ -111,6 +111,15 @@ export async function processBatch(batchId: string): Promise<void> {
     if (!now || now.status !== 'running') return;
     const item = now.items[i];
     if (item.status === 'created' || item.status === 'failed') continue;
+    if (batch.kind === 'import' || item.videoLink) {
+      await importItem(batch, i, item);
+      continue;
+    }
+    if (!batch.templateId) {
+      await setItem(batchId, i, { status: 'failed', error: 'No template for this product.' });
+      continue;
+    }
+    const templateId = batch.templateId;
     try {
       let projectId = item.projectId ?? null;
       if (!projectId) {
@@ -127,7 +136,7 @@ export async function processBatch(batchId: string): Promise<void> {
         await setItem(batchId, i, { status: 'preparing', photos, productName, facts });
         const o = batch.options;
         const started = await startFromTemplate({
-          templateId: batch.templateId,
+          templateId,
           brandId: batch.brandId,
           name: `${productName} · ${batch.name}`.slice(0, 140),
           productName,
@@ -174,7 +183,7 @@ export async function batchView(batchId: string) {
   const runRows = runIds.length
     ? await db.select({ id: runs.id, name: runs.name, status: runs.status, error: runs.error, estimate: runs.estimate, actualUsd: runs.actualUsd }).from(runs).where(inArray(runs.id, runIds))
     : [];
-  const [template] = await db.select({ name: socialTemplates.name }).from(socialTemplates).where(eq(socialTemplates.id, batch.templateId));
+  const [template] = batch.templateId ? await db.select({ name: socialTemplates.name }).from(socialTemplates).where(eq(socialTemplates.id, batch.templateId)) : [];
   return {
     ...batch,
     templateName: template?.name ?? null,
@@ -189,4 +198,173 @@ export async function batchView(batchId: string) {
 
 export async function stopBatch(batchId: string): Promise<void> {
   await db.update(videoBatches).set({ status: 'stopped', updatedAt: new Date() }).where(eq(videoBatches.id, batchId));
+}
+
+// ---------------------------------------------------------------- import
+
+/**
+ * An import (/create/import): a file of rows, each a reference video and a product. Each row
+ * is cloned in turn — the video downloaded and analysed, the shots planned and the lines
+ * written (lib/social/project.ts analyzeProject), the run created with the batch's models —
+ * and the NEXT row starts only when this one's run has drawn its frames and stopped at the
+ * frame review (or failed): one video at a time through the worker (the owner's call,
+ * 2026-11-21). As everywhere, no clip is made before someone approves that run's frames
+ * (autopilot, when it is on, approves on its own as it does for any run).
+ */
+export async function startImport(args: {
+  brandId: string;
+  name: string;
+  rows: {
+    videoLink: string;
+    productName: string;
+    productLink: string;
+    photoLinks: string[];
+    adKind: 'social' | 'ugc' | 'vsl' | null;
+    name: string;
+    brief: string;
+    facts: string;
+    imageModel: string | null;
+    videoModel: string | null;
+    autoApprove: boolean | null;
+  }[];
+  options: Record<string, string | null>;
+  createdBy: string | null;
+}): Promise<{ batchId: string }> {
+  const items: BatchItem[] = args.rows.slice(0, MAX_IMPORT).map((r) => ({
+    productName: r.productName.trim(),
+    link: r.productLink.trim() || null,
+    photos: [],
+    photoLinks: r.photoLinks,
+    facts: r.facts.trim() || null,
+    videoLink: r.videoLink.trim(),
+    adKind: r.adKind,
+    name: r.name.trim() || null,
+    brief: r.brief.trim() || null,
+    imageModel: r.imageModel,
+    videoModel: r.videoModel,
+    autoApprove: r.autoApprove,
+    projectId: null,
+    status: 'queued',
+    error: null,
+  }));
+  if (!items.length) throw new Error('The file has no videos to make.');
+  const [batch] = await db
+    .insert(videoBatches)
+    .values({ brandId: args.brandId, kind: 'import', templateId: null, name: args.name, items, options: args.options, createdBy: args.createdBy })
+    .returning({ id: videoBatches.id });
+  run(batch.id);
+  return { batchId: batch.id };
+}
+
+export { MAX_IMPORT } from './importFile';
+import { MAX_IMPORT } from './importFile';
+
+/** How long a row may take to be analysed and planned, then to draw its frames, before the next one starts anyway. */
+const PLAN_TIMEOUT_MS = 30 * 60_000;
+const FRAMES_TIMEOUT_MS = 90 * 60_000;
+/** Run states before the frame review: the next row waits while its run is in one of these. */
+const BEFORE_REVIEW = new Set(['draft', 'queued', 'running', 'approved_plan']);
+
+async function importItem(batch: typeof videoBatches.$inferSelect, i: number, item: BatchItem): Promise<void> {
+  const batchId = batch.id;
+  const o = batch.options;
+  try {
+    let projectId = item.projectId ?? null;
+    if (!projectId) {
+      await setItem(batchId, i, { status: 'preparing', error: null });
+      const { validateVideoLink } = await import('./download');
+      const sourceUrl = validateVideoLink(item.videoLink ?? '');
+      // The product: its page gives a title, photos and facts when no photo links are given.
+      let productName = item.productName;
+      let facts = item.facts ?? null;
+      let photoLinks = item.photoLinks ?? [];
+      if (item.link && (!photoLinks.length || !productName)) {
+        const { fetchProduct } = await import('../static/sources');
+        const p = await fetchProduct(item.link);
+        if (!photoLinks.length) photoLinks = p.photos.slice(0, 10);
+        productName = productName || p.title;
+        facts = [facts, p.facts].filter(Boolean).join('\n').slice(0, 4000) || null;
+      }
+      if (!productName) throw new Error('No product name, and the product page did not give one.');
+      const photos = await savePhotos(photoLinks);
+      if (!photos.length) throw new Error('No product photo could be downloaded.');
+      const adKind = item.adKind ?? ((['social', 'ugc', 'vsl'] as const).find((k) => k === o.adKind) ?? 'social');
+      const [project] = await db
+        .insert(socialProjects)
+        .values({
+          brandId: batch.brandId,
+          name: (item.name || `${productName} clone`).slice(0, 140),
+          productName,
+          brief: [o.notes, item.brief].filter(Boolean).join('\n') || null,
+          aspectRatio: '9:16',
+          styleId: 'hyper-realism',
+          adKind,
+          productFacts: facts,
+          talent: o.talent ?? null,
+          textMode: adKind === 'social' ? 'onscreen' : 'captions',
+          referenceVideoUrl: '',
+          sourceUrl,
+          durationS: 0,
+          photos,
+          status: 'downloading',
+          batchId,
+          createdBy: batch.createdBy,
+        })
+        .returning({ id: socialProjects.id });
+      projectId = project.id;
+      await setItem(batchId, i, { projectId, productName, photos, facts });
+      const { analyzeProject } = await import('./project');
+      track(projectId, () => analyzeProject(projectId!));
+    }
+
+    // Analysed and planned (or failed), then made into a run with the batch's models.
+    let [p] = await db.select({ status: socialProjects.status, runId: socialProjects.runId, error: socialProjects.error }).from(socialProjects).where(eq(socialProjects.id, projectId));
+    for (const until = Date.now() + PLAN_TIMEOUT_MS; p && !p.runId && p.status !== 'ready' && p.status !== 'failed'; ) {
+      if (Date.now() > until) throw new Error('Still analysing after 30 minutes — open the project to retry.');
+      if (!isWorking(projectId)) throw new Error('The analysis stopped (the app restarted) — open the project to retry.');
+      await new Promise((r) => setTimeout(r, POLL_MS));
+      [p] = await db.select({ status: socialProjects.status, runId: socialProjects.runId, error: socialProjects.error }).from(socialProjects).where(eq(socialProjects.id, projectId));
+    }
+    if (!p) throw new Error('The project was deleted.');
+    if (p.status === 'failed') throw new Error(p.error ?? 'The analysis failed.');
+    let runId = p.runId;
+    if (!runId) {
+      const { createSocialRun } = await import('./build');
+      runId = (await createSocialRun(projectId, { imageProvider: item.imageModel ?? o.imageProvider ?? null, videoProvider: item.videoModel ?? o.videoProvider ?? null })).runId;
+      // "Auto approve": the frames are approved on their own once they pass the checks (lib/queue/autoFix.ts).
+      if (item.autoApprove ?? o.autoApprove === 'yes') {
+        const { saveRounds } = await import('../queue/qcRounds');
+        await saveRounds(runId, { autoApprove: true });
+      }
+    }
+    await db.update(runs).set({ batchId, ...(batch.createdBy ? { createdBy: batch.createdBy } : {}) }).where(eq(runs.id, runId));
+    await setItem(batchId, i, { status: 'created', error: null });
+
+    // One at a time: wait for this run's frames (the frame review), then the next row starts.
+    for (const until = Date.now() + FRAMES_TIMEOUT_MS; Date.now() < until; ) {
+      const [r] = await db.select({ status: runs.status }).from(runs).where(eq(runs.id, runId));
+      if (!r || !BEFORE_REVIEW.has(r.status)) return;
+      const [b] = await db.select({ status: videoBatches.status }).from(videoBatches).where(eq(videoBatches.id, batchId));
+      if (b?.status !== 'running') return;
+      await new Promise((res) => setTimeout(res, POLL_MS));
+    }
+  } catch (err) {
+    await setItem(batchId, i, { status: 'failed', error: err instanceof Error ? err.message : String(err) });
+  }
+}
+
+/** Photo links downloaded (public addresses only, 15MB each) and stored as product photos; the ones that fail are skipped. */
+async function savePhotos(links: string[]): Promise<{ url: string }[]> {
+  const { fetchUpload } = await import('../api/fetchUrl');
+  const { saveProductPhoto } = await import('./project');
+  const out: { url: string }[] = [];
+  for (const link of links.slice(0, 10)) {
+    try {
+      const file = await fetchUpload(link, { kind: 'image', maxBytes: 15 * 1024 * 1024 });
+      out.push({ url: await saveProductPhoto(Buffer.from(await file.arrayBuffer()), file.name) });
+    } catch (err) {
+      console.warn(`[import] photo ${link.slice(0, 100)} skipped: ${err instanceof Error ? err.message : err}`);
+    }
+  }
+  return out;
 }
