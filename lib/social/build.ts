@@ -22,6 +22,7 @@ import type { ClonePlan, ReferenceAnalysis, ShotSpecT, SocialPhoto } from './sch
 import { modelChoiceProblem, normalizeImageChoice, normalizeVideoChoice } from '../providers/catalog';
 import { templateFrameInstruction } from './templateFrame';
 import type { DetectedShot } from './video';
+import type { ClipPost } from './templateTypes';
 import { audioCuts, retimeLines, spansFor, type Span } from './timeline';
 import { stampCreator } from '../library/creator';
 import { talentFor } from './talent';
@@ -412,6 +413,15 @@ export async function createSocialRun(
       overlayStyle: project.textMode === 'onscreen' && spec.overlayText ? overlayStyleFor(spec, info) : null,
     };
 
+    // The reference's flash or whip at this shot's cuts (lib/social/transitions.ts), only where
+    // our clone keeps that cut: the shot before / after is the reference's own neighbour.
+    const prevRef = index > 0 ? list[index - 1].refIndex : null;
+    const nextRef = index + 1 < list.length ? list[index + 1].refIndex : null;
+    const into = ref?.cutIn && refIndex !== null && prevRef === refIndex - 1 ? ref.cutIn.into : {};
+    const nextDet = refIndex !== null && nextRef === refIndex + 1 ? detected0.find((d) => d.index === nextRef) : undefined;
+    const edges: ClipPost = { ...into, ...(nextDet?.cutIn?.outOf ?? {}) };
+    const withEdges = (post: ClipPost | null): ClipPost | null => (Object.keys(edges).length ? { ...(post ?? {}), ...edges } : post);
+
     // The reference's own amount of motion, and whether its camera moves.
     const motionOf = () =>
       [
@@ -437,6 +447,7 @@ export async function createSocialRun(
         productInShot: Boolean(photo),
         refUrls: [photo?.url, detail?.url].filter((u): u is string => Boolean(u)),
         fitToShot: true,
+        post: withEdges(null),
         setRef: setRefFor(spec, index),
         frameSubject: picture,
         animationSubject: motion,
@@ -469,7 +480,7 @@ export async function createSocialRun(
         framePrompt: instruction,
         cameraFixed,
         // A very short shot keeps only the first seconds of the clip, its action asked for inside them.
-        post: actionWindow(clipSecondsFor(videoProvider, genLength), seconds, spec.hasPerson),
+        post: withEdges(actionWindow(clipSecondsFor(videoProvider, genLength), seconds, spec.hasPerson)),
         animationPrompt: composeReplicaMotion({
           subject: motion,
           genSeconds: clipSecondsFor(videoProvider, genLength),

@@ -8,10 +8,12 @@ import type { GenLength } from '../domain/types';
 import { notifyEvent } from '../notify';
 import { readAutoFixSettings, type AutoFixSettings } from '../settings/autoFix';
 import { bestWindows } from '../social/autoWindow';
+import { measureClip, measureIssues } from '../social/clipMeasure';
 import { checkClip, clipStrips, exportReference, markSuggestionsTaken, qcFlags, recheckFrames, runReference, shotReferenceFor, shotWindow } from '../social/clipQc';
 import type { AutoFixAttempt, AutoFixState, BestTake, ClipQc, FrameQc, QcRounds } from '../social/clipQcTypes';
 import { checkExport } from '../social/exportQc';
 import { rewriteFrameText, rewriteMotionText, type TriedMotion } from '../social/fixRewrite';
+import { withoutWarp, type ClipPost } from '../social/templateTypes';
 import { localPath } from '../storage';
 import { editClip, enqueueExport, enqueueRegenerate, flowCreditsOf, recheckClip, restoreClip, restoreFrames } from './editorOps';
 import { clipsKey, clipsRound, framesKey, framesRound, loadRun, saveRounds, speedKey, speedRound, type SpeedLimits } from './qcRounds';
@@ -181,7 +183,9 @@ function redIssues<T extends { severity: string; kind: string }>(issues: T[], st
   return issues.filter((i) => kinds.has(i.kind));
 }
 
-const clipRed = (qc: ClipQc | null | undefined, strict: boolean) => (qc ? redIssues(qc.issues, strict, STRICT_CLIP_KINDS) : []);
+/** A clip check's red findings; with holdDisputed, a disputed finding (clipMeasure.ts disputeIssues) waits for a look instead. */
+const clipRed = (qc: ClipQc | null | undefined, strict: boolean, holdDisputed: boolean) =>
+  qc ? redIssues(holdDisputed ? qc.issues.filter((i) => !i.disputed) : qc.issues, strict, STRICT_CLIP_KINDS) : [];
 const frameRed = (qc: FrameQc | null | undefined, strict: boolean) => (qc ? redIssues(qc.issues, strict, STRICT_FRAME_KINDS) : []);
 
 function frameFaults(segs: Seg[], strict: boolean): Fault[] {
@@ -210,7 +214,7 @@ function frameFaults(segs: Seg[], strict: boolean): Fault[] {
   return out;
 }
 
-function clipFaults(segs: Seg[], strict: boolean): Fault[] {
+function clipFaults(segs: Seg[], strict: boolean, holdDisputed: boolean): Fault[] {
   const out: Fault[] = [];
   for (const seg of segs) {
     if (seg.mediaSource === 'reference') continue; // the product photo itself: nothing to regenerate
@@ -227,7 +231,7 @@ function clipFaults(segs: Seg[], strict: boolean): Fault[] {
       continue;
     }
     if (!seg.videoUrl) continue;
-    const red = clipRed(seg.qc, strict);
+    const red = clipRed(seg.qc, strict, holdDisputed);
     if (!red.length) continue;
     out.push({ seg, stage: 'clip', signal: red[0].kind, reason: red.map((i) => i.note).join('; ') });
   }
@@ -446,9 +450,9 @@ async function tryWindow(seg: Seg, reference: { url: string; startS: number }, s
   // is not in the motion numbers: the stretch in use can move best and still be wrong.
   // Then stretches that move about as well are tried too, and the picture check decides
   // (Rays shot 1: the clip drew "25" from 1.75 s on; Claude used 3.4–4.3 s, free).
-  const red = clipRed(seg.qc, s.strict);
+  const red = clipRed(seg.qc, s.strict, s.holdDisputed);
   const picture = red.some((i) => !MEASURED_KINDS.has(i.kind) || i.kind === 'frame_jump');
-  const picks = await bestWindows(seg, referenceUrl, { speedMin: s.speedMin, speedMax: s.speedMax }, picture ? 5 : 3, reference.startS);
+  const picks = await bestWindows(seg, referenceUrl, { speedMin: s.speedMin, speedMax: s.speedMax, warp: s.warp }, picture ? 5 : 3, reference.startS);
   const cur = { fromS: seg.post?.fromS ?? 0, toS: seg.post?.toS ?? null };
   for (const p of picks) {
     if (p.issues.some((i) => i.severity === 'severe' && i.kind !== 'other')) break;
@@ -457,8 +461,12 @@ async function tryWindow(seg: Seg, reference: { url: string; startS: number }, s
       if (p.score > p.currentScore + 1.5) break;
       if (Math.abs(p.fromS - cur.fromS) < 0.3 && (cur.toS == null || Math.abs(p.toS - cur.toS) < 0.3)) continue;
     } else if (p.score >= p.currentScore - 0.3) break; // clearly better motion only
-    const post = { ...(seg.post ?? {}), fromS: p.fromS, toS: p.toS };
+    // A re-timed pick carries its knots; a stretch at one speed drops any earlier re-timing.
+    const post: ClipPost = { ...withoutWarp(seg.post ?? {}), fromS: p.fromS, toS: p.toS, ...(p.warp ? { warp: p.warp } : {}) };
     const { videoUrl } = await editClip(seg.id, post, false);
+    // Measured on the cut clip first, free: the search judged a model of it (no drift, and a
+    // re-timing's skipped frames add up a little high); a measured fault here skips the picture check.
+    if (await measuredRed(videoUrl, seg, reference)) continue;
     // The picture check too: the stretch that moves best was once the one where Veo
     // had redrawn the back as "PLAYER NAME 25" (Rays shot 4).
     const qc = await checkClip({
@@ -475,13 +483,22 @@ async function tryWindow(seg: Seg, reference: { url: string; startS: number }, s
       referenceUrl,
       referenceStartS: reference.startS,
     });
-    if (qc.error || clipRed(qc, s.strict).length) continue;
+    if (qc.error || clipRed(qc, s.strict, s.holdDisputed).length) continue;
     const applied = await editClip(seg.id, post, true);
     await db.update(segments).set({ qc, qualityFlags: qcFlags(qc), updatedAt: new Date() }).where(eq(segments.id, seg.id));
-    console.log(`[auto-fix] shot ${seg.index + 1}: free fix, seconds ${p.fromS}–${p.toS} of the vendor clip (${p.speed}×) → ${applied.videoUrl}`);
-    return `${p.fromS}-${p.toS}`;
+    console.log(`[auto-fix] shot ${seg.index + 1}: free fix, seconds ${p.fromS}–${p.toS} of the vendor clip (${p.speed}×${p.warp ? `, re-timed over ${p.warp.length} knots` : ''}) → ${applied.videoUrl}`);
+    return `${p.fromS}-${p.toS}${p.warp ? ' re-timed' : ''}`;
   }
   return null;
+}
+
+/** A cut clip with a severe measured fault against its reference stretch (no AI). False when it cannot be measured. */
+async function measuredRed(videoUrl: string, seg: Seg, reference: { url: string; startS: number }): Promise<boolean> {
+  const file = localPath(videoUrl);
+  const refFile = localPath(reference.url);
+  if (!file || !refFile) return false;
+  const m = await measureClip(file, seg.endS - seg.startS, { file: refFile, startS: reference.startS }, { person: seg.shotType === 'character' }).catch(() => null);
+  return Boolean(m && measureIssues(m).some((i) => i.severity === 'severe' && i.kind !== 'other'));
 }
 
 /** Kinds the motion numbers (lib/social/clipMeasure.ts) can find; the rest only the picture check sees. */
@@ -759,7 +776,7 @@ async function sweep(runId: string, dry: boolean, depth = 0): Promise<{ stage: S
     blind = await checkUnchecked(stage, runId, keep);
     segs = (await loadRun(runId)).segs;
   }
-  let faults = stage === 'frame' ? frameFaults(segs, s.strict) : clipFaults(segs, s.strict);
+  let faults = stage === 'frame' ? frameFaults(segs, s.strict) : clipFaults(segs, s.strict, s.holdDisputed);
   for (const g of blind) {
     const error = (stage === 'clip' ? g.qc?.error : g.frameQc?.error) ?? 'never checked';
     if (!faults.some((f) => f.seg.id === g.id)) faults.push({ seg: g, stage, signal: 'unchecked', reason: `the QC could not run: ${error}` });

@@ -46,6 +46,12 @@ export interface QcIssue {
   note: string;
   /** Roughly when in the shot, seconds. */
   atS?: number | null;
+  /**
+   * A motion, timing or camera finding of the picture check that the measured
+   * motion contradicts (lib/social/clipMeasure.ts disputeIssues): shown, but
+   * not remade by the auto-fix until someone looks (Settings › holdDisputed).
+   */
+  disputed?: boolean;
 }
 
 export interface ClipQc {

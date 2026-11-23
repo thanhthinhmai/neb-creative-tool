@@ -1,6 +1,29 @@
 # Creative Flow
 
-Script → finished video ad. A deterministic six-stage pipeline, not an agent.
+A script, or a reference ad, → a finished ad. Video pipelines are deterministic
+state machines, not agents; the only agentic surfaces write documents or drive
+the editor's own operations.
+
+## What it makes
+
+| Area | Page | What it does | Code |
+|---|---|---|---|
+| Script → Ads (VSL) | `/create`, `/vsl`, `/editor/[runId]` | The six-stage pipeline below: voiceover first, a timeline cut from its word timings, frames, clips, editor, MP4 export | `lib/queue/orchestrator.ts`, `lib/domain/`, `lib/render/` |
+| Social clone | `/social`, `/social/[id]` | Rebuilds a reference video (Instagram / TikTok / Shorts link) shot for shot with our product, with frame and clip QC, auto-fix and lessons for the next run | `lib/social/` |
+| UGC | in the creator (`/create`) | A Social kind with reference music + a UGC voice | `lib/voice/` |
+| Templates, batch, import | `/templates`, `/create/batch`, `/create/import` | A finished clone kept as a recipe; one template × many products; many videos from a CSV / Excel file | `lib/social/template.ts`, `batch.ts`, `importFile.ts` |
+| Static ads | `/static` | A reference image ad's concept rebuilt from our product's real photos, composed as HTML and rendered by Chrome, every size | `lib/static/` |
+| Edit video | `/edit-video` | Upload a video and edit it by chat; erase logos / stamps / objects with LaMa on this machine | `lib/videoEdit/`, `lib/render/inpaint.ts` |
+| AI Copywriter (Flo) | `/copywriter` (old `/flo`) | The agent that writes ads in the brand's voice | `lib/flo/` |
+| Library | `/videos`, `/folders` | Finished videos and folders; share links for videos and static ads | `lib/library/`, `lib/shareLink.ts` |
+| Accounts | `/accounts` | API keys, browser accounts (Flow, ChatGPT, Grok), ChatGPT · direct, Claude · plan; health, pacing, proxies | `lib/accounts/`, `lib/browser/`, `lib/proxy/` |
+| Settings | `/settings` | General (models), QC & auto-fix, pacing, notifications (Telegram / webhooks), usage, members, API tokens, backups | `lib/settings/` |
+| API | `/docs` | Swagger from `lib/openapi/parts`, Bearer `ct_` tokens, an MCP server, a ChatGPT Actions schema | `lib/api/`, `lib/openapi/`, `lib/mcp/` |
+| Desktop app | — | Electron shell with an embedded Postgres, Windows + macOS installers, updates, per-person license keys | `desktop/`, `lib/desktop/`, `lib/license/` |
+
+Not built: `/playground` renders an explicit "not built" page.
+
+## Script → Ads: the six stages
 
 ```
 Voiceover → Planning → Images → Videos → Building Editor → Opening Editor
@@ -91,28 +114,65 @@ Generated audio lands in `public/generated/`, content-addressed, gitignored.
 Swap `save()` in `lib/storage.ts` for an S3/R2 put before running more than one
 box.
 
-### Generating on your own Google Flow / ChatGPT plan
+### Generating on your own plans (no API key)
 
 ```bash
-IMAGE_PROVIDER=flow VIDEO_PROVIDER=flow npm run worker      # or IMAGE_PROVIDER=chatgpt
+IMAGE_PROVIDER=flow VIDEO_PROVIDER=flow npm run worker      # or IMAGE_PROVIDER=chatgpt, VIDEO_PROVIDER=grok
 ```
 
-No API key: the worker drives the tool's own Chrome for each service, where you
-signed in by hand on **Accounts** (`/accounts`). A run can also pick Google Flow
-or ChatGPT as its image model in the wizard. Code: `lib/browser/flow.ts`,
-`lib/browser/chatgpt.ts`, wrapped as providers in `lib/providers/browser.ts`.
+Each account is signed in by hand on **Accounts** (`/accounts`); a run can also
+pick its image / video model in the wizard (Settings › General sets defaults).
+Wrapped as providers in `lib/providers/browser.ts` and `lib/providers/codex.ts`.
 
-- One job at a time per service, as a person would work: a run's shots queue.
+| Source | How it is reached | Code |
+|---|---|---|
+| Google Flow (image + video) | A real Chrome per account (own profile, started as a normal browser with a debug port — Google refuses sign-in in an automation-launched browser). Jobs go through Flow's **own `batchexecute` RPCs**, sent by `fetch()` inside the account's Flow tab with its cookies, XSRF token and a fresh reCAPTCHA token per paid call — not by clicking. Up to 5 jobs at once per account (2 by default, Settings › Pacing). "Unusual activity" rests the account 5 → 10 → 30 min and restarts Chrome. `FLOW_MODE=ui` clicks the page instead (scripts only; no fallback between the two). | `lib/browser/flowApi.ts`, `flow.ts`, `chrome.ts`, `docs/flow-api.md` |
+| ChatGPT · browser | A new chat per image in the account's Chrome | `lib/browser/chatgpt.ts` |
+| ChatGPT · direct | The Codex endpoint signed in as the user, `store: false` (nothing kept on the account), calls run side by side | `lib/codex/` |
+| Grok · browser | grok.com/imagine in the account's Chrome; the clip is fetched with the browser's cookies | `lib/browser/grok.ts` |
+| Claude · plan | Through the Claude Agent SDK (Claude Code with the app's own sign-in), one turn, held to a JSON schema. `CLAUDE_BACKEND=api` keeps the API key | `lib/claudeCode/` |
+
 - Flow works in a project of its own, "Creative Tool", created on first use
   (its URL is kept next to the browser profiles; `FLOW_PROJECT_URL` overrides).
-- `FLOW_IMAGE_MODEL` (default `Nano Banana Pro`) and `FLOW_VIDEO_MODEL`
-  (default `Veo 3.1 - Fast`) are the names in Flow's model menu. Veo makes 8s
-  clips only (trimmed at render); `Omni 1.1 Flash` takes 4/6/8/10s. Video spends
-  your AI credits (Veo Fast ≈ 20 per clip, Lite ≈ 10); images showed 0 credits on Pro.
-- ChatGPT draws each image in a new chat; `CHATGPT_TEMPORARY_CHAT=1` keeps them
-  out of your history.
-- These drive a live web page: when Flow or ChatGPT change their UI, the
-  selectors in those two files are what needs updating.
+- `FLOW_IMAGE_MODEL` (default `Nano Banana Pro`) and `FLOW_VIDEO_MODEL` are the
+  names in Flow's model menu; Omni 1.2 Flash is the default video model. Veo
+  makes 8s clips only (trimmed at render); Omni takes 4/6/8/10s. Video spends
+  the plan's AI credits; a per-run Flow credit cap is set in Settings.
+- **Flow's marks are taken out exactly** (`lib/render/veoWatermark.ts`): each
+  mark is a fixed semi-transparent overlay, `observed = (1 − a)·bg + a·c`, so with
+  its alpha map and colour measured once (`lib/render/marks/*.json`) the
+  background is recovered as `(observed − a·c) / (1 − a)` — no smear. A mark is
+  looked for before it is removed. `FLOW_KEEP_WATERMARK=1` keeps them.
+- Flow refuses a video prompt naming a real person (a player's name on a
+  jersey): `lib/providers/promptSafety.ts` points at it ("the name on the back")
+  instead — the frame still shows it.
+- When Flow, ChatGPT or Grok change their pages, `lib/browser/` is what needs
+  updating; for Flow's RPCs, `scripts/qc-arena/dry-flow.ts` re-learns them.
+
+### Accounts: health, pacing, proxies, secrets
+
+Shared by the app and the worker through small JSON stores next to the browser
+profiles (`lib/accounts/`).
+
+- **Health** (`health.ts`): an account is `resting` after a refusal (the
+  provider's reset time when given, else a growing wait; 30 min for quota),
+  `needs sign-in`, `off`, or `paced`. Three rate-limit refusals in a minute rest
+  it 15 minutes. Jobs move to the next healthy account; events go to
+  `account-events.jsonl` and to notifications.
+- **Pacing** (`pacing.ts`): least time between jobs and most per hour / day per
+  account kind — providers ban accounts for how they are used more than for
+  their IP. API keys are not paced.
+- **Order** (`priority.ts`): Flow tries the account with most credits left,
+  ChatGPT · direct and Claude the least used; or the user's manual order.
+- **Proxies** (`lib/proxy/`): one per account, through a local forwarder
+  (`scripts/proxy-forwarder.mjs`). Never around it — a dead proxy fails the job.
+  Two accounts of one kind may not share a proxy. IP changes are recorded.
+- **Secrets** (`vault.ts`): AES-256-GCM; the master key is DPAPI-protected on
+  Windows, in the login Keychain on macOS, `VAULT_KEY` elsewhere. Stores are
+  re-read on failure and saved with a `.bak` — a failed read never counts as an
+  empty list (that is how the proxy list was once lost).
+- **Backups**: accounts + settings (`lib/accounts/backup.ts`) and the database
+  (`npm run backup:db`, `lib/backup/`), on a schedule from Settings.
 
 ### Going live on fal
 
@@ -193,10 +253,23 @@ lib/domain/     pure, no I/O — the valuable part
   compose.ts      the single place a vendor-ready prompt is assembled
 
 lib/planner/    plan.ts (scene plan) + rewrite.ts (Fix with AI)
-lib/flo/        the agent: skills.ts, create.ts, tools.ts, agent.ts, models.ts
-lib/providers/  TTS / image / video behind interfaces; mocks + fal.ts
-lib/db/         Drizzle schema + append-only credit ledger
-lib/queue/      orchestrator.ts (six-stage run) + editorOps.ts (single clips)
+lib/flo/        the agent: skills.ts, create.ts, tools.ts, agent.ts, models.ts; kit.ts for other agents on its engine
+lib/providers/  TTS / image / video behind interfaces; mocks, fal, openai, grok, codex, browser
+lib/browser/    Chrome per account; Flow (RPC), ChatGPT, Grok
+lib/accounts/   health, pacing, priority, usage, vault, backups
+lib/proxy/      per-account proxies
+lib/db/         Drizzle schema + append-only credit ledger (migrations in drizzle/)
+lib/queue/      orchestrator.ts (six-stage run), editorOps.ts (single clips),
+                autoFix.ts + qcRounds.ts (QC-driven remakes), claim.ts (SKIP LOCKED)
+lib/social/     Social clone: analyze, plan, build, QC, auto window, templates, lessons
+lib/static/     static ads: clone → CompositeSpec → HTML → Chrome screenshot, QC
+lib/voice/      reference lines rewritten for our product and voiced on their marks
+lib/videoEdit/  Edit video agent and its operations
+lib/render/     ffmpeg render, captions, Ken Burns, music, upscale, watermark removal, LaMa inpaint
+lib/notify/     Telegram (with video) and webhooks
+lib/openapi/ lib/api/ lib/mcp/   public API, tokens, MCP server
+lib/auth/       sign-in (owner / member), enforced in proxy.ts
+lib/desktop/ lib/license/ desktop/   Electron app, embedded Postgres, license keys
 scripts/worker.ts   claims jobs then runs, both with SKIP LOCKED
 ```
 
@@ -244,6 +317,111 @@ never charge above the quoted figure.
 argument — an earlier version passed the quote while the hold was quote × 1.15,
 which silently over-charged every run and leaked the buffer on every failure.
 
+### Other decisions in the Script → Ads run
+
+- **One identity portrait per character** (`lib/queue/identity.ts`), drawn once
+  on a plain background and given to every shot. Handing a shot the previous
+  frame made the image model carry the whole previous scene along.
+- **The planner's style library is byte-identical** at the top of the system
+  prompt so it sits in front of the prompt-cache breakpoint.
+- **Render is one ffmpeg invocation** (`lib/render/render.ts`): trim each clip to
+  its segment, concatenate, lay the audio under, burn captions. The video is cut
+  to the audio, never the reverse; a missing clip becomes a flat card so the
+  rest still exports.
+- **`review_prompts`** ("Review frames first" in the wizard) halts after Planning
+  so the plan can be edited before image and video credits are spent.
+
+## Social clone
+
+A reference video becomes the same video for our product. Timing comes from the
+reference's cuts, not a voiceover; after `build.ts` the plan is an ordinary run,
+so the editor, speed and export work on it unchanged.
+
+```
+link ─► yt-dlp ─► analyzeReference ─► planClone ─► build run ─► Images
+     ─► frame review (frame QC, veoRisks, motionRisk) ─► Approve ─► Videos
+     ─► clip QC (picture + measured) ─► auto-fix ─► whole-run rounds
+     ─► export ─► export QC ─► lessons
+```
+
+- **Cuts and transitions** (`video.ts`, `transitions.ts`): two frame-to-frame
+  detectors find the cuts; then a 30 fps pass drops "cuts" that are only a
+  flash inside one shot, adds cuts hidden in a ramp (a flash or whip spreads the
+  change over a few frames — accepted only with a flash or a one-frame spike,
+  so pans and push-ins are not cuts), and reads each cut's flash / whip into the
+  shot's clip edit (`flashInS`/`flashOutS`, `whipInS`/`whipOutS`). A fade is
+  reported, not applied. `SOCIAL_TRANSITIONS=off` cuts as before. After
+  rea-video's `transitions.py` (Apache-2.0).
+- **Reference** (`download.ts`, `analyze.ts`): yt-dlp fetches it (structure
+  only, never its footage). Claude reads the first and last frame of every shot
+  (`analyzeReference`), then maps it onto our product photos (`planClone`): what
+  becomes what, which photos each shot gets, which photos are still missing.
+- **Frames** (`pipeline.ts`): `prompt` — Claude writes the picture prompt, the
+  image model draws it with our photos attached; `copy` — the reference frame
+  itself is redrawn with our product. The talent is read from the reference
+  (`talent.ts`). Templates always copy, which keeps a garment's real size and
+  drape.
+- **Before any clip is paid for**: `veoRisks.ts` names shots the video model is
+  known to get wrong, with the recipe that worked; `motionRisk.ts` rewrites the
+  motion of short shots whose movement came from the reference's product (a
+  swinging dress) into body movement of the same size and rhythm.
+- **Clip QC** (`clipQc.ts`, `clipMeasure.ts`): Claude compares 12 moments of the
+  clip with the approved frame, the photos and the reference shot; and frame
+  differences — no AI — measure *timing*, *amount*, *tail*, *jump* and *camera*
+  against the same stretch of the reference, with thresholds calibrated on
+  accepted and rejected takes (`scripts/check-clip-measure.ts`). A camera
+  finding of the picture check that the measurements contradict is marked
+  **disputed** (`disputeIssues`): shown with the numbers, not remade by the
+  auto-fix (`holdDisputed`), left for the QC agent or the user. The checks'
+  prompts ask for the place a defect shows and one look at what speaks against
+  it, without softening what can be pointed to.
+- **Auto-fix** (`lib/queue/autoFix.ts`, Settings › QC & auto-fix, off by default):
+  1. free first — `window.ts` / `autoWindow.ts` slide a window over the vendor's
+     clip and pick the stretch whose motion curve best follows the reference
+     (Veo starts still and wanders at the end); with `warp`, good stretches are
+     also re-timed by dynamic time warping (faster where the clip dawdles, never
+     slower, after rea-video's `warp_map`; kept as `post.warp`). Each pick is cut
+     and measured for real first, then given the full check; used only if both
+     pass;
+  2. else regenerate, change the approach after the same fault repeats, switch
+     to the fallback video model after refusals;
+  3. stop at the try limit, the spend budget or the run's Flow credit cap.
+- **Whole-run rounds** (`lib/queue/qcRounds.ts`): all frames side by side, all
+  clips in order (Claude), and every clip's speed (measured) — faults that only
+  show next to the other shots. A round reruns only after what it saw changed.
+- **Export QC** (`exportQc.ts`, ffmpeg only): length, a cut at every shot boundary
+  and nowhere else, no black or frozen stretch the reference lacks, sound when
+  the reference has it.
+- **Lessons** (`lessons.ts`): after delivery Claude turns what went wrong and what
+  fixed it into `avoid` / `check` notes on the template's shots (read by the next
+  adaptation and its checks) and `general` notes on the models
+  (`qc-lessons.jsonl`). Never product specifics.
+- **QC agent** (`qcAgent.ts`): a headless agent on Flo's engine that finishes a run
+  by itself using the editor's own operations; `scripts/qc-arena.ts` compares it
+  with the app QC and the `social-qc` skill on one product.
+- **Sound**: Social keeps the reference's sound; UGC keeps the reference music and
+  adds a UGC voice (`lib/voice/`: lines rewritten within each reference line's
+  time, placed on its mark, sped up to at most 1.15×).
+
+## Static ads
+
+`lib/static/`. Claude reads the reference ad and our photos and returns the
+design as data (`CompositeSpec`); it is composed as HTML, previewed in an iframe
+and exported by screenshotting the same HTML in Chrome. No image model draws the
+product — the photos are real and the words are set as type, so they are always
+spelled right; `FIT_SCRIPT` shrinks lines that would overflow. A QC pass checks
+every rendered size against the reference and the product facts; it reports
+only.
+
+## Edit video
+
+`lib/videoEdit/`. A chat agent (on Flo's engine) edits the edit's state, never the
+source file, and every change can be undone. Free edits are ffmpeg on this
+machine; the one paid edit is Kling O1 on fal, refunded when it fails. Erasing
+areas uses LaMa (ONNX, CPU, `lib/render/inpaint.ts`): only a 512×512 crop around
+each area goes through the model, and a patch is reused while its surroundings
+do not change — faster, and no shimmer.
+
 ## The editor
 
 `/editor/[runId]` — three panes over a fixed time axis.
@@ -276,7 +454,10 @@ fragment. Composition happens in exactly one place, `lib/domain/compose.ts`.
 
 ## Flo — the agent
 
-`/flo`. The **only** agentic surface in the product, and fenced on purpose.
+`/copywriter` (the old `/flo` redirects). The writing agent, and fenced on
+purpose. Its engine (`lib/flo/kit.ts`) also runs the Edit video agent and the
+Social QC agent, each with its own tools — those act only through the editor's
+own charged operations.
 
 Everything else here is a state machine, because a video pipeline has to be
 reproducible and priceable. Writing genuinely is open-ended, so Flo gets a real
@@ -331,22 +512,24 @@ after a reload, and body text that says so.
 > pg → node:dns` into the browser bundle. TypeScript is happy with it; the
 > bundler is not.
 
-## Deliberately not built yet
+## Desktop app and deployment
 
-- **ffmpeg render + export.** Export MP4 is disabled, not faked. This is now the
-  last thing between the pipeline and a deliverable — with a real audio master
-  in place, a render is audio + clips at their fixed boundaries + burnt captions.
-- **References.** The modal is a shell, the `references` table is unused, and
-  `referenceNotes` is never passed to the planner — so product and character
-  reference images do nothing.
-- **`review_prompts` mode.** The orchestrator and the API support it; the wizard
-  hardcodes `full_auto`, so the cost escape hatch is unreachable from the UI.
-- **Auth and multi-tenancy.** The brand switcher is hard-coded to the seeded
-  brand; `currentBrand()` in `app/api/runs/route.ts` becomes a session lookup.
-- **References upload.** The modal is a shell; the `references` table is unused.
-- **Style / voice previews.** Placeholder tiles and a silent play button.
-- **Flo, Playground, UGC, Static Ads, Folders.** Nav items exist and render an
-  explicit "not built" page rather than 404ing.
+- **Desktop** (`desktop/`, `npm run desktop`): an Electron shell that starts an
+  embedded Postgres (`pg_ctl`), applies `drizzle/` migrations on start, then the
+  web app and the worker. Setup window, data import, Windows and macOS
+  installers (`npm run desktop:pack`), updates from GitHub releases, per-person
+  revocable license keys (`npm run license:server`). Test with `CT_DATA_DIR`
+  pointing at a copy; the UI test harness is `scripts/ui-test`.
+- **VPS** (`deploy/`): Windows, PM2 in the user session, Caddy in front;
+  `/api/health` for checks and a `/generated` file route.
+
+## Not built yet
+
+- **Playground.** The nav item renders an explicit "not built" page.
+
+Everything this section used to list — render and export, references,
+`review_prompts` in the wizard, sign-in, voice previews, Flo, UGC, Static Ads,
+Folders — has since been built.
 
 ## Pricing note
 

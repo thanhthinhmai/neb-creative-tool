@@ -12,7 +12,7 @@ import { localPath } from '../storage';
 import { namesFrom } from '../providers/promptSafety';
 import { imageBlock, isMock, photoQuarters, qcModel, structured } from './analyze';
 import { referenceFrame } from './build';
-import { localChanges, measureClip, measureIssues } from './clipMeasure';
+import { disputeIssues, localChanges, measureClip, measureIssues } from './clipMeasure';
 import { FRAME_QC_KINDS, QC_KINDS, type Box, type ClipQc, type FrameQc, type FrameQcIssue, type PromptSuggestion, type QcIssue, type QcMark } from './clipQcTypes';
 import { missesText } from './qcMisses';
 import { arenaOf } from './arena';
@@ -134,6 +134,17 @@ frame before, at and after, cropped around that area. Most are harmless (a
 hand moving fast, a blink, a fold settling, a light flicker the reference also
 has). Report only a defect you can see in the row — something popping in or
 out, lettering morphing, a finger or hand appearing, a flash — with its time.
+
+EVIDENCE. Before you list a defect, name where it shows — the moment number,
+or the close-up or sudden-change row and its time — and look once for what
+speaks against it: the reference doing the same at that moment, motion blur,
+a tile too small to read, the product's own design in the photos, the clip
+being sped up. List it when it still stands at the place you named. This is
+not a reason to soften what you can point to: lettering that reads
+differently in a close-up stays severe. Motion, timing and camera are also
+measured from every frame, separately; report them only from what the tiles
+plainly show (another direction, another path, a still clip where the
+reference moves), never from speed.
 
 Return an empty list when the clip is clean. Do not invent problems; when
 unsure whether something is a defect, leave it out.
@@ -484,14 +495,14 @@ export async function checkClip(args: {
       );
       const out = await structured<z.infer<typeof QcModel>>({ system: args.ad ? AD_QC_SYSTEM : QC_SYSTEM, content, format: QcModel, model: qcModel() });
       if (out.suggestion?.motion?.trim()) suggestion = { picture: null, motion: out.suggestion.motion.trim(), why: out.suggestion.why };
-      for (const i of out.issues) {
-        issues.push({
-          kind: i.kind,
-          severity: i.severity,
-          note: i.note,
-          atS: i.atS != null && i.atS >= 0 ? Math.round(Math.min(i.atS, seconds) * 100) / 100 : i.moment ? Math.round(((i.moment - 0.5) / MOMENTS) * seconds * 100) / 100 : null,
-        });
-      }
+      const seen: QcIssue[] = out.issues.map((i) => ({
+        kind: i.kind,
+        severity: i.severity,
+        note: i.note,
+        atS: i.atS != null && i.atS >= 0 ? Math.round(Math.min(i.atS, seconds) * 100) / 100 : i.moment ? Math.round(((i.moment - 0.5) / MOMENTS) * seconds * 100) / 100 : null,
+      }));
+      // A motion finding the measured motion contradicts is marked, not dropped (clipMeasure.ts disputeIssues).
+      issues.push(...disputeIssues(seen, measure));
     } catch (err) {
       const v = issues.some((i) => i.severity === 'severe') ? 'fail' : issues.length ? 'warn' : 'pass';
       return { verdict: v, issues, checkedAt, measure, error: err instanceof Error ? err.message : String(err) };
@@ -630,6 +641,13 @@ PRODUCT FACTS and TEMPLATE NOTES, when given, come from the user and from
 earlier clones of this template: a confirmed fact wins over what you read in
 the photos (do not flag a frame for following it), and a note's known mistake
 is checked first.
+
+EVIDENCE. Before you list a defect, name where it shows (the frame, the crop,
+the part of the product) and look once for what speaks against it: the
+reference frame having the same, a crop too small to read, a product fact
+that says so, the photo showing it that way. List it when it still stands.
+This is not a reason to soften what you can point to: a name, number or patch
+drawn wrong stays severe.
 
 Return an empty list when the frames are right. Do not invent problems; when
 unsure, leave it out.

@@ -390,6 +390,8 @@
         "autopilot",
         "strict",
         "freeFixes",
+        "warp",
+        "holdDisputed",
         "fallbackVideo",
         "bestTake",
         "agentReview",
@@ -496,6 +498,14 @@
           "type": "boolean",
           "description": "Before a paid regeneration, search the vendor clip for the stretch whose measured motion follows the reference best; a stretch is used only when the full clip check passes it. Free. Default false (trims the user did not ask for were rejected before)."
         },
+        "warp": {
+          "type": "boolean",
+          "description": "With freeFixes: also try each good stretch re-timed (dynamic time warping) so its moves land where the reference's do; kept in the clip edit as post.warp. Free. Default true."
+        },
+        "holdDisputed": {
+          "type": "boolean",
+          "description": "A motion, timing or camera finding of the picture check that the measured motion contradicts is marked disputed and is not remade by the auto-fix; the QC agent or the user looks first. Default true."
+        },
         "fallbackVideo": {
           "type": "string",
           "example": "grok",
@@ -588,6 +598,12 @@
           "type": "boolean"
         },
         "freeFixes": {
+          "type": "boolean"
+        },
+        "warp": {
+          "type": "boolean"
+        },
+        "holdDisputed": {
           "type": "boolean"
         },
         "fallbackVideo": {

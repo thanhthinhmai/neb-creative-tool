@@ -57,6 +57,17 @@ export interface AutoFixSettings {
   strict: boolean;
   /** Before a paid regeneration, try the stretches of the vendor's clip that follow the reference best (lib/social/autoWindow.ts). Free. */
   freeFixes: boolean;
+  /**
+   * With the free fix: also try each good stretch re-timed so its moves land where the
+   * reference's do (dynamic time warping, lib/social/autoWindow.ts). Free; on by default.
+   */
+  warp: boolean;
+  /**
+   * A motion, timing or camera finding of the picture check that the measured motion
+   * contradicts (lib/social/clipQc.ts disputeIssues) is marked disputed and not remade by
+   * itself: the QC agent or the user looks first. On by default.
+   */
+  holdDisputed: boolean;
   /** Video model to switch a shot to after its refusals (Flow "prominent people"); empty = never switch. */
   fallbackVideo: string;
   /** A clip the check finds wrong is remade with `fallbackVideo` from its first retry (not only after refusals). */
@@ -102,6 +113,8 @@ export const AUTO_FIX_DEFAULTS: AutoFixSettings = {
   strict: true,
   // Off by default: the user rejected trims they did not ask for ("a failing shot is regenerated, not trimmed").
   freeFixes: false,
+  warp: true,
+  holdDisputed: true,
   fallbackVideo: 'grok',
   fallbackOnFault: false,
   bestTake: true,
@@ -131,7 +144,7 @@ function num(v: unknown, label: string, min: number, max: number): number {
 
 export function saveAutoFixSettings(input: Partial<AutoFixSettings>): AutoFixSettings {
   const next = { ...readAutoFixSettings() };
-  for (const k of ['enabled', 'frames', 'clips', 'rounds', 'motion', 'skipStillReference', 'motionPlan', 'autopilot', 'strict', 'freeFixes', 'fallbackOnFault', 'bestTake', 'agentReview', 'agentFrameReview'] as const) if (input[k] !== undefined) next[k] = Boolean(input[k]);
+  for (const k of ['enabled', 'frames', 'clips', 'rounds', 'motion', 'skipStillReference', 'motionPlan', 'autopilot', 'strict', 'freeFixes', 'warp', 'holdDisputed', 'fallbackOnFault', 'bestTake', 'agentReview', 'agentFrameReview'] as const) if (input[k] !== undefined) next[k] = Boolean(input[k]);
   if (input.fallbackVideo !== undefined) {
     const v = String(input.fallbackVideo ?? '').trim();
     if (v.length > 80) throw new Error('Fallback video model: at most 80 characters.');

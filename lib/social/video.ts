@@ -7,6 +7,7 @@ import { run as ffmpeg, probeDuration, FFMPEG } from '../render/ffmpeg';
 
 const exec = promisify(execFile);
 import { save } from '../storage';
+import { describeCuts, flashInShot, frameTrack, gradualCuts, FPS as T_FPS, SIDE as T_SIDE, type CutTransition, type FrameTrack } from './transitions';
 
 /**
  * A reference video, cut into shots.
@@ -31,7 +32,16 @@ export interface DetectedShot {
    */
   firstFrameUrl?: string;
   lastFrameUrl?: string;
+  /**
+   * The transition into this shot (lib/social/transitions.ts): its kind, and the
+   * clip edits that copy it — `into` on this shot, `outOf` on the shot before.
+   * Absent on the first shot and on projects analysed before transitions were read.
+   */
+  cutIn?: CutTransition;
 }
+
+/** SOCIAL_TRANSITIONS=off: cut as before (no hidden cuts, no flash check, no transitions). */
+const TRANSITIONS = (process.env.SOCIAL_TRANSITIONS ?? 'on') !== 'off';
 
 /** Back off from the cut so the last frame is still this shot, not the next. */
 const LAST_FRAME_MARGIN_S = 0.06;
@@ -111,7 +121,15 @@ export function shotsFromCuts(cuts: number[], duration: number): { startS: numbe
 export async function detectShots(file: string, key: string): Promise<{ durationS: number; shots: DetectedShot[] }> {
   const durationS = await probeDuration(file);
   if (!(durationS > 0)) throw new Error('That file could not be read as video.');
-  const shots = shotsFromCuts(await cutTimes(file), durationS);
+  let cuts = await cutTimes(file);
+  const track = TRANSITIONS ? await transitionTrack(file).catch(() => null) : null;
+  if (track) {
+    // A flash inside one shot is not a cut; a cut hidden in a flash or a whip is.
+    cuts = cuts.filter((t) => !flashInShot(track, t));
+    cuts = [...cuts, ...gradualCuts(track, cuts)].sort((a, b) => a - b);
+  }
+  const shots = shotsFromCuts(cuts, durationS);
+  const described = track ? describeCuts(track, shots.slice(1).map((s) => s.startS)) : [];
 
   const dir = await mkdtemp(path.join(os.tmpdir(), 'social-keyframes-'));
   try {
@@ -129,12 +147,23 @@ export async function detectShots(file: string, key: string): Promise<{ duration
         keyframeUrl: await still(s.startS + (s.endS - s.startS) / 2, `keyframe-${index}`, 512),
         firstFrameUrl: await still(s.startS + 0.01, `first-${index}`, 1080),
         lastFrameUrl: await still(Math.max(s.startS + 0.01, s.endS - LAST_FRAME_MARGIN_S), `last-${index}`, 1080),
+        ...(index > 0 && described[index - 1] ? { cutIn: described[index - 1] } : {}),
       });
     }
     return { durationS, shots: out };
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
+}
+
+/** Every frame at FPS, SIDE×SIDE RGB, for the transition reading (lib/social/transitions.ts). */
+export async function transitionTrack(file: string): Promise<FrameTrack> {
+  const { stdout } = await exec(
+    FFMPEG,
+    ['-hide_banner', '-nostdin', '-loglevel', 'error', '-i', file, '-vf', `fps=${T_FPS},scale=${T_SIDE}:${T_SIDE}`, '-an', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+    { encoding: 'buffer', maxBuffer: 512 * 1024 * 1024 },
+  );
+  return frameTrack(stdout);
 }
 
 /** ffmpeg's scene detector: precise timestamps, catches cuts between shots of similar colour. */
@@ -153,7 +182,7 @@ async function structureCuts(file: string): Promise<number[]> {
  * of the same person in the same kitchen. Cuts within 0.3s of each other are
  * one cut, timed by the structure detector (frame-accurate) when it has it.
  */
-async function cutTimes(file: string): Promise<number[]> {
+export async function cutTimes(file: string): Promise<number[]> {
   const [structure, colour] = await Promise.all([structureCuts(file), colourCuts(file)]);
   const merged = [...structure];
   for (const c of colour) if (!merged.some((m) => Math.abs(m - c) < 0.3)) merged.push(c);

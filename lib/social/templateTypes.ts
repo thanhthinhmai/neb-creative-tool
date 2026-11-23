@@ -30,6 +30,20 @@ export interface ClipPost {
   actionInWindow?: boolean;
   /** The reference's hand-held camera path is put on the clip (lib/social/cameraShake.ts): a selfie or phone-in-hand shot. */
   handheld?: boolean;
+  /**
+   * A re-timed stretch (lib/social/autoWindow.ts warp): knots [shot second, clip second],
+   * both rising, from fromS to toS. Between knots the clip plays at an even speed, so its
+   * moves land where the reference's do; a knot that repeats a clip second holds that frame.
+   * Belongs to one vendor clip: a new take or a hand edit drops it.
+   */
+  warp?: [number, number][];
+}
+
+/** The post without its re-timing (a template, a new take: the warp belongs to one vendor clip). */
+export function withoutWarp(post: ClipPost): ClipPost {
+  const rest = { ...post };
+  delete rest.warp;
+  return rest;
 }
 
 /** One shot of a Social template. */

@@ -343,6 +343,21 @@ export async function restoreFrames(segmentId: string, index: number): Promise<v
     .where(eq(segments.id, seg.id));
 }
 
+/** A re-timing's knots when they are sound (rising, inside the clip, at most 64), else undefined. */
+function cleanWarp(warp: unknown, rawSeconds: number): [number, number][] | undefined {
+  if (!Array.isArray(warp) || warp.length < 2 || warp.length > 64) return undefined;
+  const out: [number, number][] = [];
+  for (const p of warp) {
+    if (!Array.isArray(p) || p.length !== 2) return undefined;
+    const [o, s] = p.map(Number);
+    const last = out[out.length - 1];
+    if (!Number.isFinite(o) || !Number.isFinite(s) || o < 0 || o > 60 || s < 0 || s > rawSeconds + 0.01) return undefined;
+    if (last && (o < last[0] || s < last[1])) return undefined;
+    out.push([o, s]);
+  }
+  return out;
+}
+
 /** A clip edit as the form sent it, kept to what fitFilter understands and to the vendor clip's length. */
 function cleanPost(post: ClipPost | null | undefined, rawSeconds: number, keep: ClipPost | null): ClipPost | null {
   if (!post) return null;
@@ -360,6 +375,8 @@ function cleanPost(post: ClipPost | null | undefined, rawSeconds: number, keep: 
     handheld: post.handheld ? true : undefined,
     // Not on the form: how the motion prompt was written, kept as it was.
     actionInWindow: keep?.actionInWindow,
+    // Not on the form either: the auto-fix's re-timing (autoWindow.ts). A hand edit sends none, which drops it.
+    warp: cleanWarp(post.warp, rawSeconds),
   };
   if (out.fromS === 0) delete out.fromS;
   if (out.toS != null && out.toS >= rawSeconds - 0.02) delete out.toS;

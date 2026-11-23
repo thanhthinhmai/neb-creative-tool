@@ -23,6 +23,8 @@ interface Settings {
   autopilot: boolean;
   strict: boolean;
   freeFixes: boolean;
+  warp: boolean;
+  holdDisputed: boolean;
   fallbackVideo: string;
   fallbackOnFault: boolean;
   bestTake: boolean;
@@ -142,6 +144,18 @@ export function AutoFixSection() {
             disabled={busy}
             onChange={(on) => void save({ freeFixes: on })}
             label="Free fix first (trims the clip — off by default): try the stretches of the vendor’s clip that follow the reference best, checked like a new clip"
+          />
+          <Switch
+            checked={s.warp}
+            disabled={busy || !s.freeFixes}
+            onChange={(on) => void save({ warp: on })}
+            label="Free fix: also re-time a stretch — faster where the clip dawdles, slower where it rushes — so its moves land where the reference’s do"
+          />
+          <Switch
+            checked={s.holdDisputed}
+            disabled={busy}
+            onChange={(on) => void save({ holdDisputed: on })}
+            label="Disputed findings wait: a motion or camera finding the measured motion contradicts is not remade by itself — the QC agent or you look first"
           />
           <Switch
             checked={s.bestTake}

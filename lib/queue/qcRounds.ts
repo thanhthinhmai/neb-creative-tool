@@ -61,7 +61,10 @@ ACROSS the shots. The ad must read as one shoot of one real product:
     appear, say so (severe): the model will invent another one.
 Report only what a viewer would notice as a mistake. Name the shot that is
 wrong (the odd one out), not every shot. Severe = the shot must be redone;
-minor = worth a look. Report nothing when the shots agree.`;
+minor = worth a look. Report nothing when the shots agree.
+Before you report something, name the shot and what in its picture shows it,
+and look once for what explains it: the reference doing the same, the shots happening at different times, a crop too small to read. Report
+it when it still stands. This is not a reason to soften what you can point to.`;
 
 const CLIPS_SYSTEM = `
 You check all clips of one product ad together, in order. Each clip was
@@ -79,7 +82,10 @@ ACROSS the shots and against the reference:
     there (start and middle moving, end stiff) is a mistake.
 Report only what a viewer would notice as a mistake, on the shot that is
 wrong. Severe = the clip must be redone; minor = worth a look. Report nothing
-when the clips hold together.`;
+when the clips hold together.
+Before you report something, name the shot and what in its picture shows it,
+and look once for what explains it: the reference doing the same, motion blur, a strip too small to read. Report
+it when it still stands. This is not a reason to soften what you can point to.`;
 
 const verdictOf = (issues: { severity: string }[]): QcRound['verdict'] =>
   issues.some((i) => i.severity === 'severe') ? 'fail' : issues.length ? 'warn' : 'pass';

@@ -380,14 +380,47 @@ const FIT_VERSION = 'v5'; // v3: post recipes, longer end hold
 const FLASH = 0.11;
 
 /** The ffmpeg filter chain for a fitted clip: the post's stretch, played in `seconds`, with its push and fade. */
+/**
+ * The setpts expression of a re-timed stretch (post.warp): each frame's time in
+ * the shot from its time T in the stretch, linear between knots. A knot that
+ * repeats a clip second leaves a gap in shot time, which fps=30 fills by
+ * repeating the frame — a hold. Null when the knots do not make a rising map.
+ */
+export function warpExpr(warp: [number, number][], fromS: number): string | null {
+  // Knots by clip second, strictly rising: a hold keeps its first shot time, the next knot carries the later one.
+  const k: [number, number][] = [];
+  for (const [o, s] of warp) {
+    if (!Number.isFinite(o) || !Number.isFinite(s)) return null;
+    const rel = s - fromS;
+    const last = k[k.length - 1];
+    if (last && (rel < last[1] - 1e-6 || o < last[0] - 1e-6)) return null;
+    if (last && rel <= last[1] + 1e-6) continue;
+    k.push([o, rel]);
+  }
+  if (k.length < 2) return null;
+  const seg = (i: number) => {
+    const [o0, s0] = k[i];
+    const [o1, s1] = k[i + 1];
+    return `${o0.toFixed(4)}+(T-${s0.toFixed(4)})*${((o1 - o0) / (s1 - s0)).toFixed(6)}`;
+  };
+  // The last segment's slope carries on past the last knot (the tail the tpad holds).
+  let expr = seg(k.length - 2);
+  for (let i = k.length - 3; i >= 0; i--) expr = `if(lt(T,${k[i + 1][1].toFixed(4)}),${seg(i)},${expr})`;
+  return expr;
+}
+
 export function fitFilter(length: number, seconds: number, post?: ClipPost | null): string {
   const from = Math.max(0, Math.min(length, post?.fromS ?? 0));
   const to = Math.max(from + 0.1, Math.min(length, post?.toS ?? length));
   const span = to - from;
-  const f = [`trim=${from.toFixed(3)}:${to.toFixed(3)}`, `setpts=(PTS-STARTPTS)*${(seconds / span).toFixed(6)}`];
+  const warped = post?.warp?.length ? warpExpr(post.warp, from) : null;
+  const f = warped
+    ? [`trim=${from.toFixed(3)}:${to.toFixed(3)}`, 'setpts=PTS-STARTPTS', `setpts='(${warped})/TB'`]
+    : [`trim=${from.toFixed(3)}:${to.toFixed(3)}`, `setpts=(PTS-STARTPTS)*${(seconds / span).toFixed(6)}`];
   // Slowed down (the stretch is shorter than the shot): new frames are made
-  // between the vendor's, or a slow glide plays as a stutter.
-  if (post?.interpolate && span < seconds * 0.95) {
+  // between the vendor's, or a slow glide plays as a stutter. A re-timed stretch
+  // holds on purpose and is not interpolated.
+  if (!warped && post?.interpolate && span < seconds * 0.95) {
     f.push('minterpolate=fps=30:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1');
   } else {
     f.push('fps=30');
@@ -456,7 +489,7 @@ async function fitOnly(videoUrl: string, seconds: number, post?: ClipPost | null
   const file = localPath(videoUrl);
   if (!file || !(seconds > 0)) return videoUrl;
   const length = await probeDuration(file);
-  const hasPost = Boolean(post && (post.fromS || post.toS || post.pushIn || post.fadeOutS || post.flashInS || post.flashOutS || post.whipInS || post.whipOutS));
+  const hasPost = Boolean(post && (post.fromS || post.toS || post.pushIn || post.fadeOutS || post.flashInS || post.flashOutS || post.whipInS || post.whipOutS || post.warp?.length));
   if (!(length > 0) || (!hasPost && Math.abs(length - seconds) < 0.05)) return videoUrl;
   const dir = await mkdtemp(path.join(os.tmpdir(), 'social-fit-'));
   try {

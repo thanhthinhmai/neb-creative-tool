@@ -15,7 +15,7 @@ import { transcribe } from '../providers/transcribe';
 import { adaptVoiceLines } from '../voice/adapt';
 import { hasSpeech, isSong, linesFromWords } from '../voice/lines';
 import { defaultVoiceFor } from '../voice/speak';
-import type { TemplateShot } from './templateTypes';
+import { withoutWarp, type TemplateShot } from './templateTypes';
 
 /**
  * Social templates: a finished clone kept as a recipe, and reused with new
@@ -156,7 +156,8 @@ export async function saveTemplateFromProject(args: {
       hasPerson: s.shotType === 'character',
       overlayText: s.overlayText,
       overlayStyle: s.overlayStyle ?? null,
-      post: s.post ?? null,
+      // A re-timing fits this run's vendor clip only; a new product's clip moves at other moments.
+      post: s.post ? withoutWarp(s.post) : null,
     };
   });
 

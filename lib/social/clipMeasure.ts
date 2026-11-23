@@ -431,6 +431,48 @@ export async function localChanges(file: string, seconds: number): Promise<Local
   }
 }
 
+/**
+ * The picture check judges motion from 12 small tiles of a sped-up clip; the
+ * measurement reads every frame. When Claude reports a motion, timing or camera
+ * fault where the measured motion follows the reference closely, the two
+ * disagree, and a vision model can name evidence that is not there (rea-video's
+ * finding, eval/RESULTS.md). Such a finding is marked disputed: still shown,
+ * with the numbers, but not remade by itself.
+ *
+ * "Follows closely" is stricter than "no measured fault": amount within
+ * CLOSE.amount, timing within half the timing limit, no measured motion fault,
+ * and — for a camera finding, which may be about direction — the subject's
+ * travel across the frame within half the drift limit (a direction the numbers
+ * cannot see is left alone when drift was not measured). A still reference
+ * gives no amount or timing to go by: nothing is disputed against it.
+ */
+/**
+ * Only the camera's path can be disputed: it is what amount, edges and travel
+ * measure. "The hands never slide down to the hem" (motion_mismatch) and "the
+ * hand lets go at moment 9" (timing_mismatch) are about which action happens
+ * and when, which the same amount of motion at the same moments can hide —
+ * replaying the rule on 82 stored checks disputed five such real faults when
+ * those kinds were included (2026-11-23).
+ */
+const DISPUTABLE = new Set(['camera_mismatch']);
+const CLOSE = { amountMin: 0.7, amountMax: 1.45 } as const;
+
+export function disputeIssues<T extends QcIssue>(picture: T[], m: ClipMeasure | null): T[] {
+  if (!m || m.stillReference || m.amount == null || m.timingS == null) return picture;
+  const L = MEASURE_LIMITS;
+  const limit = Math.max(L.timingAbs, L.timingRel * m.seconds);
+  const measuredFault = measureIssues(m).some((i) => DISPUTABLE.has(i.kind) && i.kind !== 'other');
+  const close = !measuredFault && m.amount >= CLOSE.amountMin && m.amount <= CLOSE.amountMax && m.timingS <= limit / 2;
+  if (!close) return picture;
+  const travelClose = m.drift != null && Math.abs(m.drift) <= L.drift / 2;
+  const numbers = `amount ${m.amount}×, timing ${m.timingS.toFixed(2)}s apart${m.drift != null ? `, travel ${Math.round(m.drift * 100)}% of the width` : ''}`;
+  return picture.map((i) => {
+    if (!DISPUTABLE.has(i.kind) || i.disputed) return i;
+    if (i.kind === 'camera_mismatch' && !travelClose) return i;
+    return { ...i, disputed: true, note: `${i.note} — disputed: the measured motion follows the reference (${numbers}); look before remaking` };
+  });
+}
+
 /** The measured faults as QC issues (the same list the picture check fills). */
 export function measureIssues(m: ClipMeasure): QcIssue[] {
   const L = MEASURE_LIMITS;
