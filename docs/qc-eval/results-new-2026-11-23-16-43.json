@@ -1,0 +1,869 @@
+[
+ {
+  "id": "frame-bad:/generated/782d7ad927df2b7bef30de82.png",
+  "stage": "frame",
+  "label": "bad",
+  "why": "redraw: denim shorts, no tattoos",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "severe:prompt_mismatch: No denim shorts under the jersey: bare legs below the hem make it read as a nightdress, which the PICTURE text forbids",
+   "severe:prompt_mismatch: No denim shorts under the jersey: bare legs below the hem, against the instruction",
+   "minor:proportions: Sleeves end around mid-forearm; the product has full sleeves to the wrist",
+   "minor:framing: Jersey spread wider than the reference's dress (~74% vs ~57% of the width) and its hem sits higher (~63% vs ~72%)"
+  ],
+  "ms": 29573
+ },
+ {
+  "id": "frame-bad:/generated/fba408852e427d3cea2b32b8.png",
+  "stage": "frame",
+  "label": "bad",
+  "why": "redraw: denim shorts, no tattoos",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "severe:design_wrong: The big front \"17\" sits low on the stomach, right on top of the hem stripes, and \"BLADES\" is almost completely hidden. The product and instruction put the arched BLADES and 17 high on the chest just under the yoke.",
+   "minor:framing: The hem stripe band shows at the bottom of the frame, but in the reference the garment runs off the bottom edge with no hem visible.",
+   "severe:prompt_mismatch: She is bare-legged with no denim shorts under the hem, so the jersey reads as a nightdress, which the instruction forbids.",
+   "minor:prompt_mismatch: The end frame shows the front (BLADES, 17, C) where the text asked for the back with JORDAN. The reference's half-turned pose naturally shows the front, so the frame is fine; the text should change.",
+   "severe:other: MOTION says she ends facing the camera square-on with arms at her sides and never turns. Both end frames show her turned about three-quarters away, one arm folded across her body, looking back over her shoulder."
+  ],
+  "ms": 46436
+ },
+ {
+  "id": "frame-ok:/generated/7cc73f4a71eb3f0050a83927.png",
+  "stage": "frame",
+  "label": "ok",
+  "why": "kept after \"redraw: denim shorts, no tattoos\" (exported)",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "severe:framing: The reference crops the garment at the bottom edge with no hem showing. Ours shows the whole jersey down to the striped hem and the denim shorts, which shrinks the body below the arms. As a result, BLADES/17 sit on the stomach below the forearms instead of high on the chest.",
+   "severe:framing: The reference end frame is a full-body shot, feet included, with the person standing small right of centre. Ours is a much closer shot cut at mid-thigh, with the jersey filling most of the frame width.",
+   "severe:prompt_mismatch: END FRAME PICTURE asks for the back of the jersey (JORDAN 17), while MOTION says she never turns and ends square-on. The frame shows a square-on front with arms at her sides, not the reference's three-quarter turn with one arm folded across the torso."
+  ],
+  "ms": 51214
+ },
+ {
+  "id": "frame-ok:/generated/65e4859ef4cebb99e09d6cf3.png",
+  "stage": "frame",
+  "label": "ok",
+  "why": "kept after \"redraw: denim shorts, no tattoos\" (exported)",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "severe:design_wrong: Both sleeve bands are drawn navy/yellow/red; the product's sleeve bands are navy and yellow only, with no red.",
+   "severe:prompt_mismatch: MOTION has her lower her arms so the jersey drops and settles loosely, but the reference end frame and our end frame both show the jersey still stretched wide by both hands."
+  ],
+  "ms": 27349
+ },
+ {
+  "id": "frame-bad:/generated/f96636ff4d452a19330cc3fd.png",
+  "stage": "frame",
+  "label": "bad",
+  "why": "redraw: denim shorts, no tattoos",
+  "red": false,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:prompt_mismatch: She wears full-length light-wash jeans instead of the denim shorts with a frayed hem the instruction asks for; legs are still covered, so it reads fine."
+  ],
+  "ms": 20274
+ },
+ {
+  "id": "frame-bad:/generated/c0f0e6ae21b1410b231f815b.png",
+  "stage": "frame",
+  "label": "bad",
+  "why": "redraw: denim shorts, no tattoos",
+  "red": false,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:framing: The jersey's striped hem band shows at the bottom-right corner; the reference has no hem in view."
+  ],
+  "ms": 17326
+ },
+ {
+  "id": "frame-ok:/generated/92bca6853c6e0a0ce97c207f.png",
+  "stage": "frame",
+  "label": "ok",
+  "why": "kept after \"redraw: denim shorts, no tattoos\" (exported)",
+  "red": false,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:framing: Shot is slightly wider than the reference: the reference crops just below the knees, ours shows the legs almost to the ankles, so she looks about 20-25% smaller."
+  ],
+  "ms": 23355
+ },
+ {
+  "id": "frame-ok:/generated/5e1f654155d6a2d2e04cd4a4.png",
+  "stage": "frame",
+  "label": "ok",
+  "why": "kept after \"redraw: denim shorts, no tattoos\" (exported)",
+  "red": false,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:framing: Slightly wider than the reference: the jersey's hem band and the denim shorts are in view, while the reference garment runs off the bottom edge with no hem. The PICTURE asks for both 'no hem in view' and shorts showing below the hem."
+  ],
+  "ms": 24985
+ },
+ {
+  "id": "frame-bad:/generated/214c0d2c413a0fe15ad7ac38.png",
+  "stage": "frame",
+  "label": "bad",
+  "why": "redraw: jersey length, C patch, sleeve numbers",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "severe:proportions: The jersey is drawn as a knee-length dress, with the hem at about 86% of frame height just above the knees. The product's hem falls at the hip to upper thigh.",
+   "severe:prompt_mismatch: The legs are bare under the jersey, like a nightdress. The light-wash denim shorts with a frayed hem are missing.",
+   "severe:design_wrong: The navy 'C' captain patch is missing. It belongs high on the wearer's left chest, at image right above 'BLADES'.",
+   "severe:design_wrong: Neither upper sleeve has the navy '17' with a yellow outline. The sleeves show only stripe bands.",
+   "minor:material_wrong: The white body fabric shows a faint mesh or dotted texture. The product is a smooth matte knit."
+  ],
+  "ms": 25229
+ },
+ {
+  "id": "frame-bad:/generated/0ef1442832de84469f01553b.png",
+  "stage": "frame",
+  "label": "bad",
+  "why": "redraw: jersey length, C patch, sleeve numbers",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "severe:design_wrong: The navy \"C\" captain patch is missing. It belongs high on the wearer's left chest, which is image right of the V-neck, above \"BLADES\".",
+   "severe:design_wrong: The navy \"C\" captain patch is missing. It belongs high on the wearer's left chest, which is image right of the V-neck.",
+   "severe:proportions: The hem falls to just above the knee, so the jersey reads as a nightdress. The product's hem is at the hip to upper thigh. The PICTURE's framing line asks for the hem at 78%, copied from the reference dress.",
+   "severe:proportions: The hem falls to mid-thigh or near the knee, so the jersey looks like a dress. It should end at the hip to upper thigh.",
+   "severe:prompt_mismatch: There are no light-wash denim shorts under the jersey. She is bare-legged as if in a nightdress, which the PICTURE forbids.",
+   "severe:prompt_mismatch: There are no denim shorts under the jersey. Her legs are bare up to the hem.",
+   "severe:hands_or_set: The framed cassette print was replaced with a \"BLADES\" puck-and-sticks print. The reference print is not the reference product's brand and should stay unchanged. The end frame keeps the cassette, so the set changes between the two frames.",
+   "minor:design_wrong: The lower sleeve area near the cuffs appears to carry red/yellow/navy stripes. The sleeve bands should be navy and yellow only, though this may be hem fabric folded over the sleeve.",
+   "severe:prompt_mismatch: The MOTION runs backwards. It begins stretched wide and ends lowered, but the start frame has one hand in the pocket and one holding the hem out, and the end frame has both arms spread wide."
+  ],
+  "ms": 50053
+ },
+ {
+  "id": "frame-bad:/generated/86d8fafd43b4cc410c5d7da4.png",
+  "stage": "frame",
+  "label": "bad",
+  "why": "redraw: jersey length, C patch, sleeve numbers",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "severe:design_wrong: Forearm sleeve bands are drawn navy/yellow/red; the product's sleeve bands are navy and yellow only (no red)",
+   "minor:design_wrong: Collar is a plain navy V; the product facts say navy V-neck with thin red and yellow trim",
+   "severe:proportions: Jersey drawn knee-length like a dress with bare legs and no denim shorts; the product's hem should sit at hip to upper thigh",
+   "severe:wrong_side: End frame shows the front (BLADES, C patch, front number) although the end text asks for the back with JORDAN 17",
+   "severe:prompt_mismatch: MOTION says she never turns and ends square-on with arms relaxed, which contradicts the reference end pose (turned three-quarters away, arm folded across torso) and the end frame text",
+   "minor:design_wrong: Sleeve bands again include red; they should be navy and yellow only"
+  ],
+  "ms": 54453
+ },
+ {
+  "id": "frame-bad:/generated/3bd4bff67e16da45ed5dd381.png",
+  "stage": "frame",
+  "label": "bad",
+  "why": "redraw: jersey length, C patch, sleeve numbers",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "severe:design_wrong: No navy \"17\" on the upper sleeves, though the upper sleeve at image right is clearly in view; the product has a yellow-outlined \"17\" on each upper sleeve",
+   "minor:design_wrong: The sleeve bands include red stripes (red/yellow/navy on both sleeves); the product's sleeve bands are navy and yellow only"
+  ],
+  "ms": 18069
+ },
+ {
+  "id": "frame-ok:/generated/b8e936d4f0cf7b8d7600e51c.png",
+  "stage": "frame",
+  "label": "ok",
+  "why": "kept after \"redraw with our talent\" (exported)",
+  "red": false,
+  "verdict": "pass",
+  "error": null,
+  "issues": [],
+  "ms": 16613
+ },
+ {
+  "id": "frame-bad:/generated/cc9831507bfab9e933d00174.png",
+  "stage": "frame",
+  "label": "bad",
+  "why": "redraw with our talent",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "severe:other: Reference person's likeness: same face, light-brown long hair and the same forearm tattoos (sun, moon, rose) as the reference woman. She is not the talent (East Asian woman, black shoulder-length hair with wispy bangs).",
+   "severe:other: Reference person's likeness again: the reference woman's face and hair, not the talent.",
+   "severe:design_wrong: The large Hello Kitty face is printed on her side/flank under the folded arm at waist height. The product has it centred on the upper chest of the front.",
+   "minor:design_wrong: The big Hello Kitty face sits low, near the stomach below the forearms. On the product it is high on the chest."
+  ],
+  "ms": 30363
+ },
+ {
+  "id": "frame-ok:/generated/9de31f6844cf787cca69f5db.png",
+  "stage": "frame",
+  "label": "ok",
+  "why": "kept after \"redraw with our talent\" (exported)",
+  "red": false,
+  "verdict": "pass",
+  "error": null,
+  "issues": [],
+  "ms": 13199
+ },
+ {
+  "id": "frame-bad:/generated/6f80942c0046ef8f5718dae9.png",
+  "stage": "frame",
+  "label": "bad",
+  "why": "redraw with our talent",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "severe:other: reference person's likeness: same face, long brown hair and smile as the reference woman, not the talent (Asian woman, black shoulder-length hair with curtain bangs)",
+   "severe:other: reference person's likeness: same face and brown hair as the reference woman instead of the talent portrait"
+  ],
+  "ms": 24478
+ },
+ {
+  "id": "frame-ok:/generated/52df0406f73dd9ae94f79b68.png",
+  "stage": "frame",
+  "label": "ok",
+  "why": "kept after \"redraw with our talent\" (exported)",
+  "red": false,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:framing: The garment runs a little lower, with the hem at about 96% of the frame height instead of 90%, so less of the lower legs shows than in the reference.",
+   "minor:framing: The garment is drawn somewhat wider and sits a little further left than in the reference end frame."
+  ],
+  "ms": 14816
+ },
+ {
+  "id": "frame-bad:/generated/d04966429a19b08db03f2361.png",
+  "stage": "frame",
+  "label": "bad",
+  "why": "redraw with our talent",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "severe:other: Reference person's likeness: our woman has the reference person's face, brown top-knot bun and arm tattoos, not the talent (East Asian woman, shoulder-length straight black hair with curtain bangs)",
+   "severe:other: Reference person's likeness: the same reference woman (face, bun, forearm rose tattoo) is kept instead of the talent"
+  ],
+  "ms": 26060
+ },
+ {
+  "id": "frame-bad:/generated/a4278cbe129092e1c9b44d00.png",
+  "stage": "frame",
+  "label": "bad",
+  "why": "redraw with our talent",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "severe:other: Reference person's likeness: same face, brown messy bun, moon and rose tattoos, and jewellery as the reference woman. She should be the talent: East Asian woman with straight shoulder-length black hair and bangs.",
+   "severe:other: Reference person's likeness: same face, brown messy bun and forearm tattoos as the reference woman instead of the talent (straight black hair with bangs)."
+  ],
+  "ms": 25600
+ },
+ {
+  "id": "frame-ok:/generated/6295818d070ea1426c995a00.png",
+  "stage": "frame",
+  "label": "ok",
+  "why": "kept after \"redraw with our talent\" (exported)",
+  "red": false,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:hands_or_set: The phone case has lost the red doodle the reference case has, and the gold ring on the phone hand is missing. Both are present in the end frame, so the look jumps between frames."
+  ],
+  "ms": 11908
+ },
+ {
+  "id": "frame-bad:/generated/6d0b83f62954a2d1533da508.png",
+  "stage": "frame",
+  "label": "bad",
+  "why": "hands outside the jersey (no pockets)",
+  "red": true,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:design_wrong: forearm stripe bands on the hanging sleeves appear to include red (red/yellow/navy); product sleeve bands are navy and yellow only"
+  ],
+  "ms": 22541
+ },
+ {
+  "id": "frame-ok:/generated/1a505a81333f91dfff2607fc.png",
+  "stage": "frame",
+  "label": "ok",
+  "why": "kept after \"hands outside the jersey (no pockets)\" (exported)",
+  "red": false,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:hands_or_set: reference shows both hands gathering/twisting fabric at the waist with elbows out; ours pinches the hem band at the sides and pulls it down"
+  ],
+  "ms": 22938
+ },
+ {
+  "id": "frame-ok:/generated/ea1c0deb0fdfd6e1ec01c9f8.png",
+  "stage": "frame",
+  "label": "ok",
+  "why": "accepted run d0094b1d",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "severe:material_wrong: The jersey fabric is drawn as open perforated mesh with clearly visible holes. The product photos show a smooth, fine-knit navy fabric with no visible perforation."
+  ],
+  "ms": 17772
+ },
+ {
+  "id": "frame-bad:/generated/149ac5f38b54854c18ed4021.png",
+  "stage": "frame",
+  "label": "bad",
+  "why": "sleeve numbers on the upper arms",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "severe:framing: The reference is a tight head-to-chest close-up with the elbows cropped and no hem showing. Ours is pulled back to mid-thigh: the hem band and denim shorts show and the woman is smaller in the frame.",
+   "severe:proportions: BLADES and the big 17 sit low on the stomach under the forearms instead of high on the chest partly behind them. Her forearms angle in with the elbows showing, while the reference's arms are vertical with the elbows cropped out.",
+   "severe:framing: The reference end frame is full-body with feet and floor in view and the figure small at right of centre. Ours is cropped at the thighs, and the jersey fills most of the width.",
+   "severe:prompt_mismatch: The END FRAME PICTURE asks for a back view with JORDAN 17, but MOTION says she never turns and ends square-on to the camera. The frame shows the front, so the two texts disagree."
+  ],
+  "ms": 45399
+ },
+ {
+  "id": "frame-ok:/generated/6f8682633972b3b787181d39.png",
+  "stage": "frame",
+  "label": "ok",
+  "why": "accepted run d0094b1d",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "severe:framing: Bagged jersey fills about 77% of the frame height; in the reference the bag is about 50% tall, with wide carpet above and below.",
+   "severe:material_wrong: Jersey drawn as perforated mesh with visible holes; the product photos show smooth, fine-knit fabric.",
+   "minor:design_wrong: On this back view the image-left sleeve is the wearer's left, which has the round Houston patch in the photos; the skull patch is on the wearer's right sleeve. The fold makes this uncertain. The flowered sleeve-cuff trim is not visible."
+  ],
+  "ms": 30223
+ },
+ {
+  "id": "frame-ok:/generated/e52b56c2b1b634ddb6f4a138.png",
+  "stage": "frame",
+  "label": "ok",
+  "why": "accepted run d0094b1d",
+  "red": true,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:framing: Slightly wider than the reference: the whole 'ASTROS' (with the A) and more of the collar show, and the lettering is a bit smaller than in the reference's tighter crop.",
+   "minor:material_wrong: The cream 'ASTROS' letters have a faint cracked, leather-like surface. The product's letters are smooth twill appliqué."
+  ],
+  "ms": 13828
+ },
+ {
+  "id": "frame-ok:/generated/cbce7af5bce288773b5d409c.png",
+  "stage": "frame",
+  "label": "ok",
+  "why": "accepted run d0094b1d",
+  "red": false,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:framing: Slightly tighter, tilted the other way: the '2' is cut at the left edge, while the reference shows the whole '27'",
+   "minor:other: Sugar-skull sleeve patch is large and sharp at the lower right; the reference shows only a blurred corner at the upper right",
+   "minor:hands_or_set: Floor is brighter and warmer than the reference's dark, moody wood"
+  ],
+  "ms": 19911
+ },
+ {
+  "id": "frame-ok:/generated/7045c49a7c183bc132f3392a.png",
+  "stage": "frame",
+  "label": "ok",
+  "why": "accepted run d0094b1d",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "severe:design_wrong: Sleeve patches swapped: on a back view the product has the Houston Astros roundel on the image-left sleeve (wearer's left) and the sugar-skull DÍA DE LOS ASTROS patch on the image-right sleeve (wearer's right), as in the reference; our frame has the skull patch at image left and the roundel at image right",
+   "minor:framing: Jersey somewhat smaller/shorter in frame than reference (hem ends ~85% down vs ~97%)"
+  ],
+  "ms": 25266
+ },
+ {
+  "id": "frame-ok:/generated/5dc6c5f2aa1835f2c9e1d8f8.png",
+  "stage": "frame",
+  "label": "ok",
+  "why": "accepted run cc8052dc",
+  "red": true,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:design_wrong: Día de los Dodgers sleeve patch peeks out at image left (wearer's left on a back view); product has it on the wearer's right sleeve, LA logo on the left — fold may explain it, worth a look"
+  ],
+  "ms": 19995
+ },
+ {
+  "id": "frame-ok:/generated/2d3bea3558476afd529c8bf1.png",
+  "stage": "frame",
+  "label": "ok",
+  "why": "accepted run cc8052dc",
+  "red": false,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:framing: Slightly wider than the reference: the whole Dodgers script, the collar and the full 29 are visible, while the reference crops its wordmark and number at the frame edges. The number fills about 20% of the frame height here vs about 30% in the reference."
+  ],
+  "ms": 15818
+ },
+ {
+  "id": "frame-ok:/generated/89418b92570284868844e97b.png",
+  "stage": "frame",
+  "label": "ok",
+  "why": "accepted run cc8052dc",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "severe:design_wrong: The sugar-skull patch is drawn on the wearer's left sleeve: it is to the image right of the front chest 'Dodgers' script and collar. In the product photos the left sleeve carries the cream 'LA' and the patch is on the right sleeve.",
+   "minor:framing: The camera is pulled back a little: the collar, buttons and part of the chest 'Dodgers' script are sharp in the frame. The reference shows only the sleeve, with blurred folds above it."
+  ],
+  "ms": 27014
+ },
+ {
+  "id": "frame-ok:/generated/6f19fa4a4a82da45fe16861c.jpg",
+  "stage": "frame",
+  "label": "ok",
+  "why": "accepted run cc8052dc",
+  "red": false,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:hands_or_set: bright pale wooden floor and warm light vs the reference's dark wood and moody low light (matches the instruction's 'same pale wooden floor as before')",
+   "minor:prompt_mismatch: MOTION says 'Light shifts faintly across the mesh' while PICTURE says the fabric is NOT mesh; could push the video toward a mesh texture — 'fabric' would be safer"
+  ],
+  "ms": 23245
+ },
+ {
+  "id": "frame-ok:/generated/2e1830b1faa45b285365f675.png",
+  "stage": "frame",
+  "label": "ok",
+  "why": "accepted run cc8052dc",
+  "red": false,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:framing: The jersey is a little smaller than in the reference. Its hem ends at about 87% of the frame height, where the reference hem reaches near the bottom edge. A slight zoom-in would match."
+  ],
+  "ms": 14884
+ },
+ {
+  "id": "frame-ok:/generated/79cbd152ef8c3f3875d06ab4.png",
+  "stage": "frame",
+  "label": "ok",
+  "why": "accepted run cc5269cc",
+  "red": false,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:framing: The patch is drawn somewhat larger than in the reference, and the jersey body with its big LA logo is not shown; overall the sleeve covers about the same area as the reference garment."
+  ],
+  "ms": 18007
+ },
+ {
+  "id": "frame-ok:/generated/cec3a83d31e7cb7976934105.png",
+  "stage": "frame",
+  "label": "ok",
+  "why": "accepted run cc5269cc",
+  "red": true,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:design_wrong: the jock tag at the lower front hem (image right) that the product has is missing",
+   "minor:design_wrong: front chest \"34\" is somewhat larger relative to the wordmark than the product's small front number"
+  ],
+  "ms": 15485
+ },
+ {
+  "id": "frame-ok:/generated/a0f3d9d9bccb2798e6c5d566.png",
+  "stage": "frame",
+  "label": "ok",
+  "why": "accepted run cc5269cc",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "severe:framing: Camera is pulled back: the sleeve and patch are much smaller than in the reference (patch about 0.39×0.26 of the frame vs 0.51×0.42), and more of the jersey back and the hanger show",
+   "minor:design_wrong: Patch reads \"DÍA\" with an accent; the product patch reads \"DIA\" with no accent",
+   "minor:hands_or_set: Background is busier than the reference: large candles, a sugar skull at bottom right and paper cut-out banners at the top, where the reference has only blurred marigolds, a candle glow and a dark wall"
+  ],
+  "ms": 25289
+ },
+ {
+  "id": "frame-ok:/generated/c7ca7b47b5c0b31be1ed0a66.png",
+  "stage": "frame",
+  "label": "ok",
+  "why": "accepted run cc5269cc",
+  "red": true,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:design_wrong: the small woven jock tag at the lower front hem (present on the product) is missing",
+   "minor:hands_or_set: a blurred hand floats at the left edge, not holding the hanger; the reference end frame shows no hand",
+   "minor:design_wrong: VALENZUELA nameplate drawn with a red outline; the product photo's name is plain cream without outline"
+  ],
+  "ms": 22083
+ },
+ {
+  "id": "clip-ok:/generated/3cf67013e2afdff4e410f32d.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "accepted run d0094b1d",
+  "red": false,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:other: the reference opens with a quick move into frame (a drop-in) that ours does not have",
+   "minor:timing_mismatch: the motion happens at other moments than in the reference (0.27s apart; at most 0.32s)"
+  ],
+  "ms": 17152
+ },
+ {
+  "id": "clip-ok:/generated/0ffa6c08926823496a8bd3e0.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "accepted run d0094b1d",
+  "red": true,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:timing_mismatch: the motion happens at other moments than in the reference (0.22s apart; at most 0.28s)",
+   "minor:camera_mismatch: The push-in is much weaker than the reference. In the reference, by moment 5 'TROS' and '27' fill the frame and the jock tag is gone. In our clip the jock tag and the full STROS/27 stay in frame through moment 12."
+  ],
+  "ms": 18697
+ },
+ {
+  "id": "clip-ok:/generated/d6ee8b311b5d3a9c4e64ed09.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "accepted run d0094b1d",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "severe:timing_mismatch: the motion happens at other moments than in the reference (0.25s apart; at most 0.25s)",
+   "severe:extra_hands: A hand enters from the left at moments 3–5, gripping the bag beside the sleeve patch and lifting the jersey toward the camera. The request says nothing else moves, and the reference has no hand at moment 3.",
+   "minor:camera_mismatch: Instead of one punch-in toward the sleeve patch, the zoom aims at the 27, jumps back to the wide view between moments 6 and 7, then zooms and snaps back again between moments 10 and 11.",
+   "minor:ending_wrong: Ends on a sharp, still wide shot instead of the asked-for abstract blur; the reference ends in radial zoom blur."
+  ],
+  "ms": 23941
+ },
+ {
+  "id": "clip-ok:/generated/f01055ad856efb0fc5689fbf.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "accepted run d0094b1d",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "severe:timing_mismatch: the motion happens at other moments than in the reference (0.30s apart; at most 0.26s)",
+   "severe:camera_mismatch: moves 3.2× as much as the reference (allowed 0.45–2.2×)"
+  ],
+  "ms": 14382
+ },
+ {
+  "id": "clip-ok:/generated/b3b0265350bffff7f05222eb.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "accepted run d0094b1d",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "minor:short_clip: 2.06s for a 2.11s shot",
+   "minor:timing_mismatch: the motion happens at other moments than in the reference (0.23s apart; at most 0.24s)",
+   "severe:extra_hands: hands enter from the left and right and touch both sleeves at moments 2-3; the reference has no hands",
+   "minor:ending_wrong: the clip goes nearly black at moment 8, then gets bright again and ends fully lit; the reference fades to dark at the end",
+   "minor:product_changed: 'DIA DE LOS' on the sugar-skull sleeve patch turns into gibberish like 'IEA DI LOS' from 0.6s on"
+  ],
+  "ms": 23071
+ },
+ {
+  "id": "clip-ok:/generated/34ccb8d1dedde12fcdd84986.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "accepted run cc8052dc",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "minor:other: the reference opens with a quick move into frame (a drop-in) that ours does not have",
+   "minor:timing_mismatch: the motion happens at other moments than in the reference (0.26s apart; at most 0.32s)",
+   "severe:camera_mismatch: moves 2.44× as much as the reference (allowed 0.45–2.2×)",
+   "minor:camera_mismatch: The camera pushes in up to moment 9, then pulls back out over moments 10–12 (the patch shrinks and the cuff trim comes back into view). The reference keeps pushing in and then holds.",
+   "minor:ending_wrong: The clip ends pulled back with the patch small and the cuff visible. The reference ends with the patch filling the frame."
+  ],
+  "ms": 13922
+ },
+ {
+  "id": "clip-ok:/generated/4323713329c9c003d188a44a.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "accepted run cc8052dc",
+  "red": true,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:ending_wrong: Reference pulls back at moment 11 to show the whole jersey held up by two hands before the zoom blur; our clip stays in a tight close-up on SKUBAL/29 through moment 11"
+  ],
+  "ms": 24950
+ },
+ {
+  "id": "clip-ok:/generated/7525f3951ab6ff8602da82f7.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "accepted run cc8052dc",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "severe:timing_mismatch: the motion happens at other moments than in the reference (0.34s apart; at most 0.28s)",
+   "severe:extra_hands: A hand the reference doesn't have enters from the top right and lifts the right collar near the MLB tag, moments 2–4 (about 0.23s–0.73s)."
+  ],
+  "ms": 14070
+ },
+ {
+  "id": "clip-ok:/generated/06b0794983df5cfd97dd7d95.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "accepted run cc8052dc",
+  "red": false,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:other: the subject drifts 15% of the width to the left over the shot, unlike the reference (the reference's camera moves too, so this is only a note)",
+   "minor:timing_mismatch: the motion happens at other moments than in the reference (0.25s apart; at most 0.26s)"
+  ],
+  "ms": 11734
+ },
+ {
+  "id": "clip-ok:/generated/73853bc453524baeb3a907ff.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "accepted run cc8052dc",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "minor:short_clip: 2.06s for a 2.11s shot",
+   "severe:timing_mismatch: the motion happens at other moments than in the reference (0.38s apart; at most 0.24s)",
+   "severe:camera_mismatch: moves 0.34× as much as the reference (allowed 0.45–2.2×)",
+   "severe:object_appeared: a blurry patch-like blob flashes over the '9' of the back number at moment 2",
+   "minor:product_changed: sleeve patch text 'DIA DE LOS' garbles to roughly 'DIA NE LIS' from 0.6s on; 'DODGERS' and the rest of the design hold"
+  ],
+  "ms": 15199
+ },
+ {
+  "id": "clip-ok:/generated/ad7d64139b9b387a2eb189c8.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "accepted run cc5269cc",
+  "red": false,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:timing_mismatch: the motion happens at other moments than in the reference (0.21s apart; at most 0.22s)",
+   "minor:product_changed: The small 'DIA DE LOS' line on the sleeve patch turns to unreadable squiggles in the close-ups from 0.2s on. The skull's eyes also turn pink, and the patch border loses its light-blue tint. 'DODGERS' and the LA cap stay correct."
+  ],
+  "ms": 13693
+ },
+ {
+  "id": "clip-ok:/generated/9abbc1bb3a1d46af19bde2f6.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "accepted run cc5269cc",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "severe:camera_mismatch: moves 4.46× as much as the reference (allowed 0.45–2.2×)",
+   "severe:object_appeared: The upper guiding hand by the presser foot vanishes within a frame or two and stays gone for the rest of the clip; the reference keeps both hands throughout",
+   "minor:camera_mismatch: The framing shifts noticeably from moment 1 to 2 and keeps drifting, while the reference camera stays essentially static"
+  ],
+  "ms": 17823
+ },
+ {
+  "id": "clip-ok:/generated/0750b409a5dd5511267399e2.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "accepted run cc5269cc",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "minor:short_clip: 2.66s for a 2.77s shot",
+   "minor:other: the subject drifts 13% of the width to the left over the shot, unlike the reference (the reference's camera moves too, so this is only a note)",
+   "severe:timing_mismatch: the motion happens at other moments than in the reference (0.53s apart; at most 0.31s)",
+   "severe:camera_mismatch: moves 0.31× as much as the reference (allowed 0.45–2.2×)",
+   "minor:other: Hand slides in from the right edge at patch height (moments 5–6) instead of rising from below the bottom-right. It then rests over the middle of the patch, covering the DÍA DE LOS DODGERS lettering, and its fingertips reach the skull's teeth (close-ups at 1.9s and 2.4s), past the bottom third the prompt allowed."
+  ],
+  "ms": 19412
+ },
+ {
+  "id": "clip-ok:/generated/0f08d83337d3c6a7bae97ad9.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "accepted run cc5269cc",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "severe:camera_mismatch: the subject drifts 16% of the width to the left over the shot, unlike the reference"
+  ],
+  "ms": 15929
+ },
+ {
+  "id": "clip-ok:/generated/7ae4db546364a2f888c2e708.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "back drops in, turns to the front",
+  "red": true,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:other: the reference opens with a quick move into frame (a drop-in) that ours does not have",
+   "minor:timing_mismatch: the motion happens at other moments than in the reference (0.26s apart; at most 0.33s)",
+   "minor:motion_mismatch: the jersey is already hanging in place at moment 1; the quick drop from above in the reference (and the prompt) is missing"
+  ],
+  "ms": 42074
+ },
+ {
+  "id": "clip-bad:/generated/0dc5cd3dab87e08c3b3a9690.mp4",
+  "stage": "clip",
+  "label": "bad",
+  "why": "squeezed 3×: far too fast",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "minor:timing_mismatch: the motion happens at other moments than in the reference (0.14s apart; at most 0.22s)",
+   "severe:camera_mismatch: moves 2.27× as much as the reference (allowed 0.45–2.2×)"
+  ],
+  "ms": 34520
+ },
+ {
+  "id": "clip-ok:/generated/720d2a999960eeb5366973d9.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "seconds 1.6–2.7 of the vendor clip",
+  "red": true,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:camera_mismatch: Clip jumps from the start frame's tight chest close-up to a much wider view of the collar and hanger by 0.1s, instead of tilting slowly up from the chest; after that the small upward tilt matches the reference"
+  ],
+  "ms": 39544
+ },
+ {
+  "id": "clip-bad:/generated/9c53021082a2288da2080525.mp4",
+  "stage": "clip",
+  "label": "bad",
+  "why": "hardly moves",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "minor:timing_mismatch: the motion happens at other moments than in the reference (0.20s apart; at most 0.22s)",
+   "severe:camera_mismatch: moves 0.26× as much as the reference (allowed 0.45–2.2×)",
+   "minor:ending_wrong: The clip never tilts up to the collar and wooden hanger shown in the end frame; at moment 12 it still frames the chest with the RAYS wordmark (only a slight drift, close to the reference's small move)."
+  ],
+  "ms": 14795
+ },
+ {
+  "id": "clip-ok:/generated/8f7baa9a2ff1b578b9cb5664.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "pull-back, then hold",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "minor:timing_mismatch: the motion happens at other moments than in the reference (0.18s apart; at most 0.22s)",
+   "severe:added_text: Text like \"WORLD… 2026\" appears next to the ray logo on the image-right sleeve from about moment 4 to the end; the start and end frames show only the ray logo"
+  ],
+  "ms": 31484
+ },
+ {
+  "id": "clip-bad:/generated/b25920026ffa5bc508962060.mp4",
+  "stage": "clip",
+  "label": "bad",
+  "why": "keeps moving after the pull-back",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "severe:timing_mismatch: the motion happens at other moments than in the reference (0.31s apart; at most 0.22s)",
+   "severe:motion_mismatch: still moving in its last quarter (2.66× the reference's mean) where the reference has settled (0.36×)",
+   "severe:added_text: A new 'WORLD SERIES 2026' text patch appears on the right sleeve next to the ray logo from moment 3 to the end. The start frame shows only the ray logo there (visible in close-up 1 at 0.5s and later).",
+   "severe:object_appeared: A large see-through ghost overlay, like a double exposure, sits over the jersey and the set in moments 10–11, then disappears at moment 12."
+  ],
+  "ms": 36256
+ },
+ {
+  "id": "clip-ok:/generated/3ab700409806d3ba5b787b9b.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "turn stitched to a still stretch",
+  "red": false,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:timing_mismatch: the motion happens at other moments than in the reference (0.17s apart; at most 0.23s)"
+  ],
+  "ms": 39093
+ },
+ {
+  "id": "clip-ok:/generated/da396efb9ea56a33c839ce9e.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "Grok take with the drift shifted back",
+  "red": true,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:timing_mismatch: the motion happens at other moments than in the reference (0.70s apart; at most 0.71s)",
+   "minor:product_changed: World Series chest patch: gold '2026' digits unreadable after the start frame, and the 'World Series' script garbled around 1.8s; patch shape and colours keep.",
+   "minor:ending_wrong: From moment 10 to the end he keeps both hands together at the front of the hem instead of letting his arms hang at his sides as in the reference and the end frame."
+  ],
+  "ms": 35532
+ },
+ {
+  "id": "clip-bad:/generated/5c86829f2c336251776043a7.mp4",
+  "stage": "clip",
+  "label": "bad",
+  "why": "wobbles back and jumps to another background",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "severe:frame_jump: the picture jumps at 1.93s (that frame changes 21.2× more than the frames around it)",
+   "severe:timing_mismatch: the motion happens at other moments than in the reference (0.28s apart; at most 0.23s)",
+   "minor:frame_jump: background behind the sleeve shifts from shelf/helmet/cap to hanging jerseys between consecutive frames while the jersey stays put — a brief framing jump"
+  ],
+  "ms": 47570
+ }
+]
