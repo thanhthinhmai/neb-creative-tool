@@ -20,6 +20,7 @@ interface Settings {
   motionMax: number;
   skipStillReference: boolean;
   motionPlan: boolean;
+  stillShots: boolean;
   autopilot: boolean;
   strict: boolean;
   freeFixes: boolean;
@@ -234,6 +235,12 @@ export function AutoFixSection() {
             disabled={busy}
             onChange={(on) => void save({ motionPlan: on })}
             label="Before the clips: rate each shot’s risk of coming out still, and rewrite the motion of shots the reference moves by its product (free)"
+          />
+          <Switch
+            checked={s.stillShots}
+            disabled={busy}
+            onChange={(on) => void save({ stillShots: on })}
+            label="Still shots without a video model (off by default): a shot that is a still picture in the reference — frozen, or one picture zoomed and panned evenly — is made from our frame with the same measured move. Never used for shots the reference filmed. New clones only; Regenerate in the editor makes a real clip."
           />
           <Switch checked={s.motion} disabled={busy} onChange={(on) => void save({ motion: on })} label="Check motion vs reference" />
           <Switch

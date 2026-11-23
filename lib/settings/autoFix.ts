@@ -45,6 +45,13 @@ export interface AutoFixSettings {
   motionMax: number;
   /** A reference stretch that barely moves gives a meaningless ratio: skip those shots. */
   skipStillReference: boolean;
+  /**
+   * Shots that are a still picture in the reference (frozen, or one picture zoomed and
+   * panned evenly — lib/social/stillShot.ts) are made from our frame with the same
+   * measured move, no video model. Off by default: the user rejected stills in place of
+   * shots the reference FILMED (2026-10-10); this only ever takes shots that are stills there.
+   */
+  stillShots: boolean;
   /** Before the clips: rate each shot's risk of coming out still and rewrite the motion of shots that move by their product (lib/social/motionRisk.ts). Free; on by default. */
   motionPlan: boolean;
   /**
@@ -109,6 +116,7 @@ export const AUTO_FIX_DEFAULTS: AutoFixSettings = {
   motionMax: 1.6,
   skipStillReference: true,
   motionPlan: true,
+  stillShots: false,
   autopilot: false,
   strict: true,
   // Off by default: the user rejected trims they did not ask for ("a failing shot is regenerated, not trimmed").
@@ -144,7 +152,7 @@ function num(v: unknown, label: string, min: number, max: number): number {
 
 export function saveAutoFixSettings(input: Partial<AutoFixSettings>): AutoFixSettings {
   const next = { ...readAutoFixSettings() };
-  for (const k of ['enabled', 'frames', 'clips', 'rounds', 'motion', 'skipStillReference', 'motionPlan', 'autopilot', 'strict', 'freeFixes', 'warp', 'holdDisputed', 'fallbackOnFault', 'bestTake', 'agentReview', 'agentFrameReview'] as const) if (input[k] !== undefined) next[k] = Boolean(input[k]);
+  for (const k of ['enabled', 'frames', 'clips', 'rounds', 'motion', 'skipStillReference', 'motionPlan', 'stillShots', 'autopilot', 'strict', 'freeFixes', 'warp', 'holdDisputed', 'fallbackOnFault', 'bestTake', 'agentReview', 'agentFrameReview'] as const) if (input[k] !== undefined) next[k] = Boolean(input[k]);
   if (input.fallbackVideo !== undefined) {
     const v = String(input.fallbackVideo ?? '').trim();
     if (v.length > 80) throw new Error('Fallback video model: at most 80 characters.');

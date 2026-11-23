@@ -7,6 +7,7 @@ import { run as ffmpeg, probeDuration, FFMPEG } from '../render/ffmpeg';
 
 const exec = promisify(execFile);
 import { save } from '../storage';
+import { stillOf, type StillMove } from './stillShot';
 import { describeCuts, flashInShot, frameTrack, gradualCuts, mixCuts, FPS as T_FPS, SIDE as T_SIDE, type CutTransition, type FrameTrack } from './transitions';
 
 /**
@@ -38,7 +39,15 @@ export interface DetectedShot {
    * Absent on the first shot and on projects analysed before transitions were read.
    */
   cutIn?: CutTransition;
+  /**
+   * The shot is a still picture — frozen, or moved as a whole at an even zoom and
+   * pan (lib/social/stillShot.ts). Absent when it is filmed, and on older analyses.
+   */
+  still?: StillMove;
 }
+
+/** SOCIAL_STILLS=off: do not look for still shots. */
+const STILLS = (process.env.SOCIAL_STILLS ?? 'on') !== 'off';
 
 /** SOCIAL_TRANSITIONS=off: cut as before (no hidden cuts, no flash check, no transitions). */
 const TRANSITIONS = (process.env.SOCIAL_TRANSITIONS ?? 'on') !== 'off';
@@ -159,12 +168,20 @@ export async function detectShots(file: string, key: string): Promise<{ duration
         firstFrameUrl: await still(s.startS + 0.01, `first-${index}`, 1080),
         lastFrameUrl: await still(Math.max(s.startS + 0.01, s.endS - LAST_FRAME_MARGIN_S), `last-${index}`, 1080),
         ...(index > 0 && described[index - 1] ? { cutIn: described[index - 1] } : {}),
+        ...(await stillFor(file, s.startS, s.endS)),
       });
     }
     return { durationS, shots: out };
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
+}
+
+/** `{ still }` when the shot is a still picture, else nothing. Never throws. */
+async function stillFor(file: string, startS: number, endS: number): Promise<{ still?: StillMove }> {
+  if (!STILLS) return {};
+  const still = await stillOf(file, startS, endS).catch(() => null);
+  return still ? { still } : {};
 }
 
 /** Every frame at FPS, SIDE×SIDE RGB, for the transition reading (lib/social/transitions.ts). */

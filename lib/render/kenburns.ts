@@ -278,6 +278,50 @@ export async function makeKenBurnsClip(args: {
   }
 }
 
+/**
+ * A still shot copied from the reference's own move (lib/social/stillShot.ts):
+ * a frame composed for this aspect ratio, zoomed and panned at the rates
+ * measured on the reference — zoom per second compounding, pan as a share of
+ * the visible picture per second. Panning needs room past the edges, so the
+ * picture starts just far enough in to travel the whole pan without showing
+ * an edge. A hold (all zero) is the frame as it is.
+ */
+export async function makeMeasuredStillClip(args: {
+  imagePath: string;
+  seconds: number;
+  aspectRatio: string;
+  zoomPerS: number;
+  panXPerS: number;
+  panYPerS: number;
+}): Promise<Buffer> {
+  const { w, h } = frameSize(args.aspectRatio);
+  const fps = 30;
+  const frames = Math.max(1, Math.round(args.seconds * fps));
+  const superW = w * 4;
+  const superH = h * 4;
+  const T = args.seconds;
+  // Room for the pan, in units of the visible picture: zoom z leaves (z − 1) of it to travel.
+  const travel = Math.max(Math.abs(args.panXPerS), Math.abs(args.panYPerS)) * T;
+  const base = 1 + travel * 1.05 + (travel > 0 ? 0.01 : 0);
+  const g = Math.log(1 + args.zoomPerS);
+  // Pulling out starts close and ends at `base`; pushing in starts at `base`.
+  const zoom = g >= 0 ? `${base.toFixed(5)}*exp(${g.toFixed(6)}*on/${fps})` : `${base.toFixed(5)}*exp(${g.toFixed(6)}*(on/${fps}-${T.toFixed(3)}))`;
+  // The picture travels right by panXPerS of the visible width a second: the window moves left.
+  const span = (p: number, dim: 'iw' | 'ih') => `${dim}/2-(${dim}/zoom/2)-(${p.toFixed(5)})*(on/${fps}-${(T / 2).toFixed(3)})*${dim}/zoom`;
+  const x = `max(0,min(iw-iw/zoom,${span(args.panXPerS, 'iw')}))`;
+  const y = `max(0,min(ih-ih/zoom,${span(args.panYPerS, 'ih')}))`;
+  const filter =
+    `[0:v]scale=${superW}:${superH}:force_original_aspect_ratio=increase,crop=${superW}:${superH},` +
+    `zoompan=z='${zoom}':x='${x}':y='${y}':d=${frames}:s=${w}x${h}:fps=${fps},format=yuv420p[v]`;
+  const out = tmp('still.mp4');
+  try {
+    await run(['-loop', '1', '-i', args.imagePath, '-t', String(T), '-filter_complex', filter, '-map', '[v]', '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-r', String(fps), '-movflags', '+faststart', out]);
+    return await readFile(out);
+  } finally {
+    await unlink(out).catch(() => {});
+  }
+}
+
 /** Convenience for callers holding bytes rather than a path. */
 export async function makeKenBurnsClipFromBuffer(args: {
   image: Buffer;

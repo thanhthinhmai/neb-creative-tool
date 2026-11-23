@@ -23,6 +23,7 @@ import { modelChoiceProblem, normalizeImageChoice, normalizeVideoChoice } from '
 import { templateFrameInstruction } from './templateFrame';
 import type { DetectedShot } from './video';
 import type { ClipPost } from './templateTypes';
+import { readAutoFixSettings } from '../settings/autoFix';
 import { audioCuts, retimeLines, spansFor, type Span } from './timeline';
 import { stampCreator } from '../library/creator';
 import { talentFor } from './talent';
@@ -384,6 +385,7 @@ export async function createSocialRun(
       ).catch(() => [] as { index: number; framing: string; endFraming: string | null }[])
     : [];
 
+  const stillShots = readAutoFixSettings().stillShots;
   let t = 0;
   for (const [index, { spec, seconds, role, refIndex, refStart, refEnd }] of list.entries()) {
     const photo = spec.photoIndex !== null ? photos[spec.photoIndex] : undefined;
@@ -420,7 +422,13 @@ export async function createSocialRun(
     const into = ref?.cutIn && refIndex !== null && prevRef === refIndex - 1 ? ref.cutIn.into : {};
     const nextDet = refIndex !== null && nextRef === refIndex + 1 ? detected0.find((d) => d.index === nextRef) : undefined;
     const edges: ClipPost = { ...into, ...(nextDet?.cutIn?.outOf ?? {}) };
-    const withEdges = (post: ClipPost | null): ClipPost | null => (Object.keys(edges).length ? { ...(post ?? {}), ...edges } : post);
+    // A still picture in the reference (lib/social/stillShot.ts), when Settings › QC & auto-fix › Still shots is on:
+    // made from our frame with its measured zoom and pan, no video model.
+    const still = stillShots && ref?.still ? ref.still : null;
+    const withEdges = (post: ClipPost | null): ClipPost | null => {
+      const out = Object.keys(edges).length ? { ...(post ?? {}), ...edges } : post;
+      return still ? { ...(out ?? {}), still } : out;
+    };
 
     // The reference's own amount of motion, and whether its camera moves.
     const motionOf = () =>

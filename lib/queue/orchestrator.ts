@@ -22,6 +22,7 @@ import { CAPTION_PRESETS } from '../domain/captions';
 import { makeKenBurnsClip, KENBURNS_VERSION, type PhotoMove } from '../render/kenburns';
 import { removeLetterbox } from '../render/letterbox';
 import { drawReplicaFrames, fitClipToShot } from '../social/replica';
+import { stillShotClip } from '../social/stillClip';
 import { adRefsFor, avoidNamesFor, checkAdShotFrames, checkClip, checkFrames, checkShotFrames, qcFlags, runReference, shotWindow } from '../social/clipQc';
 import { withClipHistory } from '../social/clipHistory';
 import { assessMotion } from '../social/motionRisk';
@@ -743,6 +744,10 @@ export async function generateMedia(
       await markWorking(seg.id, 'video_working');
       const copied = Boolean(seg.sceneUrl || seg.fitToShot);
       const make = async () => {
+        // A still shot of the reference (post.still): our frame with its measured zoom and pan, no vendor call.
+        if (copied && seg.post?.still) {
+          return { videoUrl: await stillShotClip(seg.frameUrl!, seg.endS - seg.startS, run.aspectRatio, seg.post), rawVideoUrl: null, durationS: seg.endS - seg.startS };
+        }
         const produced = await video.generate({
           startFrameUrl: seg.frameUrl!,
           endFrameUrl: seg.endFrameUrl,

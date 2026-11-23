@@ -1,4 +1,5 @@
 import type { OverlayStyle } from '../domain/captions';
+import type { StillMove } from './stillShot';
 
 /**
  * The edit applied to a shot's vendor clip before it fills the shot, kept in a
@@ -37,6 +38,12 @@ export interface ClipPost {
    * Belongs to one vendor clip: a new take or a hand edit drops it.
    */
   warp?: [number, number][];
+  /**
+   * The reference shot is a still picture (lib/social/stillShot.ts): the clip is
+   * our start frame with the reference's measured zoom and pan, made here —
+   * no video model. A regeneration the user starts drops it (a real clip then).
+   */
+  still?: StillMove;
 }
 
 /** The post without its re-timing (a template, a new take: the warp belongs to one vendor clip). */

@@ -387,6 +387,7 @@
         "motionMax",
         "skipStillReference",
         "motionPlan",
+        "stillShots",
         "autopilot",
         "strict",
         "freeFixes",
@@ -485,6 +486,10 @@
         "motionPlan": {
           "type": "boolean",
           "description": "Before the clips (at the frame review): rate each copied shot's risk of coming out still — short (< 2 s), handheld reference, moved by the product (a loose dress swinging) — and rewrite the motion of shots the reference moves by its product, with body movement of the same size, moving from the first frame. Free. Default false."
+        },
+        "stillShots": {
+          "type": "boolean",
+          "description": "Shots that are a still picture in the reference (frozen, or one picture zoomed and panned at an even rate) are made from our start frame with the measured zoom and pan (ClipPost.still), no video model. New clones only. Default false."
         },
         "autopilot": {
           "type": "boolean",
@@ -589,6 +594,9 @@
           "type": "boolean"
         },
         "motionPlan": {
+          "type": "boolean"
+        },
+        "stillShots": {
           "type": "boolean"
         },
         "autopilot": {

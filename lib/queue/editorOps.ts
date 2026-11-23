@@ -18,6 +18,7 @@ import { EXPORT_RATIOS, renderRun } from '../render/render';
 import { persistRemote, save, localPath } from '../storage';
 import { makeKenBurnsClip, KENBURNS_VERSION } from '../render/kenburns';
 import { actionWindow, composeReplicaMotion, cropFrameToReference, drawReplicaFrames, fitClipToShot, framingOf, zoomOutFrame } from '../social/replica';
+import { stillShotClip } from '../social/stillClip';
 import { adRefsFor, avoidNamesFor, checkAdShotFrames, checkClip, checkFrames, checkShotFrames, qcFlags, shotReferenceFor, type ShotPlace } from '../social/clipQc';
 import { withClipHistory } from '../social/clipHistory';
 import { assertArenaGen } from '../social/arena';
@@ -415,6 +416,7 @@ export async function editClip(segmentId: string, post: ClipPost | null, apply: 
   const [seg] = await db.select().from(segments).where(eq(segments.id, segmentId));
   if (!seg) throw new Error('Segment not found');
   if (['queued', 'frame_working', 'video_working'].includes(seg.state)) throw new Error('This shot is being generated.');
+  if (!seg.rawVideoUrl && seg.post?.still) throw new Error('This shot is a still made from its frame with the reference\'s own zoom and pan — there is no vendor clip to cut. Regenerate it for a real clip.');
   if (!seg.rawVideoUrl) throw new Error('This clip was made before the original was kept: regenerate it once, then it can be edited.');
   const rawSeconds = seg.generatedSeconds || seg.genLength;
   const clean = cleanPost(post, rawSeconds, seg.post);
@@ -790,6 +792,8 @@ export function postForNewTake(seg: Pick<Segment, 'post' | 'genLength' | 'startS
   if (seg.post?.whipOutS) out.whipOutS = seg.post.whipOutS;
   if (seg.post?.interpolate) out.interpolate = true;
   if (seg.post?.handheld) out.handheld = true;
+  // A still shot stays one (the caller drops it when the user asks for a real clip).
+  if (seg.post?.still) out.still = seg.post.still;
   return Object.keys(out).length ? out : null;
 }
 
@@ -1149,7 +1153,14 @@ async function executeRegenerate(job: Job): Promise<void> {
     const copied = Boolean(seg.sceneUrl || seg.fitToShot);
     // A new take is cut by the recipe's window, never by a hand-cut stretch of the old take.
     const nextPost = copied ? postForNewTake(seg, run.videoProvider) : null;
+    // A still shot is made again as a still only by the auto-fix (after a redrawn frame);
+    // a regeneration someone asks for — the user in the editor, the QC agent — is a real clip.
+    if (nextPost?.still && !job.payload.autoFix) delete nextPost.still;
     const make = async () => {
+      if (nextPost?.still) {
+        // No vendor call: a job that never reached one costs nothing (the refund rule).
+        return { videoUrl: await stillShotClip(frameUrl!, seg.endS - seg.startS, run.aspectRatio, nextPost), rawVideoUrl: null, durationS: seg.endS - seg.startS };
+      }
       await markVendorCall(job.id);
       const vid = await video.generate({
         startFrameUrl: frameUrl!,

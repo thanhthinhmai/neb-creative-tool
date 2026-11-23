@@ -359,6 +359,14 @@ link ─► yt-dlp ─► analyzeReference ─► planClone ─► build run ─
   stretches of the references joined by ~45 xfade transitions plus flash and
   blur cuts, and vendor clips (single takes) as negatives — 31% → 60% of 384
   samples found, false cuts on 150 vendor clips 2 → 2 (2026-11-23).
+- **Still shots** (`stillShot.ts`, `stillClip.ts`, Settings › QC & auto-fix › Still shots, off by default):
+  a reference shot that is a still picture — frozen, or one picture zoomed and
+  panned at an even rate (every frame the one before scaled and shifted the same,
+  nothing moving on its own) — is made from our frame with the measured zoom and
+  pan (`post.still`, `makeMeasuredStillClip`), no video model. Filmed shots never
+  pass (hand-held shake, a rush-in, fabric or hands moving). Regenerate in the
+  editor makes a real clip; the auto-fix keeps the still. After rea-video's
+  still_motion / static_hold (Apache-2.0).
 - **Reference** (`download.ts`, `analyze.ts`): yt-dlp fetches it (structure
   only, never its footage). Claude reads the first and last frame of every shot
   (`analyzeReference`), then maps it onto our product photos (`planClone`): what
