@@ -81,6 +81,8 @@ export function mergeOverlays(list: Overlay[]): Overlay[] {
     a.height === b.height &&
     a.look === b.look &&
     a.colour === b.colour &&
+    a.outline === b.outline &&
+    a.plate === b.plate &&
     Math.abs(a.end - b.start) < 0.02;
   const out: Overlay[] = [];
   for (const o of [...list].sort((a, b) => a.start - b.start)) {
@@ -145,6 +147,10 @@ export function buildAss(args: {
     // soft shadow — not the ad caption preset. Sized and placed per event.
     `Style: Social,${SOCIAL_FONT},${Math.round(height * 0.03)},&H00FFFFFF,&H00FFFFFF,&H90000000,&HA0000000,` +
       `0,0,0,0,100,100,0,0,1,${Math.max(1, Math.round(width / 900))},${Math.max(1, Math.round(width / 540))},5,${Math.round(width * 0.06)},${Math.round(width * 0.06)},0,1`,
+    // The social look on a plate (the reference's caption box): BorderStyle 3 draws the outline
+    // colour as an opaque box round the text, padded by Outline; no shadow.
+    `Style: SocialPlate,${SOCIAL_FONT},${Math.round(height * 0.03)},&H00000000,&H00000000,&H00FFFFFF,&H00000000,` +
+      `0,0,0,0,100,100,0,0,3,${Math.max(4, Math.round(width / 70))},0,5,${Math.round(width * 0.06)},${Math.round(width * 0.06)},0,1`,
     // Same look as the captions, smaller, anchored top centre (alignment 8).
     `Style: Head,${style.font},${Math.round(fontSize * 0.8)},${primary},${primary},${outlineColour},${back},` +
       `-1,0,0,0,100,100,0,0,${borderStyle},${outline},0,8,80,80,${Math.round(height * 0.08)},1`,
@@ -212,10 +218,17 @@ export function buildAss(args: {
       : `\\an5\\pos(${cx},${Math.round(height / 2)})${fs}`;
   };
 
-  // An overlay's own colour, as ASS writes it (&HBBGGRR&), outlined in black.
+  // A colour as ASS writes it (&HBBGGRR&), or null.
+  const hexToAss = (hex?: string) => {
+    const m = hex?.match(/^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
+    return m ? `&H${m[3]}${m[2]}${m[1]}&` : null;
+  };
+  // An overlay's own colour, outlined in its measured outline colour, else in black.
   const tint = (o: Overlay) => {
-    const m = o.colour?.match(/^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
-    return m ? `\\1c&H${m[3]}${m[2]}${m[1]}&\\3c&H000000&` : '';
+    const fill = hexToAss(o.colour);
+    const edge = hexToAss(o.outline);
+    if (!fill && !edge) return '';
+    return `${fill ? `\\1c${fill}` : ''}\\3c${edge ?? '&H000000&'}${edge ? `\\3a&H00&\\bord${Math.max(2, Math.round(width / 300))}` : ''}`;
   };
 
   // The social look's faint edge and soft shadow vanished on a light set (a
@@ -235,6 +248,14 @@ export function buildAss(args: {
         // the reference's own case.
         const at = overlayPlacement({ position: o.position ?? 'bottom', size: o.size ?? 'medium', y: o.y, height: o.height });
         const fs = Math.round((at.height * height) / CAP_HEIGHT_PER_EM);
+        const plate = hexToAss(o.plate);
+        if (plate) {
+          // On the reference's plate: its box colour behind the text, the text in its colour (black by default).
+          return (
+            `Dialogue: 2,${times},SocialPlate,,0,0,0,,{\\q0\\fad(120,120)\\an5\\pos(${cx},${Math.round(at.y * height)})\\fs${fs}\\1c${hexToAss(o.colour) ?? '&H000000&'}\\3c${plate}\\bord${Math.max(4, Math.round(fs * 0.28))}}` +
+            escapeText(displayText(o.text))
+          );
+        }
         return (
           `Dialogue: 2,${times},Social,,0,0,0,,{\\q0\\fad(120,120)${emphasis(o)}\\an5\\pos(${cx},${Math.round(at.y * height)})\\fs${fs}${tint(o)}}` +
           escapeText(displayText(o.text))

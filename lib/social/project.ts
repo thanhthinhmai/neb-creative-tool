@@ -113,7 +113,7 @@ export async function analyzeProject(id: string): Promise<void> {
     const { durationS, shots } = await detectShots(file, p.referenceVideoUrl);
     const read = await analyzeReference(shots);
     // The overlay text measured by OCR: its exact line and size, and its boxes (lib/social/onScreenText.ts).
-    const analysis = { ...read, shots: await measureOnScreenText(read.shots, shots) };
+    const analysis = { ...read, shots: await measureOnScreenText(read.shots, shots, file) };
     await db
       .update(socialProjects)
       .set({

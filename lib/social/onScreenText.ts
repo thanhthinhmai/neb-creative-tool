@@ -174,6 +174,257 @@ export async function eraseAreas(file: string, lines: TextLine[], overlayText: s
   });
 }
 
+/** The overlay's look as measured, in the stored analysis (build.ts overlayStyleFor turns it into OverlayStyle). */
+export interface TextLook {
+  textColour?: string;
+  textOutline?: string;
+  textPlate?: string;
+}
+
+const hex = (c: number[]) => '#' + c.map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('').toUpperCase();
+const luma = (c: number[]) => 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+const dist = (a: number[], b: number[]) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
+
+export const LOOK_LIMITS = {
+  /** The plate test, as in eraseAreas. */
+  plateStd: 14,
+  /** A text pixel on a plate differs from it by more than this. */
+  onPlate: 120,
+  /** An outline is kept only when its pixels are at least this share of the fill's, and this far darker or lighter. */
+  outlineShare: 0.2,
+  outlineContrast: 90,
+  /** Fill this close to white, with no plate or outline: the default look already is it. */
+  white: 232,
+  /** A plate inside the box: one colour group holds this share of it, tight to this spread (per channel)… */
+  plateShare: 0.5,
+  plateSpread: 25,
+  /** …that colour carries on just outside the box (this share of the near ring within plateEdge)… */
+  plateNear: 0.7,
+  /** …and has ended a line height out (this share of that far ring differs by more than plateEdge). */
+  plateEdge: 60,
+  plateEdgeShare: 0.4,
+  /** An outline's pixels lie within 2 px of the fill at least this often. */
+  outlineHug: 0.6,
+} as const;
+
+/**
+ * The overlay's colours, from the pixels inside its OCR boxes:
+ *   plate    the ring just outside the box is one flat colour (a plate bigger
+ *            than the box), or one tight colour fills most of the box while
+ *            the picture just outside differs (the box reaches past a
+ *            plate — the TikTok white caption box) → that is the plate, and
+ *            the fill is what on it differs most;
+ *   no plate the box's pixels in three colour groups (k-means): the group most
+ *            of the box's border falls in is the picture behind; of the other
+ *            two, a much darker (or lighter) one that is a real share of the
+ *            letters is the outline, the other the fill.
+ * White text with no plate or outline returns nothing: the social look is that.
+ */
+export async function textLook(file: string, lines: TextLine[]): Promise<TextLook | null> {
+  const L = LOOK_LIMITS;
+  if (!lines.length) return null;
+  const { data, info } = await sharp(file).removeAlpha().toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
+  const W = info.width;
+  const H = info.height;
+  const at = (x: number, y: number) => [data[(y * W + x) * 3], data[(y * W + x) * 3 + 1], data[(y * W + x) * 3 + 2]];
+  // The largest line speaks for the overlay.
+  const l = [...lines].sort((a, b) => (b.box.x1 - b.box.x0) * (b.box.y1 - b.box.y0) - (a.box.x1 - a.box.x0) * (a.box.y1 - a.box.y0))[0];
+  const x0 = Math.max(0, Math.floor(l.box.x0 * W));
+  const x1 = Math.min(W - 1, Math.ceil(l.box.x1 * W));
+  const y0 = Math.max(0, Math.floor(l.box.y0 * H));
+  const y1 = Math.min(H - 1, Math.ceil(l.box.y1 * H));
+  const bw = x1 - x0 + 1;
+  const bh = y1 - y0 + 1;
+  if (bw * bh < 60) return null;
+  const grid: number[][] = [];
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) grid.push(at(x, y));
+  const mean = (ps: number[][]) => [0, 1, 2].map((c) => ps.reduce((sum, q) => sum + q[c], 0) / Math.max(1, ps.length));
+  const ring: number[][] = [];
+  for (let x = Math.max(0, x0 - 4); x < Math.min(W, x1 + 4); x += 2) for (const y of [y0 - 3, y1 + 3]) if (y >= 0 && y < H) ring.push(at(x, y));
+  for (let y = y0; y <= y1; y += 2) for (const x of [x0 - 3, x1 + 3]) if (x >= 0 && x < W) ring.push(at(x, y));
+  const ringMean = mean(ring);
+  const ringStd = Math.sqrt(ring.reduce((sum, q) => sum + [0, 1, 2].reduce((t, c) => t + (q[c] - ringMean[c]) ** 2, 0), 0) / Math.max(1, ring.length * 3));
+  // A plate bigger than the box: the ring outside it is one flat colour.
+  if (ring.length > 8 && ringStd <= L.plateStd) {
+    const letters = grid.filter((q) => dist(q, ringMean) > L.onPlate);
+    if (letters.length >= grid.length * 0.03) return { textPlate: hex(ringMean), textColour: hex(mean(letters)) };
+  }
+  // Three colour groups (k-means on every other pixel), then every pixel labelled.
+  const sample = grid.filter((_, i) => i % 2 === 0);
+  const byLuma = [...sample].sort((a, b) => luma(a) - luma(b));
+  let cs = [byLuma[0], byLuma[Math.floor(byLuma.length / 2)], byLuma[byLuma.length - 1]].map((q) => [...q]);
+  const nearest = (q: number[]) => [0, 1, 2].reduce((best, k) => (dist(q, cs[k]) < dist(q, cs[best]) ? k : best), 0);
+  for (let it = 0; it < 8; it++) {
+    const lab = sample.map(nearest);
+    cs = cs.map((c, k) => {
+      const mine = sample.filter((_, i) => lab[i] === k);
+      return mine.length ? mean(mine) : c;
+    });
+  }
+  const label = grid.map(nearest);
+  const counts = [0, 1, 2].map((k) => label.filter((v) => v === k).length);
+  const spread = (k: number) => {
+    const mine = grid.filter((_, i) => label[i] === k);
+    return mine.reduce((sum, q) => sum + dist(q, cs[k]), 0) / Math.max(1, mine.length) / 3;
+  };
+  // A plate inside the box (the OCR box reaches past it): one tight colour holds most of the box,
+  // and the picture just outside the box is not that colour.
+  const dom = counts.indexOf(Math.max(...counts));
+  // The plate runs on just outside the box (the box sits inside it) and ends further out: a ring
+  // one line height away is mostly another colour. A flat wall or the jersey behind the letters
+  // has no such edge.
+  const lh = y1 - y0;
+  const far: number[][] = [];
+  const fx0 = x0 - lh, fx1 = x1 + lh, fy0 = y0 - lh, fy1 = y1 + lh;
+  for (let x = Math.max(0, fx0); x < Math.min(W, fx1); x += 2) for (const y of [fy0, fy1]) if (y >= 0 && y < H) far.push(at(x, y));
+  for (let y = Math.max(0, fy0); y < Math.min(H, fy1); y += 2) for (const x of [fx0, fx1]) if (x >= 0 && x < W) far.push(at(x, y));
+  const nearSame = ring.filter((q) => dist(q, cs[dom]) <= L.plateEdge).length / Math.max(1, ring.length);
+  const farDiffers = far.filter((q) => dist(q, cs[dom]) > L.plateEdge).length / Math.max(1, far.length);
+  const outsideDiffers = nearSame >= L.plateNear && farDiffers >= L.plateEdgeShare;
+  if (process.env.TEXT_DEBUG) console.log(`[look] clusters ${cs.map((c) => hex(c)).join(' ')} counts ${counts.map((c) => (c / grid.length).toFixed(2)).join(' ')} dom ${dom} spread ${spread(dom).toFixed(1)} near same ${nearSame.toFixed(2)} far differs ${farDiffers.toFixed(2)}`);
+  if (counts[dom] >= grid.length * L.plateShare && spread(dom) <= L.plateSpread && outsideDiffers) {
+    const letters = [0, 1, 2].filter((k) => k !== dom && counts[k] > 0).sort((a, b) => dist(cs[b], cs[dom]) - dist(cs[a], cs[dom]))[0];
+    if (letters !== undefined && dist(cs[letters], cs[dom]) >= L.onPlate) return { textPlate: hex(cs[dom]), textColour: hex(cs[letters]) };
+  }
+  // No plate: the group most of the box's border falls in is the picture behind.
+  const bgVotes = [0, 0, 0];
+  for (let i = 0; i < grid.length; i++) {
+    const x = i % bw;
+    const y = Math.floor(i / bw);
+    if (x < 2 || bw - 1 - x < 2 || y < 2 || bh - 1 - y < 2) bgVotes[label[i]]++;
+  }
+  const bg = bgVotes.indexOf(Math.max(...bgVotes));
+  const [a, b] = [0, 1, 2].filter((k) => k !== bg).sort((p, q) => counts[q] - counts[p]);
+  let fill = a;
+  let outline: number | null = null;
+  if (counts[b] >= counts[a] * L.outlineShare && Math.abs(luma(cs[a]) - luma(cs[b])) >= L.outlineContrast) {
+    const [light, dark] = luma(cs[a]) >= luma(cs[b]) ? [a, b] : [b, a];
+    // An outline hugs the letters: most of its pixels lie within 2 px of the fill. The navy of a
+    // jersey behind white letters was taken as their outline before this check.
+    const hugs = (k: number, other: number) => {
+      let n = 0;
+      let near = 0;
+      for (let i = 0; i < grid.length; i++) {
+        if (label[i] !== k) continue;
+        n++;
+        const x = i % bw;
+        const y = Math.floor(i / bw);
+        let found = false;
+        for (let dy = -2; dy <= 2 && !found; dy++) for (let dx = -2; dx <= 2 && !found; dx++) {
+          const xx = x + dx;
+          const yy = y + dy;
+          if (xx >= 0 && yy >= 0 && xx < bw && yy < bh && label[yy * bw + xx] === other) found = true;
+        }
+        if (found) near++;
+      }
+      return n ? near / n : 0;
+    };
+    fill = light;
+    if (hugs(dark, light) >= L.outlineHug) outline = dark;
+    else fill = counts[light] >= counts[dark] ? light : dark;
+  }
+  const f = cs[fill];
+  if (outline === null && Math.min(...f) >= L.white) return null;
+  return { textColour: hex(f), ...(outline !== null ? { textOutline: hex(cs[outline]) } : {}) };
+}
+
+/** When the overlay shows within the shot: in/out and, for text written "A → B", where each part starts (shot seconds). */
+export interface TextTimes {
+  textIn?: number;
+  textOut?: number;
+  textSplits?: number[];
+}
+
+/** Frames a second read to time the overlay. */
+const TIME_FPS = 4;
+/** Frames a second each change is then pinned with, between the two coarse frames it falls between. */
+const REFINE_FPS = 15;
+
+/**
+ * The overlay's timing inside the shot, read from frames TIME_FPS a second —
+ * only when the first and last frames say it does not simply span the shot
+ * (it is missing at one end, or it changes: "A → B"). Each frame's overlay
+ * lines are matched to the parts of the text; the first frame showing any
+ * part is the in, the last the out, and the first frame of each later part
+ * its split.
+ */
+export async function textTimes(video: string, startS: number, endS: number, overlayText: string, atFirst: boolean, atLast: boolean): Promise<TextTimes | null> {
+  // Each part on its own: a short part ("I've got you") is no strong line against the whole text.
+  const parts = overlayText.split(/\s*→\s*/).map((p) => p.trim()).filter((p) => normText(p).length >= 2);
+  if (atFirst && atLast && parts.length <= 1) return null;
+  const dur = endS - startS;
+  if (dur < 0.5) return null;
+  const { mkdtemp, readdir, rm } = await import('node:fs/promises');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { run } = await import('../render/ffmpeg');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'text-times-'));
+  try {
+    // The part whose lines a frame shows most of (by letters matched), or null for none.
+    const partOf = async (file: string): Promise<number | null> => {
+      const read = await readText(file);
+      let part: number | null = null;
+      let most = 0;
+      parts.forEach((p, k) => {
+        const n = overlayLines(read, p).reduce((sum, l) => sum + normText(l.text).length, 0);
+        if (n > most) {
+          most = n;
+          part = k;
+        }
+      });
+      return part;
+    };
+    // Frames of [fromS, toS) of the shot (shot seconds) at `fps`, each with its time.
+    let batch = 0;
+    const framesOf = async (fromS: number, toS: number, fps: number): Promise<{ t: number; file: string }[]> => {
+      const tag = `b${batch++}`;
+      await run(['-ss', (startS + fromS).toFixed(3), '-t', Math.max(0.05, toS - fromS).toFixed(3), '-i', video, '-vf', `fps=${fps}`, path.join(dir, `${tag}-%03d.png`)]);
+      const files = (await readdir(dir)).filter((f) => f.startsWith(`${tag}-`)).sort();
+      return files.map((f, i) => ({ t: fromS + i / fps, file: path.join(dir, f) }));
+    };
+    const seen: { t: number; part: number | null }[] = [];
+    for (const f of await framesOf(0.04, dur - 0.04, TIME_FPS)) seen.push({ t: f.t, part: await partOf(f.file) });
+    if (!seen.some((x) => x.part !== null)) return null;
+    // Each change, pinned between the two coarse frames it falls between, REFINE_FPS a second.
+    const pin = async (i: number): Promise<number> => {
+      const a = seen[i];
+      const b = seen[i + 1];
+      for (const f of await framesOf(a.t + 1 / REFINE_FPS, b.t, REFINE_FPS)) if ((await partOf(f.file)) === b.part) return f.t;
+      return b.t;
+    };
+    const firstShown = seen.findIndex((x) => x.part !== null);
+    const lastShown = seen.length - 1 - [...seen].reverse().findIndex((x) => x.part !== null);
+    const textIn = firstShown > 0 ? await pin(firstShown - 1) : 0;
+    let textOut = dur;
+    if (lastShown < seen.length - 1) {
+      // The out: the first fine frame with nothing on screen.
+      const a = seen[lastShown];
+      const b = seen[lastShown + 1];
+      textOut = b.t;
+      for (const f of await framesOf(a.t + 1 / REFINE_FPS, b.t, REFINE_FPS)) {
+        if ((await partOf(f.file)) === null) {
+          textOut = f.t;
+          break;
+        }
+      }
+    }
+    const textSplits: number[] = [];
+    for (let k = 1; k < parts.length; k++) {
+      const i = seen.findIndex((x) => x.part === k);
+      if (i > 0) textSplits.push(Math.round((await pin(i - 1)) * 100) / 100);
+    }
+    const round = (v: number) => Math.round(v * 100) / 100;
+    const step = 1 / TIME_FPS;
+    return {
+      ...(textIn > step / 2 ? { textIn: round(textIn) } : {}),
+      ...(dur - textOut > step / 2 ? { textOut: round(textOut) } : {}),
+      ...(parts.length > 1 && textSplits.length === parts.length - 1 ? { textSplits } : {}),
+    };
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 type ShotInfo = { index: number; onScreenText?: string | null; textY?: number | null; textHeight?: number | null; overlayBoxes?: OverlayBoxes; cleanFrames?: CleanFrames };
 
 /** The shot's first and last frames with the overlay erased; null where there was none to erase. */
@@ -188,7 +439,7 @@ export interface CleanFrames {
  * (overlayBoxes, for erasing it from the frames the image model copies).
  * Never throws: OCR that cannot run leaves the analysis as it was.
  */
-export async function measureOnScreenText<S extends ShotInfo>(shots: S[], detected: DetectedShot[], log: (line: string) => void = console.log): Promise<S[]> {
+export async function measureOnScreenText<S extends ShotInfo>(shots: S[], detected: DetectedShot[], video?: string | null, log: (line: string) => void = console.log): Promise<S[]> {
   if (!ENABLED) return shots;
   const out: S[] = [];
   for (const s of shots) {
@@ -206,7 +457,11 @@ export async function measureOnScreenText<S extends ShotInfo>(shots: S[], detect
       const last = await read(d.lastFrameUrl);
       const m = measureOverlay(first.length ? first : last);
       const cleanFrames = { first: await cleanFrame(d.firstFrameUrl, first, s.onScreenText!).catch(() => null), last: await cleanFrame(d.lastFrameUrl, last, s.onScreenText!).catch(() => null) };
-      out.push({ ...s, ...(m ?? {}), overlayBoxes: { first, last }, ...(cleanFrames.first || cleanFrames.last ? { cleanFrames } : {}) });
+      // Its look (colour, outline, plate) and when it shows.
+      const styleFrom = first.length ? d.firstFrameUrl : last.length ? d.lastFrameUrl : undefined;
+      const look = styleFrom && localPath(styleFrom) ? await textLook(localPath(styleFrom)!, first.length ? first : last).catch(() => null) : null;
+      const times = video && (first.length || last.length) ? await textTimes(video, d.startS, d.endS, s.onScreenText!, first.length > 0, last.length > 0).catch(() => null) : null;
+      out.push({ ...s, ...(m ?? {}), ...(look ?? {}), ...(times ?? {}), overlayBoxes: { first, last }, ...(cleanFrames.first || cleanFrames.last ? { cleanFrames } : {}) });
     } catch (err) {
       log(`[ocr] shot ${s.index}: on-screen text not measured (${err instanceof Error ? err.message : err})`);
       out.push(s);

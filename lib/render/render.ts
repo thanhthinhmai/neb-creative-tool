@@ -5,7 +5,7 @@ import { and, asc, eq, isNull } from 'drizzle-orm';
 import { db } from '../db';
 import { runs, segments as segmentsTable, projects, socialTemplates, exportVersions } from '../db/schema';
 import { save, localPath } from '../storage';
-import { CAPTION_PRESETS, parseHeadline, type CaptionStyle } from '../domain/captions';
+import { CAPTION_PRESETS, overlayParts, parseHeadline, type CaptionStyle } from '../domain/captions';
 import type { WordTiming } from '../domain/types';
 import { run as ffmpeg, frameSize } from './ffmpeg';
 import { upscaleClip } from './upscale';
@@ -127,9 +127,10 @@ export async function renderRun(
       width: w,
       height: h,
       headline: parseHeadline(project?.headline),
+      // Each shot's text inside its measured in/out times, split where it changes ("A → B").
       overlays: rows
         .filter((r) => r.overlayText)
-        .map((r) => ({ start: r.startS, end: r.endS, text: r.overlayText!, ...r.overlayStyle })),
+        .flatMap((r) => overlayParts(r.startS, r.endS, r.overlayText!, r.overlayStyle).map((p) => ({ ...r.overlayStyle, ...p }))),
       durationS: run.audioSeconds ?? 0,
     });
     await writeFile(path.join(dir, 'captions.ass'), ass, 'utf8');

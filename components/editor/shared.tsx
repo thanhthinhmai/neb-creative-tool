@@ -247,8 +247,13 @@ export function SocialOverlay({ text, overlayStyle }: { text: string; overlaySty
           fontWeight: 600,
           fontSize: `${(at.height / CAP_HEIGHT_PER_EM) * 100}cqh`,
           lineHeight: 1.2,
-          color: '#fff',
-          textShadow: '0 0.15cqh 0.5cqh rgba(0,0,0,0.6)',
+          // The reference's measured look (lib/social/onScreenText.ts), as the export draws it.
+          color: overlayStyle.colour ?? (overlayStyle.plate ? '#000' : '#fff'),
+          ...(overlayStyle.plate
+            ? { background: overlayStyle.plate, padding: '0.2em 0.35em', boxDecorationBreak: 'clone', WebkitBoxDecorationBreak: 'clone' }
+            : overlayStyle.outline
+              ? { WebkitTextStroke: `0.12em ${overlayStyle.outline}`, paintOrder: 'stroke fill' }
+              : { textShadow: '0 0.15cqh 0.5cqh rgba(0,0,0,0.6)' }),
           whiteSpace: 'pre-line',
           ...captionAnimation('fade'),
         }}

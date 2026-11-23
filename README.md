@@ -375,7 +375,12 @@ link ─► yt-dlp ─► analyzeReference ─► planClone ─► build run ─
   line and capital height are measured (`textY`, `textHeight`), and the frames a
   copied shot is drawn from get the overlay erased with LaMa (`cleanFrames`:
   plate, glow and emoji included), so the image model does not redraw the
-  caption. `SOCIAL_OCR=off`, `SOCIAL_ERASE_TEXT=off`. Adds ~5 s a shot to the analysis.
+  caption. Its look is measured too — fill, outline, or the plate behind it
+  (`textLook`) — and when it shows: in/out, and where text written "A → B"
+  changes (`textTimes`, 4 fps then pinned at 15 fps). The export and the editor
+  draw our text in that look at those times (`overlayParts`); the arrow is never
+  shown. `SOCIAL_OCR=off`, `SOCIAL_ERASE_TEXT=off`. Adds ~5 s a shot to the
+  analysis, ~8 s more for a shot whose text changes.
 - **Reference** (`download.ts`, `analyze.ts`): yt-dlp fetches it (structure
   only, never its footage). Claude reads the first and last frame of every shot
   (`analyzeReference`), then maps it onto our product photos (`planClone`): what

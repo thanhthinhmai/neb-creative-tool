@@ -23,7 +23,7 @@ import { modelChoiceProblem, normalizeImageChoice, normalizeVideoChoice } from '
 import { templateFrameInstruction } from './templateFrame';
 import type { DetectedShot } from './video';
 import type { ClipPost } from './templateTypes';
-import type { CleanFrames } from './onScreenText';
+import type { CleanFrames, TextLook, TextTimes } from './onScreenText';
 import { readAutoFixSettings } from '../settings/autoFix';
 import { audioCuts, retimeLines, spansFor, type Span } from './timeline';
 import { stampCreator } from '../library/creator';
@@ -75,6 +75,19 @@ export function formatWords(aspect: string): string {
   return aspect === '1:1' ? 'square 1:1' : aspect === '16:9' ? 'horizontal 16:9' : 'vertical 9:16';
 }
 
+/** The overlay look and timing OCR measured on the reference shot, as OverlayStyle fields. */
+function measuredLook(info?: unknown): Partial<OverlayStyle> {
+  const m = (info ?? {}) as TextLook & TextTimes;
+  return {
+    ...(m.textColour ? { colour: m.textColour } : {}),
+    ...(m.textOutline ? { outline: m.textOutline } : {}),
+    ...(m.textPlate ? { plate: m.textPlate } : {}),
+    ...(m.textIn != null ? { inS: m.textIn } : {}),
+    ...(m.textOut != null ? { outS: m.textOut } : {}),
+    ...(m.textSplits?.length ? { splits: m.textSplits } : {}),
+  };
+}
+
 export function overlayStyleFor(spec: Spec, info?: ReferenceAnalysis['shots'][number]): OverlayStyle {
   const position = spec.overlayPosition ?? 'bottom';
   const size = spec.overlaySize ?? 'medium';
@@ -84,6 +97,8 @@ export function overlayStyleFor(spec: Spec, info?: ReferenceAnalysis['shots'][nu
     look: 'social',
     ...(info?.textY != null && info.textPosition === position ? { y: info.textY } : {}),
     ...(info?.textHeight != null && info.textSize === size ? { height: info.textHeight } : {}),
+    // Measured on the reference by OCR (lib/social/onScreenText.ts): its colours and when it shows.
+    ...measuredLook(info),
   };
 }
 

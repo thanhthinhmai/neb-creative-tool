@@ -20,7 +20,7 @@ import { claimRun } from '../lib/queue/claim';
 import { resumeRun } from '../lib/queue/orchestrator';
 import { renderRun } from '../lib/render/render';
 import { buildAss } from '../lib/render/captions';
-import { CAPTION_PRESETS, displayText } from '../lib/domain/captions';
+import { CAPTION_PRESETS, displayText, overlayParts } from '../lib/domain/captions';
 import { mockImageCalls } from '../lib/providers';
 import { freeLengthFor } from '../lib/social/pipeline';
 import { FFMPEG } from '../lib/render/ffmpeg';
@@ -229,6 +229,27 @@ async function main() {
     check('the same caption across a cut is one event, not a fade out and in', socialLines.length === 1 && socialLines[0].startsWith('Dialogue: 2,0:00:00.00,0:00:03.47'), socialLines.join(' | '));
     check('the social caption sits on the measured line at the measured size, accents kept', /\\an5\\pos\(540,221\)\\fs58\}Astros Día de los Muertos Jersey$/.test(socialLines[0] ?? ''), socialLines[0]);
     check('emoji are removed before rendering', displayText('Día de los Muertos Jersey 💀🌼') === 'Día de los Muertos Jersey');
+
+    // Text that changes within a shot, and the reference's measured look (lib/social/onScreenText.ts).
+    const parts = overlayParts(10, 12, "I've got you → This is the book nook kit", { splits: [0.67] });
+    check('text written "A → B" plays as two events, split at the measured time', parts.length === 2 && parts[0].end === 10.67 && parts[1].start === 10.67 && parts[1].end === 12, JSON.stringify(parts));
+    check('the arrow itself is never shown', parts.every((p) => !p.text.includes('→')));
+    const even = overlayParts(0, 3, 'A → B → C');
+    check('...split evenly when nothing was measured', even.length === 3 && even[1].start === 1 && even[2].start === 2, JSON.stringify(even));
+    const late = overlayParts(5, 7, 'NEW DROP', { inS: 0.5, outS: 1.6 });
+    check('text that comes in late and leaves early keeps its times', late.length === 1 && late[0].start === 5.5 && Math.abs(late[0].end - 6.6) < 1e-9, JSON.stringify(late));
+    const looks = buildAss({
+      style: CAPTION_PRESETS[0].style,
+      words: [],
+      width: 1080,
+      height: 1920,
+      overlays: [
+        { start: 0, end: 1, text: 'ON A PLATE', position: 'top', size: 'small', look: 'social', y: 0.22, height: 0.028, plate: '#FAFAFA', colour: '#0B0B0B' },
+        { start: 1, end: 2, text: 'OUTLINED', position: 'top', size: 'small', look: 'social', y: 0.12, height: 0.022, colour: '#E8F514', outline: '#575906' },
+      ],
+    });
+    check('a measured plate is drawn as a box in its colour behind the text', /SocialPlate,.*\\1c&H0B0B0B&\\3c&HFAFAFA&.*ON A PLATE/.test(looks), looks.split('\n').find((l) => l.includes('ON A PLATE')));
+    check('a measured outline is drawn in its colour round the fill', /Social,.*\\1c&H14F5E8&\\3c&H065957&\\3a&H00&\\bord\d+.*OUTLINED/.test(looks), looks.split('\n').find((l) => l.includes('OUTLINED')));
 
     // ── Prompt route: Claude's picture prompt -> image model -> Grok ─────────
     console.log('\n── prompt route ──');

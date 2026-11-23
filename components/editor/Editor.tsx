@@ -10,6 +10,7 @@ import {
   CAPTION_TREATMENTS,
   HEADLINE_MAX_CHARS,
   displayText,
+  overlayParts,
   parseHeadline,
   treatmentColours,
   type CaptionStyle,
@@ -677,7 +678,11 @@ export function Editor({ runId }: { runId: string }) {
                 // centred on the measured line, at the measured letter height,
                 // sized against the canvas height (cqh). Keyed on the text, so
                 // the same caption across a cut does not fade out and back in.
-                <SocialOverlay key={activeSegment.overlayText} text={activeSegment.overlayText} overlayStyle={activeSegment.overlayStyle} />
+                // The part of the text showing at the playhead (measured in/out and "A → B" splits, as the export).
+                (() => {
+                  const part = overlayParts(activeSegment.startS, activeSegment.endS, activeSegment.overlayText, activeSegment.overlayStyle).find((p) => playhead >= p.start && playhead < p.end);
+                  return part ? <SocialOverlay key={part.text} text={part.text} overlayStyle={activeSegment.overlayStyle} /> : null;
+                })()
               )}
               {activeSegment?.overlayText && activeSegment.overlayStyle?.look !== 'social' && (
                 // Mirrors the export's "Overlay" style: caption look at 125%,

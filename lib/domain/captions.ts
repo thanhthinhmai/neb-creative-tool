@@ -160,6 +160,37 @@ export interface OverlayStyle {
    * light set — the social look's faint edge vanished on a white wall.
    */
   emphasis?: 'strong';
+  /** The outline's colour, '#RRGGBB', drawn round `colour` (measured on the reference, lib/social/onScreenText.ts). */
+  outline?: string;
+  /** A box behind the text, '#RRGGBB' — the reference's caption plate (the TikTok white box). */
+  plate?: string;
+  /** When the text shows inside its shot, seconds from the shot's start (measured); the whole shot when absent. */
+  inS?: number;
+  outS?: number;
+  /** Text written "A → B" (it changes within the shot): the shot seconds each next part starts at. Even parts when absent. */
+  splits?: number[];
+}
+
+/** How the analysis writes text that changes within a shot: "I've got you → This is the book nook kit". */
+export const OVERLAY_PART_BREAK = /\s*→\s*/;
+
+/**
+ * A shot's on-screen text as the events it shows as: inside its in/out times,
+ * and split at each "→" into parts — at the measured change times, else evenly.
+ * The arrow itself is never shown (it was, on every shot whose text changed).
+ */
+export function overlayParts(startS: number, endS: number, text: string, style?: Pick<OverlayStyle, 'inS' | 'outS' | 'splits'> | null): { start: number; end: number; text: string }[] {
+  const dur = endS - startS;
+  const parts = text.split(OVERLAY_PART_BREAK).map((p) => p.trim()).filter(Boolean);
+  if (!parts.length || !(dur > 0)) return [];
+  const within = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= dur;
+  let a = within(style?.inS) ? style!.inS! : 0;
+  let b = within(style?.outS) ? style!.outS! : dur;
+  // A window too short to read is a misreading: the whole shot then.
+  if (b - a < Math.min(0.4, dur * 0.5)) [a, b] = [0, dur];
+  const cuts = style?.splits?.length === parts.length - 1 && style.splits.every((s, i) => within(s) && s > a && s < b && (i === 0 || s > style.splits![i - 1])) ? style.splits : parts.slice(1).map((_, i) => a + ((b - a) * (i + 1)) / parts.length);
+  const edges = [a, ...cuts, b];
+  return parts.map((p, i) => ({ start: startS + edges[i], end: startS + edges[i + 1], text: p }));
 }
 
 /** Capital-letter height, as a fraction of the frame height, for each coarse size. */
