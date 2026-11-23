@@ -284,6 +284,25 @@ async function eraseFrame(m: Awaited<ReturnType<typeof openModel>>, frame: Buffe
   return ran;
 }
 
+/**
+ * A still picture with the rectangles erased (the reference frame a copied shot
+ * is drawn from, its on-screen text taken out — lib/social/onScreenText.ts).
+ * Returns PNG bytes at the picture's own size.
+ */
+export async function eraseImage(input: string | Buffer, rects: EraseRect[]): Promise<Buffer> {
+  const { data, info } = await sharp(input).removeAlpha().toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
+  const patches = planPatches(rects, info.width, info.height);
+  if (!patches.length) throw new Error('No area to erase.');
+  const m = await openModel();
+  try {
+    const frame = Buffer.from(data);
+    await eraseFrame(m, frame, info.width, patches);
+    return await sharp(frame, { raw: { width: info.width, height: info.height, channels: 3 } }).png().toBuffer();
+  } finally {
+    closeModel();
+  }
+}
+
 export interface EraseVideoArgs {
   /** The source file and the stretch of it (seconds). */
   input: string;

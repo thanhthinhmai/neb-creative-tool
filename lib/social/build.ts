@@ -23,6 +23,7 @@ import { modelChoiceProblem, normalizeImageChoice, normalizeVideoChoice } from '
 import { templateFrameInstruction } from './templateFrame';
 import type { DetectedShot } from './video';
 import type { ClipPost } from './templateTypes';
+import type { CleanFrames } from './onScreenText';
 import { readAutoFixSettings } from '../settings/autoFix';
 import { audioCuts, retimeLines, spansFor, type Span } from './timeline';
 import { stampCreator } from '../library/creator';
@@ -393,6 +394,7 @@ export async function createSocialRun(
     const detail = spec.detailPhotoIndex !== null && spec.detailPhotoIndex !== undefined ? photos[spec.detailPhotoIndex] : undefined;
     const ref = refIndex !== null ? detected0.find((d) => d.index === refIndex) : undefined;
     const info = refIndex !== null ? analysis?.shots.find((x) => x.index === refIndex) : undefined;
+    const clean = (info as { cleanFrames?: CleanFrames } | undefined)?.cleanFrames;
     const startS = +t.toFixed(3);
     const endS = +(t + seconds).toFixed(3);
     t += seconds;
@@ -480,8 +482,9 @@ export async function createSocialRun(
         characterKey: spec.hasPerson ? talentKey : null,
         productInShot: true,
         refUrls: [photo?.url, detail?.url].filter((u): u is string => Boolean(u)),
-        sceneUrl: ref.firstFrameUrl,
-        sceneEndUrl: spec.useEndFrame ? (ref.lastFrameUrl ?? null) : null,
+        // The reference frames with their overlay text erased, where it was found (lib/social/onScreenText.ts).
+        sceneUrl: clean?.first ?? ref.firstFrameUrl,
+        sceneEndUrl: spec.useEndFrame ? (clean?.last ?? ref.lastFrameUrl ?? null) : null,
         needsEndFrame: Boolean(spec.useEndFrame && ref.lastFrameUrl),
         endFramePrompt: endInstruction,
         frameSubject: instruction,

@@ -367,6 +367,15 @@ link ─► yt-dlp ─► analyzeReference ─► planClone ─► build run ─
   pass (hand-held shake, a rush-in, fabric or hands moving). Regenerate in the
   editor makes a real clip; the auto-fix keeps the still. After rea-video's
   still_motion / static_hold (Apache-2.0).
+- **On-screen text** (`lib/render/ocr.ts`, `onScreenText.ts`): PaddleOCR PP-OCRv5 (det +
+  Latin rec, ONNX, ~13 MB downloaded once, no Python) reads each shot's first and
+  last frame. A line is the overlay only when it is the text the analysis read as
+  the overlay (accent- and slip-tolerant match, caption-sized, short lines only
+  next to a long one) — text printed on the product is never taken. The overlay's
+  line and capital height are measured (`textY`, `textHeight`), and the frames a
+  copied shot is drawn from get the overlay erased with LaMa (`cleanFrames`:
+  plate, glow and emoji included), so the image model does not redraw the
+  caption. `SOCIAL_OCR=off`, `SOCIAL_ERASE_TEXT=off`. Adds ~5 s a shot to the analysis.
 - **Reference** (`download.ts`, `analyze.ts`): yt-dlp fetches it (structure
   only, never its footage). Claude reads the first and last frame of every shot
   (`analyzeReference`), then maps it onto our product photos (`planClone`): what

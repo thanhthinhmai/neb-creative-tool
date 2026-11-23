@@ -10,6 +10,7 @@ import { run as ffmpeg } from '../render/ffmpeg';
 import { analyzeReference, planClone } from './analyze';
 import { detectShots, type DetectedShot } from './video';
 import { downloadReference } from './download';
+import { measureOnScreenText } from './onScreenText';
 import type { ReferenceAnalysis, SocialPhoto } from './schema';
 import { prepareVoice } from '../voice/project';
 
@@ -110,7 +111,9 @@ export async function analyzeProject(id: string): Promise<void> {
     const file = localPath(p.referenceVideoUrl);
     if (!file) throw new Error('The reference video is not on disk.');
     const { durationS, shots } = await detectShots(file, p.referenceVideoUrl);
-    const analysis = await analyzeReference(shots);
+    const read = await analyzeReference(shots);
+    // The overlay text measured by OCR: its exact line and size, and its boxes (lib/social/onScreenText.ts).
+    const analysis = { ...read, shots: await measureOnScreenText(read.shots, shots) };
     await db
       .update(socialProjects)
       .set({
