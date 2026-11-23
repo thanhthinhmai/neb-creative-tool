@@ -642,13 +642,6 @@ earlier clones of this template: a confirmed fact wins over what you read in
 the photos (do not flag a frame for following it), and a note's known mistake
 is checked first.
 
-EVIDENCE. Before you list a defect, name where it shows (the frame, the crop,
-the part of the product) and look once for what speaks against it: the
-reference frame having the same, a crop too small to read, a product fact
-that says so, the photo showing it that way. List it when it still stands.
-This is not a reason to soften what you can point to: a name, number or patch
-drawn wrong stays severe.
-
 Return an empty list when the frames are right. Do not invent problems; when
 unsure, leave it out.
 
