@@ -62,9 +62,15 @@ export interface ClipMeasure {
 export const MEASURE_LIMITS = {
   /** Mean whole-frame motion (per second) below which a stretch counts as still. */
   still: 9,
-  /** timingS above max(abs, rel × shot): severe; above half of that: minor. */
+  /**
+   * timingS above max(abs, rel × shot): severe; above half of that: minor.
+   * rel was 0.12: it marked 5 of the 14 clips of the runs the user accepted
+   * (Houston d0094b1d, Dodgers cc8052dc, Valenzuela cc5269cc) red for timing
+   * 0.22–0.39 s off on 2–2.7 s shots; at 0.16 every rejected Rays take is still
+   * caught (scripts/tune-clip-measure.ts, 2026-11-23).
+   */
   timingAbs: 0.22,
-  timingRel: 0.12,
+  timingRel: 0.16,
   /** amount outside [min, max]: severe. */
   amountMin: 0.45,
   amountMax: 2.2,
@@ -474,8 +480,10 @@ export function disputeIssues<T extends QcIssue>(picture: T[], m: ClipMeasure | 
 }
 
 /** The measured faults as QC issues (the same list the picture check fills). */
-export function measureIssues(m: ClipMeasure): QcIssue[] {
-  const L = MEASURE_LIMITS;
+/** The limits as a type: the ones in force, or others being tried (scripts/tune-clip-measure.ts). */
+export type MeasureLimits = { [K in keyof typeof MEASURE_LIMITS]: number };
+
+export function measureIssues(m: ClipMeasure, L: MeasureLimits = MEASURE_LIMITS): QcIssue[] {
   const out: QcIssue[] = [];
   // Kind "other": reported, not chased by the auto-fix (no clip model draws the creator's drop-in).
   if (m.missingIntro) out.push({ kind: 'other', severity: 'minor', note: 'the reference opens with a quick move into frame (a drop-in) that ours does not have', atS: 0 });

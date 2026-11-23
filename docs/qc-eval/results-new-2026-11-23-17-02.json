@@ -1,0 +1,339 @@
+[
+ {
+  "id": "clip-ok:/generated/0ffa6c08926823496a8bd3e0.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "accepted run d0094b1d",
+  "red": true,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:timing_mismatch: the motion happens at other moments than in the reference (0.22s apart; at most 0.38s)",
+   "minor:camera_mismatch: Push-in is much smaller than the reference: by moment 12 our clip still shows full STROS, the whole 27 and the MLB tag, while the reference is tight on TROS and 27 from moment 5 with the tag nearly gone"
+  ],
+  "ms": 32647
+ },
+ {
+  "id": "clip-ok:/generated/3cf67013e2afdff4e410f32d.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "accepted run d0094b1d",
+  "red": false,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:other: the reference opens with a quick move into frame (a drop-in) that ours does not have",
+   "minor:timing_mismatch: the motion happens at other moments than in the reference (0.27s apart; at most 0.42s)"
+  ],
+  "ms": 33045
+ },
+ {
+  "id": "clip-ok:/generated/d6ee8b311b5d3a9c4e64ed09.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "accepted run d0094b1d",
+  "red": true,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:timing_mismatch: the motion happens at other moments than in the reference (0.25s apart; at most 0.33s)",
+   "minor:extra_hands: A hand comes in from the left and holds the bag by the sleeve patch at moments 3–5. The reference has no hand at moment 3, and the prompt asked for no other movement. The patch stays intact.",
+   "minor:camera_mismatch: The punch-in toward the patch blurs at moment 6, then jumps back to a still wide shot at moment 7. A second radial-blur push follows at moments 9–10 and resets to wide again at 11. This doesn't follow the path of the reference.",
+   "minor:ending_wrong: The clip ends on a clean, still, wide shot of the bagged jersey. The reference ends in a zoom-blur burst, and the prompt asked for a blurred burst ending."
+  ],
+  "ms": 45522
+ },
+ {
+  "id": "clip-ok:/generated/f01055ad856efb0fc5689fbf.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "accepted run d0094b1d",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "minor:timing_mismatch: the motion happens at other moments than in the reference (0.30s apart; at most 0.35s)",
+   "severe:camera_mismatch: moves 3.2× as much as the reference (allowed 0.45–2.2×)"
+  ],
+  "ms": 31465
+ },
+ {
+  "id": "clip-ok:/generated/b3b0265350bffff7f05222eb.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "accepted run d0094b1d",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "minor:short_clip: 2.06s for a 2.11s shot",
+   "minor:timing_mismatch: the motion happens at other moments than in the reference (0.23s apart; at most 0.32s)",
+   "severe:extra_hands: Hands come in from the left and right and grab both sleeves at moments 2–3. The reference has no hands, and close-up 3 at 0.2s shows a hand touching the sleeve patch.",
+   "minor:product_changed: The 'DIA DE LOS' line on the sugar-skull sleeve patch garbles to something like 'IEA DI LOS' from 0.2s onward. 'ASTROS' stays readable.",
+   "minor:ending_wrong: The clip darkens almost to black around moments 8–9, then brightens back to full light by moments 10–12. The reference dims only at the end (moments 11–12), so our clip ends bright with no fade-out."
+  ],
+  "ms": 44254
+ },
+ {
+  "id": "clip-ok:/generated/4323713329c9c003d188a44a.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "accepted run cc8052dc",
+  "red": false,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:other: The jersey jumps from inside the bag (moment 7) to lying free on the carpet with no bag in view (moment 8). The pull-out is not shown, and the reference keeps the bag visible at moments 8–9."
+  ],
+  "ms": 44182
+ },
+ {
+  "id": "clip-ok:/generated/34ccb8d1dedde12fcdd84986.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "accepted run cc8052dc",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "minor:other: the reference opens with a quick move into frame (a drop-in) that ours does not have",
+   "minor:timing_mismatch: the motion happens at other moments than in the reference (0.26s apart; at most 0.42s)",
+   "severe:camera_mismatch: moves 2.44× as much as the reference (allowed 0.45–2.2×)",
+   "minor:camera_mismatch: After pushing in to a full-frame patch at moment 9, the camera pulls back out over moments 10–12 (patch shrinks, cuff trim reappears); the reference keeps pushing in or holds close"
+  ],
+  "ms": 39167
+ },
+ {
+  "id": "clip-ok:/generated/7525f3951ab6ff8602da82f7.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "accepted run cc8052dc",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "minor:timing_mismatch: the motion happens at other moments than in the reference (0.34s apart; at most 0.38s)",
+   "severe:extra_hands: A hand enters from the top right at the collar and lifts the neckline fabric during moments 2–4; the reference has no hands",
+   "severe:extra_hands: The blurred hand is still over the collar as it leaves the frame (sudden-change row 2)"
+  ],
+  "ms": 34343
+ },
+ {
+  "id": "clip-ok:/generated/06b0794983df5cfd97dd7d95.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "accepted run cc8052dc",
+  "red": false,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:other: the subject drifts 15% of the width to the left over the shot, unlike the reference (the reference's camera moves too, so this is only a note)",
+   "minor:timing_mismatch: the motion happens at other moments than in the reference (0.25s apart; at most 0.35s)"
+  ],
+  "ms": 35077
+ },
+ {
+  "id": "clip-ok:/generated/73853bc453524baeb3a907ff.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "accepted run cc8052dc",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "minor:short_clip: 2.06s for a 2.11s shot",
+   "severe:timing_mismatch: the motion happens at other moments than in the reference (0.38s apart; at most 0.32s)",
+   "severe:camera_mismatch: moves 0.34× as much as the reference (allowed 0.45–2.2×)",
+   "severe:object_appeared: A blurry multicoloured blob pops in over the right half of the '9' at moment 2, gone by 0.6s",
+   "minor:product_changed: Small 'DIA DE LOS' text on sleeve patch garbles to roughly 'DIA NE LUS'; 'DODGERS' and patch design intact"
+  ],
+  "ms": 31931
+ },
+ {
+  "id": "clip-ok:/generated/9abbc1bb3a1d46af19bde2f6.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "accepted run cc5269cc",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "severe:camera_mismatch: moves 4.46× as much as the reference (allowed 0.45–2.2×)",
+   "severe:object_appeared: The upper-right hand guiding the fabric at the needle vanishes between frames around 1.45s (blurred at moment 10, gone from moment 11). The reference keeps both hands throughout.",
+   "minor:ending_wrong: The clip ends with only the lower hand on the cuff; the reference ends with both hands in place."
+  ],
+  "ms": 40037
+ },
+ {
+  "id": "clip-ok:/generated/ad7d64139b9b387a2eb189c8.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "accepted run cc5269cc",
+  "red": false,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:timing_mismatch: the motion happens at other moments than in the reference (0.21s apart; at most 0.24s)",
+   "minor:product_changed: Small 'DIA DE LOS' line on the sleeve patch turns into unreadable letters; 'DODGERS', the skull and the LA cap stay intact"
+  ],
+  "ms": 28584
+ },
+ {
+  "id": "clip-ok:/generated/0750b409a5dd5511267399e2.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "accepted run cc5269cc",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "minor:short_clip: 2.66s for a 2.77s shot",
+   "minor:other: the subject drifts 13% of the width to the left over the shot, unlike the reference (the reference's camera moves too, so this is only a note)",
+   "severe:timing_mismatch: the motion happens at other moments than in the reference (0.53s apart; at most 0.42s)",
+   "severe:camera_mismatch: moves 0.31× as much as the reference (allowed 0.45–2.2×)",
+   "minor:motion_mismatch: The hand slides past the bottom third of the patch. The fingers cover the DIA DE LOS DODGERS lettering and reach the skull's mouth (close-up 1 at 1.9s, moments 9–10). The prompt says the hand stays low, though the reference also covers the lettering."
+  ],
+  "ms": 39821
+ },
+ {
+  "id": "clip-ok:/generated/7ae4db546364a2f888c2e708.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "back drops in, turns to the front",
+  "red": true,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:other: the reference opens with a quick move into frame (a drop-in) that ours does not have",
+   "minor:timing_mismatch: the motion happens at other moments than in the reference (0.26s apart; at most 0.43s)",
+   "minor:motion_mismatch: No drop-in at the start: the reference shows the garment falling into frame with blur at moment 1, our jersey is already hanging still"
+  ],
+  "ms": 42780
+ },
+ {
+  "id": "clip-ok:/generated/0f08d83337d3c6a7bae97ad9.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "accepted run cc5269cc",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "severe:camera_mismatch: the subject drifts 16% of the width to the left over the shot, unlike the reference"
+  ],
+  "ms": 44531
+ },
+ {
+  "id": "clip-ok:/generated/720d2a999960eeb5366973d9.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "seconds 1.6–2.7 of the vendor clip",
+  "red": false,
+  "verdict": "pass",
+  "error": null,
+  "issues": [],
+  "ms": 45850
+ },
+ {
+  "id": "clip-bad:/generated/9c53021082a2288da2080525.mp4",
+  "stage": "clip",
+  "label": "bad",
+  "why": "hardly moves",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "minor:timing_mismatch: the motion happens at other moments than in the reference (0.20s apart; at most 0.22s)",
+   "severe:camera_mismatch: moves 0.26× as much as the reference (allowed 0.45–2.2×)",
+   "minor:camera_mismatch: The reference tilts up from the chest to the collar and wooden hanger. Our clip stays on the RAYS chest framing through all 12 moments, with only a slight side-to-side wobble, so the upward tilt never happens.",
+   "minor:ending_wrong: The clip ends on the chest wordmark at moment 12 instead of reaching the collar and hanger shown in the end frame and the reference."
+  ],
+  "ms": 39889
+ },
+ {
+  "id": "clip-bad:/generated/0dc5cd3dab87e08c3b3a9690.mp4",
+  "stage": "clip",
+  "label": "bad",
+  "why": "squeezed 3×: far too fast",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "minor:timing_mismatch: the motion happens at other moments than in the reference (0.14s apart; at most 0.22s)",
+   "severe:camera_mismatch: moves 2.27× as much as the reference (allowed 0.45–2.2×)"
+  ],
+  "ms": 44720
+ },
+ {
+  "id": "clip-ok:/generated/8f7baa9a2ff1b578b9cb5664.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "pull-back, then hold",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "minor:timing_mismatch: the motion happens at other moments than in the reference (0.18s apart; at most 0.24s)",
+   "severe:added_text: Text like \"WORLD 2026\" appears beside the ray logo on the image-right sleeve from moment 4 to the end. The start frame shows only the ray logo there."
+  ],
+  "ms": 39170
+ },
+ {
+  "id": "clip-bad:/generated/b25920026ffa5bc508962060.mp4",
+  "stage": "clip",
+  "label": "bad",
+  "why": "keeps moving after the pull-back",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "severe:timing_mismatch: the motion happens at other moments than in the reference (0.31s apart; at most 0.24s)",
+   "severe:motion_mismatch: still moving in its last quarter (2.66× the reference's mean) where the reference has settled (0.36×)",
+   "severe:added_text: Text like 'W… 2026' appears beside the ray logo on the sleeve from moment 3 on; the start frame has only the ray logo there (wordmark close-up at 0.5s and 0.8s)",
+   "severe:object_appeared: The jersey goes partly see-through with a ghosted double image over it at moments 10–11; the reference stays clean and steady"
+  ],
+  "ms": 64555
+ },
+ {
+  "id": "clip-ok:/generated/3ab700409806d3ba5b787b9b.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "turn stitched to a still stretch",
+  "red": false,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:timing_mismatch: the motion happens at other moments than in the reference (0.17s apart; at most 0.31s)"
+  ],
+  "ms": 60246
+ },
+ {
+  "id": "clip-bad:/generated/5c86829f2c336251776043a7.mp4",
+  "stage": "clip",
+  "label": "bad",
+  "why": "wobbles back and jumps to another background",
+  "red": true,
+  "verdict": "fail",
+  "error": null,
+  "issues": [
+   "severe:frame_jump: the picture jumps at 1.93s (that frame changes 21.2× more than the frames around it)",
+   "minor:timing_mismatch: the motion happens at other moments than in the reference (0.28s apart; at most 0.31s)"
+  ],
+  "ms": 51918
+ },
+ {
+  "id": "clip-ok:/generated/da396efb9ea56a33c839ce9e.mp4",
+  "stage": "clip",
+  "label": "ok",
+  "why": "Grok take with the drift shifted back",
+  "red": true,
+  "verdict": "warn",
+  "error": null,
+  "issues": [
+   "minor:timing_mismatch: the motion happens at other moments than in the reference (0.70s apart; at most 0.95s)",
+   "minor:product_changed: World Series patch script smears and becomes hard to read at 1.8s, and the gold '2026' turns into a dark blur from 1.8s onward (it reads clearly in the start frame). The patch is small on a phone.",
+   "minor:ending_wrong: From moment 10 to 12 his hands stay clasped in front at the shirt hem. The reference and the brief end with the arms hanging at his sides."
+  ],
+  "ms": 35659
+ }
+]
