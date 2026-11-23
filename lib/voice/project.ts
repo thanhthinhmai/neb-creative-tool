@@ -22,6 +22,9 @@ export async function rewriteVoice(id: string): Promise<void> {
   if (!p?.referenceTranscript || !hasSpeech(p.referenceTranscript.words)) return;
   // A song: its music stays, and nothing reads its lyrics over it.
   if (isSong(p.referenceTranscript.text)) return;
+  // Social plays the reference's own sound, never a rewritten voiceover: its words
+  // are mostly a song's lyrics the transcript does not label (Avalanche / Navy, 2026-11-23).
+  if (p.adKind === 'social') return;
   const detected = ((p.analysis as { detected?: DetectedShot[] } | null)?.detected ?? []);
   const shots = ((p.plan as { shots?: Shot[] } | null)?.shots ?? []);
   const overlays = shots.flatMap((s) => {

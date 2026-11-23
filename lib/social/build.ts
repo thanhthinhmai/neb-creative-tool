@@ -24,6 +24,7 @@ import { templateFrameInstruction } from './templateFrame';
 import type { DetectedShot } from './video';
 import { audioCuts, retimeLines, spansFor, type Span } from './timeline';
 import { stampCreator } from '../library/creator';
+import { talentFor } from './talent';
 
 /**
  * A Social plan becomes an ordinary run — the editor, speed and export all
@@ -59,13 +60,12 @@ const generated = (m: Spec['method']) => m === 'ai' || m === 'replicate';
  * the reference frame, person included, and a clone of an Oodie try-on ad came
  * back with the creator's own face, hair and tattoos in all 13 frames — a real
  * person in our ad. A portrait of our own talent is drawn once per run
- * (lib/queue/identity.ts) and each frame puts her in the reference's pose
- * (replica.ts talentInstruction).
+ * (lib/queue/identity.ts) and each frame puts them in the reference's pose
+ * (replica.ts talentInstruction). Who they are is read from the reference's
+ * person (lib/social/talent.ts) unless the user wrote it.
  */
 export const TALENT_KEY = 'talent';
-export const DEFAULT_TALENT =
-  'A woman in her late twenties with a friendly, natural everyday look: light makeup, ' +
-  'no visible tattoos, hair and features of her own — a new person, not modelled on anyone real';
+export { DEFAULT_TALENT } from './talent';
 
 /** The frame's format in words for a picture prompt. */
 export function formatWords(aspect: string): string {
@@ -351,7 +351,11 @@ export async function createSocialRun(
     await db.insert(characters).values({ runId: run.id, key: characterKey, description: plan.character! });
   }
   if (talentKey) {
-    await db.insert(characters).values({ runId: run.id, key: talentKey, description: project.talent?.trim() || DEFAULT_TALENT });
+    const personFrames = list.flatMap((x) => {
+      const r = x.spec.method === 'replicate' && x.spec.hasPerson && x.refIndex !== null ? detected0.find((d) => d.index === x.refIndex) : undefined;
+      return r?.firstFrameUrl ? [r.firstFrameUrl] : [];
+    });
+    await db.insert(characters).values({ runId: run.id, key: talentKey, description: await talentFor(project.talent, personFrames) });
   }
 
   // sameSetAs names a reference shot; the set comes from the first earlier
@@ -644,7 +648,9 @@ export async function createRunFromTemplate(
   await credits.hold({ brandId: project.brandId, amount: estimate.total, runId: run.id, reason: 'social template' });
   const templateTalent = shots.some((s) => s.hasPerson) ? TALENT_KEY : null;
   if (templateTalent) {
-    await db.insert(characters).values({ runId: run.id, key: templateTalent, description: project.talent?.trim() || DEFAULT_TALENT });
+    const personFrames: string[] = [];
+    for (const s of shots.filter((x) => x.hasPerson).slice(0, 3)) personFrames.push(s.sceneUrl || (await referenceFrame(template.referenceVideoUrl, s.sceneAt)));
+    await db.insert(characters).values({ runId: run.id, key: templateTalent, description: await talentFor(project.talent, personFrames) });
   }
 
   // The framing adaptTemplate rewrote for this product (its part moved: chest

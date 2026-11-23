@@ -5,6 +5,10 @@ import { getStyle } from '../domain/styles';
 import { persistRemote } from '../storage';
 import { removeLetterbox } from '../render/letterbox';
 import type { ImageProvider } from '../providers';
+import { REAL_PHOTO } from '../social/talent';
+
+/** The copied shots' person (lib/social/build.ts TALENT_KEY); not imported from there, which pulls in the run builder. */
+const TALENT_KEY = 'talent';
 
 type Run = typeof runs.$inferSelect;
 
@@ -42,7 +46,8 @@ export async function characterPortraits(
     }
     const prompt =
       `Identity reference portrait of one person. ${c.description}. ` +
-      `Waist-up, facing the camera, relaxed neutral expression, arms down, hands empty. ` +
+      `Waist-up, facing the camera, arms down, hands empty, wearing the accessories described (sunglasses, cap…) and nothing branded. ` +
+      (c.key === TALENT_KEY ? `${REAL_PHOTO} ` : 'Relaxed neutral expression. ') +
       `Plain seamless light-grey background, even soft light, nothing else in frame — ` +
       `no room, no furniture, no props, no text.` +
       (style ? ` Drawn in the ad's visual medium: ${style.name} — ${style.blurb}` : '');

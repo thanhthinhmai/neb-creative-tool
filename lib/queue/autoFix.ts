@@ -242,7 +242,11 @@ function approachFor(fault: Fault, history: AutoFixAttempt[], s: AutoFixSettings
   const seg = fault.seg;
   const rewrites = same.filter((h) => h.approach === 'rewrite' || h.approach === 'rewrite_frame' || h.approach === 'rewrite_motion').length;
   if (fault.stage === 'frame') {
-    if (fault.tooClose && !used.has('zoom_out')) return 'zoom_out';
+    // Zoom out needs the reference frame and the drawn one (editorOps); a shot drawn from words
+    // alone has neither, and its failed job is never recorded — it looped every 5 minutes on the
+    // Navy batch (2e44536b shot 4, 2026-11-22) until redrawn from the check's own rewrite.
+    const zoomable = Boolean(seg.sceneUrl && (fault.frame === 'end' ? seg.endFrameUrl : seg.frameUrl));
+    if (fault.tooClose && zoomable && !used.has('zoom_out')) return 'zoom_out';
     const picture = seg.frameQc?.suggestion?.picture && !seg.frameQc.suggestion.appliedAt ? 'suggestion' : null;
     // First try: the check's own rewrite, else the same words (a one-off glitch often goes away).
     if (!same.length) return picture ?? 'same';

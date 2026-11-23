@@ -1,5 +1,6 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { imageDifference, stillTheReference, UNCHANGED_BELOW } from './sameImage';
+import { REAL_PHOTO } from './talent';
 import os from 'node:os';
 import path from 'node:path';
 import type { ImageProvider } from '../providers';
@@ -84,11 +85,12 @@ export const MIN_PERSON_WINDOW = 0.9;
 /** What the talent's portrait is for, said after the frame's own instruction. */
 export function talentInstruction(imageNumber: number): string {
   return (
-    `The person in image 1 is replaced by the woman in image ${imageNumber}: her face, hairstyle and hair colour, ` +
-    `skin tone and build are hers, with no tattoos unless she has them — nothing of the face, hair or tattoos of the ` +
-    `person in image 1 remains. She takes exactly the pose, gesture, expression, gaze and hand positions of the ` +
-    `person in image 1, in the same place in the frame, and wears our product. Image ${imageNumber} only shows who she is; ` +
-    `ignore its background, clothes and framing.`
+    `The person in image 1 is replaced by the person in image ${imageNumber}: their face, hairstyle and hair colour, ` +
+    `skin tone and build are theirs, with no tattoos unless they have them — nothing of the face, hair or tattoos of the ` +
+    `person in image 1 remains. They take exactly the pose, gesture, expression, gaze and hand positions of the ` +
+    `person in image 1, in the same place in the frame, wear the same accessories on the head and face as image ${imageNumber} ` +
+    `(sunglasses, glasses, cap), and wear our product. Image ${imageNumber} only shows who they are; ` +
+    `ignore its background, clothes and framing. ${REAL_PHOTO}`
   );
 }
 

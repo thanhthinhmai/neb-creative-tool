@@ -327,6 +327,8 @@ async function voiceFromTemplate(
       await db.update(socialTemplates).set({ referenceTranscript: transcript }).where(eq(socialTemplates.id, template.id));
     }
     if (!transcript || !hasSpeech(transcript.words)) return;
+    // Social plays its reference's sound: no rewritten voiceover (see rewriteVoice).
+    if (template.adKind === 'social' && template.audioSource === 'reference') return;
     // A song plays as it is: its lyrics are not a voiceover to rewrite.
     if (template.audioSource === 'reference' && isSong(transcript.text)) return;
     const base = template.voiceLines?.length ? template.voiceLines : linesFromWords(transcript.words);
