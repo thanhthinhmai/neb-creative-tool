@@ -35,6 +35,8 @@
     "e2e:refs": "tsx --env-file=.env.local scripts/e2e-refs.ts",
     "e2e:review": "tsx --env-file=.env.local scripts/e2e-review.ts",
     "e2e:social": "tsx --env-file=.env.local scripts/e2e-social.ts",
+    "e2e:still": "tsx --env-file=.env.local scripts/e2e-still-shots.ts",
+    "bench:transitions": "tsx --env-file=.env.local scripts/bench-transitions.ts",
     "browser:open": "tsx --env-file=.env.local scripts/browser-open.ts",
     "e2e:cancel": "tsx --env-file=.env.local scripts/e2e-cancel.ts",
     "e2e:chain": "tsx --env-file=.env.local scripts/e2e-chain.ts",

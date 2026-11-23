@@ -385,7 +385,8 @@ export async function createSocialRun(
       ).catch(() => [] as { index: number; framing: string; endFraming: string | null }[])
     : [];
 
-  const stillShots = readAutoFixSettings().stillShots;
+  // SOCIAL_STILL_SHOTS=on|off overrides the setting (the tests, without touching the owner's settings).
+  const stillShots = process.env.SOCIAL_STILL_SHOTS ? process.env.SOCIAL_STILL_SHOTS === 'on' : readAutoFixSettings().stillShots;
   let t = 0;
   for (const [index, { spec, seconds, role, refIndex, refStart, refEnd }] of list.entries()) {
     const photo = spec.photoIndex !== null ? photos[spec.photoIndex] : undefined;
