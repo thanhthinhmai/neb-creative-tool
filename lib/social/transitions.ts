@@ -31,6 +31,8 @@ export interface FrameTrack {
   d: number[];
   /** Mean absolute RGB difference between two frames. */
   dist: (a: number, b: number) => number;
+  /** Frame f's RGB bytes (SIDE×SIDE×3). */
+  px: (f: number) => Buffer;
   n: number;
 }
 
@@ -53,7 +55,7 @@ export function frameTrack(rgb: Buffer): FrameTrack {
     luma.push(s / (SIDE * SIDE));
     if (f > 0) d.push(dist(f - 1, f));
   }
-  return { luma, d, dist, n };
+  return { luma, d, dist, px: (f) => rgb.subarray(f * fb, (f + 1) * fb), n };
 }
 
 export const TRANSITION_LIMITS = {
@@ -131,6 +133,148 @@ export function gradualCuts(tr: FrameTrack, known: number[]): number[] {
     if (tr.dist(ends.a, ends.b) < L.change) continue;
     if (flashAt(tr, ends.a, ends.b) < L.flash && spikeAt(tr, f) < L.spike) continue;
     out.push(Math.round(t * 1000) / 1000);
+  }
+  return out;
+}
+
+/**
+ * How far frame M is from being a mix of frames A and B, as a share of how
+ * much A and B differ: the better of a blend (every pixel (1−α)·A + α·B — a
+ * fade or dissolve) and a pick (every pixel either A's or B's — a wipe, an
+ * iris, a cover or reveal). A camera move inside one take is neither: its
+ * pixels are shifted, not mixed. Also returns the blend's α.
+ */
+export function mixResidual(A: Buffer, B: Buffer, M: Buffer): { residual: number; alpha: number } {
+  let num = 0;
+  let den = 0;
+  for (let i = 0; i < A.length; i++) {
+    const ba = B[i] - A[i];
+    num += (M[i] - A[i]) * ba;
+    den += ba * ba;
+  }
+  const alpha = den > 0 ? Math.min(1, Math.max(0, num / den)) : 0;
+  let blend = 0;
+  let pick = 0;
+  let ab = 0;
+  for (let p = 0; p < A.length; p += 3) {
+    let ea = 0;
+    let eb = 0;
+    for (let c = 0; c < 3; c++) {
+      const i = p + c;
+      blend += Math.abs(M[i] - (A[i] + alpha * (B[i] - A[i])));
+      ea += Math.abs(M[i] - A[i]);
+      eb += Math.abs(M[i] - B[i]);
+      ab += Math.abs(A[i] - B[i]);
+    }
+    pick += Math.min(ea, eb);
+  }
+  return { residual: ab > 0 ? Math.min(blend, pick) / ab : 1, alpha };
+}
+
+export const MIX_LIMITS = {
+  /** A mixing transition lasts from minFrames to maxFrames frames. */
+  minFrames: 4,
+  maxFrames: 36,
+  /** Either end is still: its frame difference under this, and the frames 2 beyond it this alike. */
+  stillD: 2.5,
+  stillSide: 4,
+  /** The two ends differ at least this much (0–255 RGB). */
+  change: 20,
+  /** Most of the frames between are mixes of the two ends this closely (share of their difference). */
+  residual: 0.22,
+  /**
+   * The two ends differ over at least this share of the frame: a transition
+   * replaces the whole picture. A person turning in front of a still room
+   * changes a third of it, and its in-between poses read as a "pick" of the
+   * two ends (16 false cuts in 40 vendor clips before this, 2026-11-23).
+   */
+  changedShare: 0.55,
+  /** A pixel counts as changed above this summed RGB difference. */
+  changedPixel: 60,
+  /** Ends whose grey pictures, each normalised, differ less than this are one picture re-lit (exposure, a light). */
+  sameStructure: 0.5,
+  /** Seconds kept clear around a known cut (a flash's glow fading is literally a blend toward white). */
+  clearS: 0.6,
+} as const;
+
+/** The share of pixels that change between two frames. */
+export function changedShare(A: Buffer, B: Buffer): number {
+  let n = 0;
+  for (let p = 0; p < A.length; p += 3) {
+    if (Math.abs(A[p] - B[p]) + Math.abs(A[p + 1] - B[p + 1]) + Math.abs(A[p + 2] - B[p + 2]) > MIX_LIMITS.changedPixel) n++;
+  }
+  return n / (A.length / 3);
+}
+
+/**
+ * Mean difference of the two frames' coarse grey pictures (8×8 blocks) after
+ * each is normalised (mean 0, spread 1). Coarse, so a shot re-lit or thrown
+ * out of focus still reads as itself: a diorama's lights dimming and a Veo
+ * focus pulse each passed as a dissolve at full 32×32 detail.
+ */
+export function structureDistance(A: Buffer, B: Buffer): number {
+  const BLOCK = 4;
+  const cells = SIDE / BLOCK;
+  const grey = (X: Buffer) => {
+    const g = new Array<number>(cells * cells).fill(0);
+    for (let y = 0; y < SIDE; y++) {
+      for (let x = 0; x < SIDE; x++) {
+        const p = (y * SIDE + x) * 3;
+        g[Math.floor(y / BLOCK) * cells + Math.floor(x / BLOCK)] += (0.299 * X[p] + 0.587 * X[p + 1] + 0.114 * X[p + 2]) / (BLOCK * BLOCK);
+      }
+    }
+    const m = g.reduce((s, v) => s + v, 0) / g.length;
+    const sd = Math.sqrt(g.reduce((s, v) => s + (v - m) * (v - m), 0) / g.length) || 1;
+    return g.map((v) => (v - m) / sd);
+  };
+  const a = grey(A);
+  const b = grey(B);
+  return a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0) / a.length;
+}
+
+/**
+ * Cuts hidden in a fade, dissolve or wipe (seconds), not near `known`: a
+ * stretch between two still pictures that differ, every frame of which is a
+ * mix of the two (mixResidual). No flash or spike is needed: the mix itself is
+ * the evidence — a pan or a push-in shifts pixels and does not pass. The cut is
+ * where the blend passes half, else the middle of the stretch. Conservative: a
+ * hand-held shot never has still ends and is left to the other detectors.
+ */
+export function mixCuts(tr: FrameTrack, known: number[]): number[] {
+  const L = MIX_LIMITS;
+  const out: number[] = [];
+  const still = (f: number) => f > 2 && f < tr.n - 3 && tr.d[f] <= L.stillD;
+  let a = 3;
+  while (a < tr.n - L.minFrames - 3) {
+    if (!still(a) || tr.d[a + 1] <= L.stillD || tr.dist(a - 2, a) > L.stillSide) {
+      a++;
+      continue;
+    }
+    let found: { b: number; cut: number } | null = null;
+    for (let b = a + L.minFrames; b <= Math.min(tr.n - 4, a + L.maxFrames); b++) {
+      if (!still(b + 1) || tr.dist(b, b + 2) > L.stillSide) continue;
+      if (tr.dist(a, b) < L.change) continue;
+      const tFrom = a / FPS - L.clearS;
+      const tTo = b / FPS + L.clearS;
+      if ([...known, ...out].some((k) => k >= tFrom && k <= tTo)) break;
+      const A = tr.px(a);
+      const B = tr.px(b);
+      if (changedShare(A, B) < L.changedShare || structureDistance(A, B) < L.sameStructure) continue;
+      // Up to 8 frames between, evenly.
+      const mids: number[] = [];
+      const span = b - a;
+      for (let k = 1; k <= Math.min(8, span - 1); k++) mids.push(a + Math.round((k * span) / (Math.min(8, span - 1) + 1)));
+      const fits = mids.map((m) => ({ m, ...mixResidual(A, B, tr.px(m)) }));
+      const good = fits.filter((x) => x.residual <= L.residual).length;
+      if (good < Math.ceil(fits.length * 0.8)) continue;
+      const half = fits.find((x) => x.alpha >= 0.5);
+      found = { b, cut: (half ? half.m : Math.round((a + b) / 2)) / FPS };
+      break;
+    }
+    if (found) {
+      out.push(Math.round(found.cut * 1000) / 1000);
+      a = found.b + 1;
+    } else a++;
   }
   return out;
 }

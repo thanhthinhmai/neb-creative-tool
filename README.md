@@ -349,9 +349,16 @@ link ─► yt-dlp ─► analyzeReference ─► planClone ─► build run ─
   flash inside one shot, adds cuts hidden in a ramp (a flash or whip spreads the
   change over a few frames — accepted only with a flash or a one-frame spike,
   so pans and push-ins are not cuts), and reads each cut's flash / whip into the
-  shot's clip edit (`flashInS`/`flashOutS`, `whipInS`/`whipOutS`). A fade is
-  reported, not applied. `SOCIAL_TRANSITIONS=off` cuts as before. After
-  rea-video's `transitions.py` (Apache-2.0).
+  shot's clip edit (`flashInS`/`flashOutS`, `whipInS`/`whipOutS`). Cuts hidden
+  in a fade, dissolve or wipe are found when every frame between two still
+  pictures is a mix of them (`mixCuts`; the whole picture must change and keep
+  no coarse structure, so re-lighting, focus pulls and a person moving in a
+  still room are not cuts). A fade is reported, not applied.
+  `SOCIAL_TRANSITIONS=off` cuts as before. After rea-video's `transitions.py`
+  (Apache-2.0). `scripts/bench-transitions.ts` measures it on known answers:
+  stretches of the references joined by ~45 xfade transitions plus flash and
+  blur cuts, and vendor clips (single takes) as negatives — 31% → 60% of 384
+  samples found, false cuts on 150 vendor clips 2 → 2 (2026-11-23).
 - **Reference** (`download.ts`, `analyze.ts`): yt-dlp fetches it (structure
   only, never its footage). Claude reads the first and last frame of every shot
   (`analyzeReference`), then maps it onto our product photos (`planClone`): what

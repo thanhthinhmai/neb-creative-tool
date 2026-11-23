@@ -7,7 +7,7 @@ import { run as ffmpeg, probeDuration, FFMPEG } from '../render/ffmpeg';
 
 const exec = promisify(execFile);
 import { save } from '../storage';
-import { describeCuts, flashInShot, frameTrack, gradualCuts, FPS as T_FPS, SIDE as T_SIDE, type CutTransition, type FrameTrack } from './transitions';
+import { describeCuts, flashInShot, frameTrack, gradualCuts, mixCuts, FPS as T_FPS, SIDE as T_SIDE, type CutTransition, type FrameTrack } from './transitions';
 
 /**
  * A reference video, cut into shots.
@@ -118,18 +118,29 @@ export function shotsFromCuts(cuts: number[], duration: number): { startS: numbe
   return shots.map((s) => ({ startS: +s.startS.toFixed(3), endS: +s.endS.toFixed(3) }));
 }
 
-export async function detectShots(file: string, key: string): Promise<{ durationS: number; shots: DetectedShot[] }> {
-  const durationS = await probeDuration(file);
-  if (!(durationS > 0)) throw new Error('That file could not be read as video.');
+/**
+ * The shots of a video and the transition at each cut, without stills: what
+ * detectShots works from (and what scripts/bench-transitions.ts measures).
+ * `transitions: false` cuts as before transitions were read.
+ */
+export async function findShots(file: string, durationS: number, opts: { transitions?: boolean } = {}): Promise<{ shots: { startS: number; endS: number }[]; described: CutTransition[] }> {
   let cuts = await cutTimes(file);
-  const track = TRANSITIONS ? await transitionTrack(file).catch(() => null) : null;
+  const track = (opts.transitions ?? TRANSITIONS) ? await transitionTrack(file).catch(() => null) : null;
   if (track) {
     // A flash inside one shot is not a cut; a cut hidden in a flash or a whip is.
     cuts = cuts.filter((t) => !flashInShot(track, t));
     cuts = [...cuts, ...gradualCuts(track, cuts)].sort((a, b) => a - b);
+    // A cut hidden in a fade, dissolve or wipe: the frames between are mixes of the two shots.
+    cuts = [...cuts, ...mixCuts(track, cuts)].sort((a, b) => a - b);
   }
   const shots = shotsFromCuts(cuts, durationS);
-  const described = track ? describeCuts(track, shots.slice(1).map((s) => s.startS)) : [];
+  return { shots, described: track ? describeCuts(track, shots.slice(1).map((s) => s.startS)) : [] };
+}
+
+export async function detectShots(file: string, key: string): Promise<{ durationS: number; shots: DetectedShot[] }> {
+  const durationS = await probeDuration(file);
+  if (!(durationS > 0)) throw new Error('That file could not be read as video.');
+  const { shots, described } = await findShots(file, durationS);
 
   const dir = await mkdtemp(path.join(os.tmpdir(), 'social-keyframes-'));
   try {
