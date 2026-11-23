@@ -22,6 +22,7 @@ import { renderRun } from '../lib/render/render';
 import { buildAss } from '../lib/render/captions';
 import { CAPTION_PRESETS, displayText } from '../lib/domain/captions';
 import { mockImageCalls } from '../lib/providers';
+import { freeLengthFor } from '../lib/social/pipeline';
 import { FFMPEG } from '../lib/render/ffmpeg';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -153,7 +154,8 @@ async function main() {
     check('a copied shot gets the reference shot as its scene', copies.length === 3 && copies.every((s) => detected.some((d) => d.firstFrameUrl === s.sceneUrl)), `${copies.length}`);
     check('the end frame is copied only where asked', copies.filter((s) => s.sceneEndUrl && s.needsEndFrame).length === 1);
     check('a copied shot carries the main and the detail photo', copies[0].refUrls?.length === 2, JSON.stringify(copies[0].refUrls));
-    check('a copied shot has no art style in its prompt', copies.every((s) => s.framePrompt.startsWith('Change only the product')));
+    // The copy route redraws the reference frame (lib/social/templateFrame.ts templateFrameInstruction), never an art style.
+    check('a copied shot recreates the reference frame, with no art style in its prompt', copies.every((s) => s.framePrompt.startsWith('Image 1 is a real photograph. Recreate image 1 exactly')), copies[0]?.framePrompt.slice(0, 70));
     check('the swap was applied (shot 1, after the extra)', segs[2].sceneUrl === detected[1].firstFrameUrl, segs.map((s) => (s.sceneUrl ? 'copy' : s.mediaSource)).join(','));
     check('on-screen text keeps the reference position', segs[0].overlayStyle?.position === 'top' && segs[0].overlayStyle?.size === 'small', JSON.stringify(segs[0].overlayStyle));
     check('...at the measured line and letter height, in the social look', segs[0].overlayStyle?.y === 0.115 && segs[0].overlayStyle?.height === 0.021 && segs[0].overlayStyle?.look === 'social');
@@ -170,8 +172,10 @@ async function main() {
     await resumeRun(runId, { haltAfterImages: true });
     const [halted] = await db.select().from(runs).where(eq(runs.id, runId));
     check('stops at the frame review', halted.status === 'awaiting_frame_review', halted.status);
-    const sceneCalls = mockImageCalls.filter((c) => c.prompt.startsWith('Image 1: the shot to reproduce'));
-    check('copied frames send the reference frame first, then our photos', sceneCalls.length === 4 && sceneCalls.every((c) => detected.some((d) => d.firstFrameUrl === c.referenceUrls?.[0] || d.lastFrameUrl === c.referenceUrls?.[0])), `${sceneCalls.length} calls`);
+    // Copied frames: the calls whose first image is a reference frame (3 start frames + 1 end frame).
+    const isRefFrame = (u?: string) => detected.some((d) => d.firstFrameUrl === u || d.lastFrameUrl === u);
+    const sceneCalls = mockImageCalls.filter((c) => isRefFrame(c.referenceUrls?.[0]));
+    check('copied frames send the reference frame first, then our photos', sceneCalls.length === 4 && sceneCalls.every((c) => (c.referenceUrls ?? []).slice(1).some((u) => !isRefFrame(u))), `${sceneCalls.length} calls: ${sceneCalls.map((c) => (c.referenceUrls ?? []).length).join(',')} images each`);
     const drawn = await db.select().from(segments).where(eq(segments.runId, runId)).orderBy(asc(segments.index));
     check('the copied end frame is drawn', drawn.filter((s) => s.sceneUrl && s.endFrameUrl).length === 1);
 
@@ -229,8 +233,12 @@ async function main() {
     // ── Prompt route: Claude's picture prompt -> image model -> Grok ─────────
     console.log('\n── prompt route ──');
     process.env.SOCIAL_PIPELINE = 'prompt';
-    // Grok's free lengths (the mock video provider is already in place).
+    // Grok's free lengths, checked as a rule: Grok itself cannot run on mock frames (lib/providers/index.ts
+    // refuses a real video model with the mock image model), and this test must never reach a paid one.
     process.env.VIDEO_PROVIDER = 'grok';
+    check('Grok is asked for the shot length, not 4s', freeLengthFor(1.2) === 2 && freeLengthFor(0.8) === 1 && freeLengthFor(15.7) === 15, `${freeLengthFor(1.2)}, ${freeLengthFor(0.8)}, ${freeLengthFor(15.7)}`);
+    process.env.VIDEO_PROVIDER = 'mock';
+    check('other video models keep their own lengths', freeLengthFor(1.2) === null);
     const [source] = await db.select().from(socialProjects).where(eq(socialProjects.id, project.id));
     const [twin] = await db
       .insert(socialProjects)
@@ -245,7 +253,7 @@ async function main() {
     check('each prompt-route shot carries its own product photos as references', drawn0.every((s) => (s.refUrls ?? []).length >= 1) && planned1.refUrls?.length === 2, JSON.stringify(drawn0.map((s) => (s.refUrls ?? []).length)));
     check('the picture prompt is used exactly as Claude wrote it', pSegs[0].framePrompt === planned0.framePrompt, pSegs[0].framePrompt.slice(0, 80));
     check('no end frame on the prompt route', drawn0.every((s) => !s.needsEndFrame));
-    check('Grok is asked for the shot length, not 4s', pSegs[0].genLength === 2 && drawn0.every((s) => s.genLength <= 2), drawn0.map((s) => s.genLength).join(','));
+    check('each clip asked for covers its shot', drawn0.every((s) => s.genLength >= s.endS - s.startS - 0.02), drawn0.map((s) => `${s.genLength}/${(s.endS - s.startS).toFixed(2)}`).join(','));
     check('the motion prompt keeps the reference camera', pSegs[0].cameraFixed === true && /camera does not move/.test(pSegs[0].animationPrompt));
     mockImageCalls.length = 0;
     await claimRun(promptRunId);
@@ -263,8 +271,7 @@ async function main() {
     await resumeRun(promptRunId);
     const pAfter = (await db.select().from(segments).where(eq(segments.runId, promptRunId))).filter((s) => s.fitToShot && s.videoUrl);
     const pLengths = await Promise.all(pAfter.map(async (s) => [await probeDuration(localPath(s.videoUrl!)!), s.endS - s.startS]));
-    check('a 2s clip is retimed to the 1.2s shot', pAfter.length > 0 && pLengths.every(([got, want]) => Math.abs(got + 1 / 30 - want) < 0.02), pLengths.map(([g, w]) => `${g.toFixed(2)}/${w.toFixed(2)}`).join(' '));
-    process.env.VIDEO_PROVIDER = 'mock';
+    check('a longer clip is retimed to the 1.2s shot', pAfter.length > 0 && pLengths.every(([got, want]) => Math.abs(got + 1 / 30 - want) < 0.02), pLengths.map(([g, w]) => `${g.toFixed(2)}/${w.toFixed(2)}`).join(' '));
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
