@@ -14,8 +14,9 @@ import { imageBlock, isMock, photoQuarters, qcModel, structured } from './analyz
 import { referenceFrame } from './build';
 import { disputeIssues, localChanges, measureClip, measureIssues } from './clipMeasure';
 import { FRAME_QC_KINDS, QC_KINDS, type Box, type ClipQc, type FrameQc, type FrameQcIssue, type PromptSuggestion, type QcIssue, type QcMark } from './clipQcTypes';
-import { missesText } from './qcMisses';
+import { missesText, placeOf, regionMisses } from './qcMisses';
 import { arenaOf } from './arena';
+import { setFramesFor } from './setFrames';
 
 /**
  * The automatic checks of a Social shot — the in-app half of the social-qc
@@ -226,6 +227,20 @@ const cropOf = (b: Box) =>
 const TILE = 400;
 const tileOf = (b: Box) =>
   `${cropOf(b)},scale=${TILE}:${TILE}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${TILE}:${TILE}:(ow-iw)/2:(oh-ih)/2:white,setsar=1`;
+
+/** A boxed area of a still, a little larger than the box, at full resolution (the user's marked area). */
+export async function regionCrop(url: string, box: Box): Promise<Anthropic.ImageBlockParam | null> {
+  const file = localPath(url);
+  if (!file) return null;
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'qc-region-'));
+  try {
+    const out = path.join(dir, 'region.jpg');
+    await ffmpeg(['-i', file, '-vf', `${cropOf(around(box, 0.15, 0.12))},scale='min(1024,iw*3)':-2:flags=lanczos`, '-frames:v', '1', '-q:v', '3', out]);
+    return jpeg(await readFile(out));
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
 
 /** When in the clip the mark sheets look (fractions of its length). */
 const MARK_AT = [0.1, 0.3, 0.5, 0.7, 0.9];
@@ -580,7 +595,13 @@ product photos for the product. List every defect:
                    drawn as perforated mesh is severe (it was missed in every shot
                    of a clone).
   hands_or_set     hands, props, background or light clearly unlike the
-                   reference
+                   reference. When a SAME-PLACE SHOT is given (our frame of
+                   another shot filmed in the same place), our backdrop must be
+                   the same surface as in it: another colour or tone, another
+                   pile, weave or texture of "the same" backdrop (a lighter,
+                   flatter grey fur) is a hands_or_set issue, severe when the cut
+                   between the two shots would show it. Framing and product pose
+                   may differ — only the backdrop, surface and light are compared.
   added_text       captions, watermarks, logos not on the product — including
                    the REFERENCE product's team or brand left anywhere in the
                    set: a logo or letter on banners, signs, props or a garment
@@ -684,6 +705,8 @@ export async function checkFrames(args: {
   shot?: { runId: string; index: number } | null;
   /** The portrait of the person who replaces the reference's (replica.ts talentInstruction). */
   talentUrl?: string | null;
+  /** Our frame of another shot filmed in the same place (lib/social/setFrames.ts): the backdrop must match it. */
+  setUrls?: string[] | null;
 }): Promise<FrameQc> {
   const checkedAt = new Date().toISOString();
   if (!ENABLED || isMock()) return { verdict: 'pass', issues: [], checkedAt };
@@ -701,6 +724,18 @@ export async function checkFrames(args: {
         { type: 'text', text: 'OUR END FRAME:' },
         await imageBlock(args.endFrameUrl),
       );
+    }
+    for (const u of (args.setUrls ?? []).slice(0, 1)) {
+      content.push({ type: 'text', text: 'SAME-PLACE SHOT (our frame of another shot filmed in the same place — compare only the backdrop, surface and light):' }, await imageBlock(u));
+    }
+    // Areas the user boxed on this shot's frames, with what they said is wrong there, cut out at full size.
+    if (args.shot) {
+      const boxed = await regionMisses(args.shot.runId, args.shot.index).catch(() => []);
+      for (const [k, m] of boxed.slice(0, 3).entries()) {
+        const url = m.region.frame === 'end' ? args.endFrameUrl : args.frameUrl;
+        const crop = url ? await regionCrop(url, m.region.box).catch(() => null) : null;
+        if (crop) content.push({ type: 'text', text: `USER-MARKED AREA ${k + 1} of OUR ${m.region.frame.toUpperCase()} FRAME (${placeOf(m.region.box)}) — the user says: "${m.note}". Look at it first; if the frame drawn now still has it, report it as severe:` }, crop);
+      }
     }
     content.push({ type: 'text', text: 'PRODUCT PHOTOS:' });
     for (const p of args.photos.slice(0, 4)) content.push(await imageBlock(p));
@@ -852,10 +887,15 @@ export async function recheckFrames(segmentId: string): Promise<FrameQc | null> 
         endInstruction: seg.endFramePrompt,
         motion: seg.animationSubject || seg.animationPrompt,
         talentUrl: await talentFor(seg),
+        setUrls: await setFramesFor(seg).catch(() => []),
       })
     : seg.fitToShot
       ? await checkShotFrames(seg, frames)
       : await checkAdShotFrames(seg, frames);
+  // A check that did not finish (Claude signed out, a vendor error) is not a result: the earlier
+  // check and its findings are kept, and the caller is told (UI test 2026-12-01: a failed recheck
+  // wiped three findings and the form said "Saved — checked again").
+  if (frameQc?.error && !frameQc.issues.length) throw new Error(`The check did not finish: ${frameQc.error}`);
   if (frameQc) await db.update(segments).set({ frameQc }).where(eq(segments.id, segmentId));
   return frameQc;
 }

@@ -90,6 +90,16 @@ export async function probeDuration(file: string): Promise<number> {
   return +last[1] * 3600 + +last[2] * 60 + parseFloat(last[3]);
 }
 
+/** A video's frame rate and frame count, read from the container (no decode); fps 0 when it cannot be read. */
+export async function probeFrames(file: string): Promise<{ fps: number; seconds: number; frames: number }> {
+  // ffmpeg with no output exits non-zero; the stream line is in its stderr either way.
+  const stderr = await run(['-i', file]).catch((e: FfmpegError) => e.stderr ?? '');
+  const fps = Number(/Video:.*?, (\d+(?:\.\d+)?) fps/.exec(stderr)?.[1] ?? /, (\d+(?:\.\d+)?) tbr/.exec(stderr)?.[1] ?? 0);
+  const d = /Duration: (\d+):(\d+):(\d+(?:\.\d+)?)/.exec(stderr);
+  const seconds = d ? +d[1] * 3600 + +d[2] * 60 + parseFloat(d[3]) : 0;
+  return { fps, seconds, frames: fps && seconds ? Math.round(fps * seconds) : 0 };
+}
+
 /** Pixel dimensions for an aspect ratio, at the height we render to. */
 export function frameSize(aspect: string): { w: number; h: number } {
   switch (aspect) {

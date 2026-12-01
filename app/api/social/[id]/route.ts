@@ -4,7 +4,7 @@ import { db } from '@/lib/db';
 import { socialProjects } from '@/lib/db/schema';
 import { getStyle } from '@/lib/domain/styles';
 import { ShotSpec } from '@/lib/social/schema';
-import type { StoredPlan } from '@/lib/social/build';
+import { startEndFrames, type StoredPlan } from '@/lib/social/build';
 import { socialPipeline } from '@/lib/social/pipeline';
 import { currentPriceSheet } from '@/lib/domain/priceSheet';
 import { getVoice } from '@/lib/domain/voices';
@@ -28,6 +28,8 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
     pipeline: socialPipeline(),
     prices: { frameUsd: prices.imageUsd, copyFrameUsd: prices.replicaImageUsd ?? prices.imageUsd, videoUsdPerSec: prices.videoUsdPerSec },
     freeLength: getSetting('VIDEO_PROVIDER') === 'grok',
+    // Settings › QC & auto-fix: every copied shot gets its end frame too.
+    startEndFrames: startEndFrames(),
   });
 }
 

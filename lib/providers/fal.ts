@@ -226,7 +226,7 @@ function imageAspect(ratio: string): string {
 export class FalImageProvider implements ImageProvider {
   readonly name: string;
   private readonly editModel: string;
-  private readonly maxRefs: number;
+  readonly maxRefs: number;
 
   /**
    * editModel: another edit model for one kind of shot. Social's copied shots

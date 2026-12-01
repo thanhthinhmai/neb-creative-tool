@@ -1,7 +1,7 @@
 'use client';
 
-import { useState } from 'react';
-import { FRAME_QC_LABEL, QC_LABEL, type ClipQc, type FrameQc, type PromptSuggestion } from '@/lib/social/clipQcTypes';
+import { useRef, useState } from 'react';
+import { FRAME_QC_LABEL, QC_LABEL, type Box, type ClipQc, type FrameQc, type PromptSuggestion } from '@/lib/social/clipQcTypes';
 import { buttonClass, Textarea } from '@/components/ui';
 
 /**
@@ -28,11 +28,17 @@ export function FrameQcNote(props: {
   /** Offers "Report a problem the check missed" for this shot (lib/social/qcMisses.ts). */
   segmentId?: string;
   onReported?: () => void;
+  /** The frames, so a problem can be boxed on them when it is reported. */
+  frameUrl?: string | null;
+  endFrameUrl?: string | null;
   className?: string;
 }) {
   const { qc } = props;
-  if (!qc) return null;
-  const report = props.segmentId ? <ReportMiss segmentId={props.segmentId} stage="frame" busy={props.busy} onDone={props.onReported} /> : null;
+  const report = props.segmentId ? (
+    <ReportMiss segmentId={props.segmentId} stage="frame" busy={props.busy} onDone={props.onReported} frames={{ start: props.frameUrl ?? null, end: props.endFrameUrl ?? null }} />
+  ) : null;
+  // Not checked (the check is off or still running): the user can still box what they see.
+  if (!qc) return report ? <div className={props.className}>{report}</div> : null;
   if (qc.verdict === 'pass' && !qc.error) {
     return (
       <div className={props.className}>
@@ -182,13 +188,29 @@ export function QcNote(props: {
  * A problem the user sees that the check passed: saved for every later check
  * of this shot (and the template's next clones), then the check runs again on
  * what the shot has now. Free: nothing is redrawn or regenerated.
+ *
+ * On a frame the user can also box WHERE it is (drag on the start or end frame):
+ * the box goes with the note, the check looks at that area at full size, and the
+ * next Redraw is told to fix what is there (lib/social/qcMisses.ts).
  */
-function ReportMiss(props: { segmentId: string; stage: 'frame' | 'clip'; busy?: boolean; onDone?: () => void }) {
+function ReportMiss(props: {
+  segmentId: string;
+  stage: 'frame' | 'clip';
+  busy?: boolean;
+  onDone?: () => void;
+  /** The frames to box the problem on (frame stage). */
+  frames?: { start: string | null; end: string | null };
+}) {
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
+  const [checkError, setCheckError] = useState<string | null>(null);
+  const usable = (u: string | null | undefined) => Boolean(u && !u.startsWith('mock://'));
+  const boxable = props.stage === 'frame' && usable(props.frames?.start);
+  const [which, setWhich] = useState<'start' | 'end'>('start');
+  const [box, setBox] = useState<Box | null>(null);
   const send = async () => {
     setSending(true);
     setError(null);
@@ -196,13 +218,15 @@ function ReportMiss(props: { segmentId: string; stage: 'frame' | 'clip'; busy?: 
       const res = await fetch(`/api/segments/${props.segmentId}/generate`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ action: 'report_miss', stage: props.stage, note }),
+        body: JSON.stringify({ action: 'report_miss', stage: props.stage, note, ...(box ? { region: { frame: which, box } } : {}) }),
       });
       const body = await res.json().catch(() => null);
       if (!res.ok) throw new Error(body?.error ?? `HTTP ${res.status}`);
       setDone(true);
+      setCheckError(typeof body?.checkError === 'string' ? body.checkError : null);
       setOpen(false);
       setNote('');
+      setBox(null);
       props.onDone?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -213,29 +237,108 @@ function ReportMiss(props: { segmentId: string; stage: 'frame' | 'clip'; busy?: 
   if (!open) {
     return (
       <p className="mt-1.5 text-caption">
-        {done && <span className="mr-2 text-success">✓ Saved — checked again with it.</span>}
+        {done && !checkError && <span className="mr-2 text-success">✓ Saved — checked again with it.</span>}
+        {done && checkError && <span className="mr-2 text-warn">✓ Saved — but the check did not run again ({checkError}); the earlier check is kept.</span>}
         <button type="button" className="underline opacity-80 hover:opacity-100" disabled={props.busy} onClick={() => setOpen(true)}>
-          Report a problem the check missed
+          {boxable ? 'Report a problem the check missed (box it on the frame)' : 'Report a problem the check missed'}
         </button>
       </p>
     );
   }
+  const image = which === 'end' ? props.frames?.end : props.frames?.start;
   return (
     <div className="mt-2 rounded-control border border-line bg-white/70 px-3 py-2 text-secondary text-ink">
       <p className="font-medium">What is wrong in this {props.stage === 'frame' ? 'frame' : 'clip'}?</p>
       <p className="mt-0.5 text-caption opacity-80">
-        Where and when, in a few words (“the 34 on the back turns plain at ~1.2s”). Every later check of this shot looks for it first — on a template run, the next clones too. Then this {props.stage} is checked again. Free.
+        {boxable
+          ? 'Drag a box over the wrong area, then say what is wrong there (“the background fur is lighter and flatter than shots 2 and 3”). '
+          : 'Where and when, in a few words (“the 34 on the back turns plain at ~1.2s”). '}
+        Every later check of this shot looks for it first — on a template run, the next clones too
+        {props.stage === 'frame' ? ', and the next Redraw is told to fix it' : ''}. Then this {props.stage} is checked again. Free.
       </p>
+      {boxable && (
+        <div className="mt-2 space-y-1.5">
+          {usable(props.frames?.end) && (
+            <div className="flex gap-1.5">
+              {(['start', 'end'] as const).map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  className={buttonClass(which === f ? 'primary' : 'secondary', 'sm')}
+                  onClick={() => {
+                    setWhich(f);
+                    setBox(null);
+                  }}
+                  disabled={sending}
+                >
+                  {f === 'start' ? 'Start frame' : 'End frame'}
+                </button>
+              ))}
+            </div>
+          )}
+          {image && <RegionPicker src={image} box={box} onBox={setBox} disabled={sending} />}
+          <p className="text-caption opacity-70">{box ? 'Area marked — drag again to redo it.' : 'No area marked (optional).'}</p>
+        </div>
+      )}
       <Textarea className="mt-2" rows={2} maxLength={400} value={note} onChange={(e) => setNote(e.target.value)} disabled={sending} />
       {error && <p className="mt-1 text-danger">{error}</p>}
       <div className="mt-2 flex flex-wrap gap-2">
         <button type="button" className={button} disabled={sending || note.trim().length < 3} onClick={() => void send()}>
           {sending ? 'Checking again…' : 'Save and check again'}
         </button>
+        {box && (
+          <button type="button" className={button} disabled={sending} onClick={() => setBox(null)}>
+            Clear the box
+          </button>
+        )}
         <button type="button" className={button} disabled={sending} onClick={() => setOpen(false)}>
           Cancel
         </button>
       </div>
+    </div>
+  );
+}
+
+/** A frame to drag a box on; the box is kept as fractions of the picture (top-left origin). */
+function RegionPicker(props: { src: string; box: Box | null; onBox: (b: Box | null) => void; disabled?: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
+  const [live, setLive] = useState<Box | null>(null);
+  const at = (e: React.PointerEvent) => {
+    const r = ref.current!.getBoundingClientRect();
+    return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
+  };
+  const span = (a: { x: number; y: number }, b: { x: number; y: number }): Box => ({ x0: Math.min(a.x, b.x), y0: Math.min(a.y, b.y), x1: Math.max(a.x, b.x), y1: Math.max(a.y, b.y) });
+  const shown = live ?? props.box;
+  return (
+    <div
+      ref={ref}
+      className={`relative inline-block touch-none select-none overflow-hidden rounded-md bg-black ${props.disabled ? 'opacity-60' : 'cursor-crosshair'}`}
+      onPointerDown={(e) => {
+        if (props.disabled) return;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        const p = at(e);
+        setDrag(p);
+        setLive({ x0: p.x, y0: p.y, x1: p.x, y1: p.y });
+      }}
+      onPointerMove={(e) => drag && setLive(span(drag, at(e)))}
+      onPointerUp={(e) => {
+        if (!drag) return;
+        const b = span(drag, at(e));
+        setDrag(null);
+        setLive(null);
+        // A click with no drag is not a box.
+        props.onBox(b.x1 - b.x0 > 0.02 && b.y1 - b.y0 > 0.02 ? b : null);
+      }}
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={props.src} alt="frame to mark" draggable={false} className="block max-h-[320px] w-auto" />
+      {shown && (
+        <span
+          className="pointer-events-none absolute border-2 border-red-500 bg-red-500/15 shadow-[0_0_0_9999px_rgba(0,0,0,0.35)]"
+          style={{ left: `${shown.x0 * 100}%`, top: `${shown.y0 * 100}%`, width: `${(shown.x1 - shown.x0) * 100}%`, height: `${(shown.y1 - shown.y0) * 100}%` }}
+        />
+      )}
     </div>
   );
 }

@@ -47,6 +47,26 @@ export interface ReplicaShot {
    * ad. Null for shots with nobody in them.
    */
   talentUrl?: string | null;
+  /**
+   * Frames already drawn for other shots of this video filmed in the same place
+   * (segments.setRef, or the shots that point at this one). Each copied frame was
+   * drawn on its own, so a redrawn shot came back on the "same" grey fur in another
+   * tone and pile than the shots around it (customer feedback 2026-12-01): the set
+   * frame is handed in as the backdrop to match.
+   */
+  setUrls?: string[] | null;
+}
+
+/** What a set frame is for, said after the frame's own instruction. */
+export function setInstruction(first: number, count: number): string {
+  const ids = count > 1 ? `images ${first} to ${first + count - 1}` : `image ${first}`;
+  const are = count > 1 ? 'are other frames' : 'is another frame';
+  return (
+    `${ids[0].toUpperCase()}${ids.slice(1)} ${are} of this same video, filmed in the same place. The backdrop, surface, ` +
+    `props and light must be the very same as in ${ids}: the same material and texture (the same fur, fabric, wood or ` +
+    `paper, with the same pile, weave or grain), the same colour and tone, the same pattern — so the frames cut together ` +
+    `without a jump. Take nothing else from ${ids}: the camera, the framing and the product's pose and position stay image 1's.`
+  );
 }
 
 /**
@@ -324,21 +344,31 @@ export async function drawReplicaFrames(args: {
   beforeCall?: () => Promise<void>;
 }): Promise<{ frameUrl: string; endFrameUrl: string | null }> {
   const { shot, image, aspectRatio } = args;
-  const photos = (shot.refUrls ?? []).filter(Boolean).slice(0, 2);
+  const allPhotos = (shot.refUrls ?? []).filter(Boolean).slice(0, 2);
   // Last, so the instruction's "image 2 is our product" still holds.
   const talent = shot.talentUrl ? [shot.talentUrl] : [];
+  const budget = image.maxRefs ?? 4;
 
-  const draw = async (scene: string, instruction: string) => {
+  const draw = async (scene: string, instruction: string, setFrames: string[]) => {
     await args.beforeCall?.();
+    // Within what the model takes (Flow: 3): the detail photo gives way to the set
+    // frame, and the set frame to the reference, the product and the person.
+    let photos = allPhotos;
+    let set = setFrames.filter(Boolean).slice(0, 2);
+    if (set.length && 1 + photos.length + talent.length + set.length > budget && photos.length > 1) photos = photos.slice(0, 1);
+    set = set.slice(0, Math.max(0, budget - 1 - photos.length - talent.length));
     const template = instruction.startsWith('Image 1 is a real photograph.');
     const own = template ? instruction : `${guide(photos.length)}\n\n${instruction}`;
+    const parts = [own];
+    if (talent.length) parts.push(talentInstruction(photos.length + 2));
+    if (set.length) parts.push(setInstruction(photos.length + talent.length + 2, set.length));
     const out = await image.generate({
       // A template's instruction says what each image is itself; the guide's
       // "reproduce its lettering and numbers exactly" in front of it made the
       // model zoom onto the jersey to show them.
-      prompt: talent.length ? `${own}\n\n${talentInstruction(photos.length + 2)}` : own,
+      prompt: parts.join('\n\n'),
       aspectRatio,
-      referenceUrls: [scene, ...photos, ...talent],
+      referenceUrls: [scene, ...photos, ...talent, ...set],
     });
     // A result that arrives after a stop is dropped, not saved.
     throwIfCancelled();
@@ -349,23 +379,24 @@ export async function drawReplicaFrames(args: {
   };
   // The model sometimes hands the reference frame back untouched (its product, its caption):
   // drawn again once, then refused, so no clip is ever made from the reference itself.
-  const drawChecked = async (scene: string, instruction: string) => {
+  const drawChecked = async (scene: string, instruction: string, setFrames: string[] = []) => {
     for (let attempt = 1; ; attempt++) {
-      const url = await draw(scene, instruction);
+      const url = await draw(scene, instruction, setFrames);
       const diff = await imageDifference(scene, url);
       if (diff == null || diff >= UNCHANGED_BELOW) return url;
       // A close edit reads as low as a handed-back copy (sameImage.ts): look before refusing it.
-      const still = await stillTheReference({ sceneUrl: scene, url, photos });
+      const still = await stillTheReference({ sceneUrl: scene, url, photos: allPhotos });
       if (still === false) return url;
       console.warn(`[replica] the image model returned the reference frame unchanged (difference ${diff.toFixed(1)})${attempt < 2 ? ': drawing again' : ''}`);
       if (attempt >= 2) throw new Error('The image model returned the reference frame unchanged (our product was never drawn in). Redraw again, or change the picture text.');
     }
   };
-  // Independent of each other, so drawn side by side.
-  const [frameUrl, endFrameUrl] = await Promise.all([
-    drawChecked(shot.sceneUrl, shot.framePrompt),
-    shot.needsEndFrame && shot.sceneEndUrl ? drawChecked(shot.sceneEndUrl, shot.endFramePrompt || shot.framePrompt) : Promise.resolve(null),
-  ]);
+  // The start against the set frames of the shots around it; then the end against
+  // our own start, so the pair is one place: drawn side by side they came back on two
+  // tones of the same backdrop, and the clip morphed between them.
+  const frameUrl = await drawChecked(shot.sceneUrl, shot.framePrompt, shot.setUrls ?? []);
+  const endFrameUrl =
+    shot.needsEndFrame && shot.sceneEndUrl ? await drawChecked(shot.sceneEndUrl, shot.endFramePrompt || shot.framePrompt, [frameUrl]) : null;
   return { frameUrl, endFrameUrl };
 }
 

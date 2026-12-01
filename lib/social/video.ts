@@ -8,6 +8,7 @@ import { run as ffmpeg, probeDuration, FFMPEG } from '../render/ffmpeg';
 const exec = promisify(execFile);
 import { save } from '../storage';
 import { stillOf, type StillMove } from './stillShot';
+import { cameraMotionOf, type CameraMotion } from './cameraMove';
 import { describeCuts, flashInShot, frameTrack, gradualCuts, mixCuts, FPS as T_FPS, SIDE as T_SIDE, type CutTransition, type FrameTrack } from './transitions';
 
 /**
@@ -44,6 +45,12 @@ export interface DetectedShot {
    * pan (lib/social/stillShot.ts). Absent when it is filmed, and on older analyses.
    */
   still?: StillMove;
+  /**
+   * The camera move measured from every frame (lib/social/cameraMove.ts): a slow
+   * push-in or small pan the first and last frames alone do not show. Absent on
+   * still pictures, too-short shots and older analyses.
+   */
+  camera?: CameraMotion;
 }
 
 /** SOCIAL_STILLS=off: do not look for still shots. */
@@ -170,6 +177,8 @@ export async function detectShots(file: string, key: string): Promise<{ duration
         ...(index > 0 && described[index - 1] ? { cutIn: described[index - 1] } : {}),
         ...(await stillFor(file, s.startS, s.endS)),
       });
+      const shot = out[out.length - 1];
+      if (!shot.still) Object.assign(shot, await cameraFor(file, s.startS, s.endS));
     }
     return { durationS, shots: out };
   } finally {
@@ -182,6 +191,12 @@ async function stillFor(file: string, startS: number, endS: number): Promise<{ s
   if (!STILLS) return {};
   const still = await stillOf(file, startS, endS).catch(() => null);
   return still ? { still } : {};
+}
+
+/** `{ camera }` measured, or nothing. Never throws. */
+async function cameraFor(file: string, startS: number, endS: number): Promise<{ camera?: CameraMotion }> {
+  const camera = await cameraMotionOf(file, startS, endS).catch(() => null);
+  return camera ? { camera } : {};
 }
 
 /** Every frame at FPS, SIDE×SIDE RGB, for the transition reading (lib/social/transitions.ts). */

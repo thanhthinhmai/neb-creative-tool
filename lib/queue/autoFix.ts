@@ -287,7 +287,9 @@ function approachFor(fault: Fault, history: AutoFixAttempt[], s: AutoFixSettings
   if (!same.length) return motion ?? fresh;
   if (motion && !used.has('suggestion')) return 'suggestion';
   if (same.length + 1 < limit) return rewrites < 2 ? 'rewrite_motion' : fresh;
-  const ladder = [rewrites < 2 ? 'rewrite_motion' : null, seg.endFrameUrl ? 'drop_end_frame' : null, 'redraw_frame'].filter(Boolean) as string[];
+  // Start + end frames on (Settings): every clip is made from the pair, so the end frame is never dropped.
+  const canDrop = seg.endFrameUrl && !(seg.sceneUrl && readAutoFixSettings().startEndFrames);
+  const ladder = [rewrites < 2 ? 'rewrite_motion' : null, canDrop ? 'drop_end_frame' : null, 'redraw_frame'].filter(Boolean) as string[];
   return ladder.find((a) => !used.has(a)) ?? null;
 }
 

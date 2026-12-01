@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { SpeedCurve, curveOf, warpOf, type Curve } from './SpeedCurve';
 import type { ClipVersion } from '@/lib/social/clipQcTypes';
 import { buttonClass, confirmDialog, CONTROL, CONTROL_SIZE } from '@/components/ui';
 import type { ClipPost } from '@/lib/social/templateTypes';
@@ -47,10 +48,26 @@ export function ClipTools(props: {
   const squeezed = Boolean(s.sceneUrl || s.fitToShot);
   const natural = squeezed ? rawSeconds : Math.min(rawSeconds, shotSeconds);
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState(() => fromPost(s.post, natural));
+  const [form, setForm] = useState(() => fromPost(s.post, natural, shotSeconds));
   const [preview, setPreview] = useState<string | null>(null);
   const [working, setWorking] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The model's clip in frames (action clip_info), read when the edit is opened: the frame counts and the frames unit.
+  const [clip, setClip] = useState<{ fps: number; frames: number } | null>(null);
+  const [inFrames, setInFrames] = useState(false);
+  useEffect(() => {
+    if (!open || clip || !s.rawVideoUrl) return;
+    let alive = true;
+    fetch(`/api/segments/${s.id}/generate`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'clip_info' }) })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (alive && j?.fps > 0) setClip({ fps: j.fps, frames: j.frames });
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [open, clip, s.id, s.rawVideoUrl]);
 
   const call = async (action: string, extra: object): Promise<{ videoUrl?: string } | null> => {
     setWorking(action);
@@ -72,9 +89,17 @@ export function ClipTools(props: {
     }
   };
 
-  const post = toPost(form, rawSeconds, squeezed ? null : natural);
-  const kept = (form.toS ?? rawSeconds) - (form.fromS ?? 0);
+  const post = toPost(form, rawSeconds, squeezed ? null : natural, shotSeconds);
+  const keptFrom = form.fromS ?? 0;
+  const keptTo = form.toS ?? rawSeconds;
+  const kept = keptTo - keptFrom;
   const speed = kept > 0 ? kept / shotSeconds : 0;
+  // Frame counts: the shot is rendered at 30 fps; the kept stretch in the model's own frames.
+  const SHOT_FPS = 30;
+  const shotFrames = Math.round(shotSeconds * SHOT_FPS);
+  const fps = clip?.fps ?? 0;
+  const toFrame = (sec: number | null) => (sec == null || !fps ? sec : Math.round(sec * fps));
+  const fromFrame = (f: number | null) => (f == null || !fps ? f : +(f / fps).toFixed(3));
   const disabled = props.busy || working !== null || !props.editable;
   const history = s.videoHistory ?? [];
   if (!s.videoUrl && !history.length) return null;
@@ -100,17 +125,68 @@ export function ClipTools(props: {
                 {speed > 0 && <> — {Math.abs(speed - 1) < 0.02 ? 'real time' : speed >= 1 ? `${speed.toFixed(2)}× faster` : `${(1 / speed).toFixed(2)}× slower`}</>}.
                 {!squeezed && " Move \"Use from\" to start on a better moment; \"Use to\" at from + the shot's length keeps real time."}
               </p>
+              {fps > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 text-caption">
+                  <span className="text-ink-3">Use from / to in:</span>
+                  {([false, true] as const).map((f) => (
+                    <button key={String(f)} type="button" disabled={disabled} className={buttonClass(inFrames === f ? 'primary' : 'secondary', 'sm')} onClick={() => setInFrames(f)}>
+                      {f ? `frames (${+fps.toFixed(2)} fps)` : 'seconds'}
+                    </button>
+                  ))}
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                <Num label="Use from (s)" value={form.fromS} max={rawSeconds} step={0.1} onChange={(v) =>
+                <Num
+                  label={inFrames ? 'Use from (frame)' : 'Use from (s)'}
+                  value={inFrames ? toFrame(form.fromS) : form.fromS}
+                  max={inFrames ? clip?.frames || rawSeconds * fps : rawSeconds}
+                  step={inFrames ? 1 : 0.05}
+                  onChange={(raw) => {
+                    const v = inFrames ? fromFrame(raw) : raw;
                     // Script ad: the end follows the start, so the clip stays in real time.
-                    setForm({ ...form, fromS: v, ...(squeezed ? {} : { toS: +Math.min(rawSeconds, (v ?? 0) + shotSeconds).toFixed(2) }) })
-                  }
+                    setForm({ ...form, fromS: v, ...(squeezed ? {} : { toS: +Math.min(rawSeconds, (v ?? 0) + shotSeconds).toFixed(3) }) });
+                  }}
                   disabled={disabled}
                 />
-                <Num label="Use to (s)" value={form.toS} max={rawSeconds} step={0.1} onChange={(v) => setForm({ ...form, toS: v })} disabled={disabled} />
+                <Num
+                  label={inFrames ? 'Use to (frame)' : 'Use to (s)'}
+                  value={inFrames ? toFrame(form.toS) : form.toS}
+                  max={inFrames ? clip?.frames || rawSeconds * fps : rawSeconds}
+                  step={inFrames ? 1 : 0.05}
+                  onChange={(raw) => setForm({ ...form, toS: inFrames ? fromFrame(raw) : raw })}
+                  disabled={disabled}
+                />
                 <Num label="Push in (%)" value={form.pushIn} max={50} step={1} onChange={(v) => setForm({ ...form, pushIn: v })} disabled={disabled} />
                 <Num label="Fade out (s)" value={form.fadeOutS} max={3} step={0.1} onChange={(v) => setForm({ ...form, fadeOutS: v })} disabled={disabled} />
               </div>
+              {/* Exactly how many frames: what the shot shows, and what of the model's clip it takes. */}
+              <div className="flex flex-wrap items-center gap-2 rounded-control bg-white/70 px-2.5 py-1.5 text-caption tabular-nums text-ink-2">
+                <span>
+                  Shot: <b>{shotFrames}</b> frames ({shotSeconds.toFixed(2)}s at {SHOT_FPS} fps)
+                </span>
+                <span className="text-ink-4">·</span>
+                <span>
+                  {fps > 0 ? (
+                    <>
+                      Takes the model&apos;s frames <b>{toFrame(keptFrom)}</b>–<b>{toFrame(keptTo)}</b> ={' '}
+                      <b>{Math.max(0, (toFrame(keptTo) ?? 0) - (toFrame(keptFrom) ?? 0))}</b> of {clip?.frames || Math.round(rawSeconds * fps)} ({+fps.toFixed(2)} fps)
+                    </>
+                  ) : (
+                    <>Takes {kept.toFixed(2)}s of the model&apos;s {rawSeconds.toFixed(1)}s</>
+                  )}
+                </span>
+                {squeezed && kept > 0 && (
+                  <Btn
+                    disabled={disabled || keptFrom + shotSeconds > rawSeconds + 0.01}
+                    onClick={() => setForm({ ...form, toS: +(keptFrom + shotSeconds).toFixed(3), curve: null })}
+                  >
+                    Real speed (1×) from here
+                  </Btn>
+                )}
+              </div>
+              {squeezed && kept > 0.2 && (
+                <SpeedCurve curve={form.curve} onChange={(curve) => setForm({ ...form, curve })} shotSeconds={shotSeconds} fromS={keptFrom} toS={keptTo} disabled={disabled} />
+              )}
               <label className="flex items-start gap-2 text-caption">
                 <input type="checkbox" className="mt-0.5 accent-[var(--color-accent)]" checked={form.interpolate} disabled={disabled} onChange={(e) => setForm({ ...form, interpolate: e.target.checked })} />
                 Smooth slow-down (new frames between the model&apos;s, when the stretch is played slower)
@@ -141,7 +217,7 @@ export function ClipTools(props: {
                 >
                   {working === 'edit_clip' ? 'Applying…' : '✓ Use this edit'}
                 </Btn>
-                <Btn disabled={disabled} onClick={() => { setForm(fromPost(null, natural)); setPreview(null); }}>
+                <Btn disabled={disabled} onClick={() => { setForm(fromPost(null, natural, shotSeconds)); setPreview(null); }}>
                   Reset
                 </Btn>
                 {!s.qc && (
@@ -212,26 +288,34 @@ interface Form {
   fadeOutS: number | null;
   interpolate: boolean;
   handheld: boolean;
+  /** The speed graph (SpeedCurve), relative to the kept stretch; null = one even speed. Copied Social shots only. */
+  curve: Curve | null;
 }
 
 /** The form for a clip edit; `natural` is where the clip ends with no edit. */
-function fromPost(post: ClipPost | null | undefined, natural: number): Form {
+function fromPost(post: ClipPost | null | undefined, natural: number, shotSeconds: number): Form {
+  const fromS = post?.fromS ?? 0;
+  const toS = post?.toS ?? +natural.toFixed(2);
   return {
-    fromS: post?.fromS ?? 0,
-    toS: post?.toS ?? +natural.toFixed(2),
+    fromS,
+    toS,
     pushIn: post?.pushIn ? Math.round(post.pushIn * 100) : 0,
     fadeOutS: post?.fadeOutS ?? 0,
     interpolate: Boolean(post?.interpolate),
     handheld: Boolean(post?.handheld),
+    // The auto-fix's re-timing shows on the graph and is kept unless changed.
+    curve: curveOf(post?.warp, shotSeconds, fromS, toS),
   };
 }
 
 /** The edit to send; `realTime` (script ad) is the shot's length, which needs no edit when kept from 0s. */
-function toPost(f: Form, rawSeconds: number, realTime: number | null): ClipPost | null {
+function toPost(f: Form, rawSeconds: number, realTime: number | null, shotSeconds: number): ClipPost | null {
   const p: ClipPost = {};
   if (realTime != null && !f.fromS && f.toS != null && Math.abs(f.toS - realTime) < 0.02 && !f.pushIn && !f.fadeOutS && !f.interpolate && !f.handheld) return null;
   if (f.fromS) p.fromS = f.fromS;
   if (f.toS != null && f.toS < rawSeconds - 0.02) p.toS = f.toS;
+  const warp = realTime == null ? warpOf(f.curve, shotSeconds, f.fromS ?? 0, f.toS ?? rawSeconds) : undefined;
+  if (warp) p.warp = warp;
   if (f.pushIn) p.pushIn = f.pushIn / 100;
   if (f.fadeOutS) p.fadeOutS = f.fadeOutS;
   if (f.interpolate) p.interpolate = true;

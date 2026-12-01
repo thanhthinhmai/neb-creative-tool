@@ -62,6 +62,7 @@ function promptOf(req: ImageRequest): string {
 
 export class FlowImageProvider implements ImageProvider {
   readonly name: string;
+  readonly maxRefs = FLOW_MAX_REFS;
 
   private readonly model: string;
   private readonly pin: BrowserAccount | null;
@@ -167,6 +168,7 @@ export class GrokBrowserVideoProvider implements VideoProvider {
 
 export class ChatGPTImageProvider implements ImageProvider {
   readonly name = 'chatgpt:ChatGPT Images';
+  readonly maxRefs = CHATGPT_MAX_REFS;
 
   async generate(req: ImageRequest): Promise<ImageResult> {
     const refs = await Promise.all((req.referenceUrls ?? []).slice(0, CHATGPT_MAX_REFS).map(localFile));

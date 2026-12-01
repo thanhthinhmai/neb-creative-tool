@@ -8,6 +8,7 @@ import { shotCosts } from '@/lib/queue/shotCosts';
 import { runHome } from '@/lib/social/runHome';
 import { reapStranded } from '@/lib/queue/recover';
 import { notFound, runInBrand } from '@/lib/api/guard';
+import { modelChoiceProblem, normalizeImageChoice, normalizeVideoChoice } from '@/lib/providers/catalog';
 
 /** A run in one of these has finished: there is nothing left to stop. */
 const FINISHED = ['ready', 'failed', 'cancelled'];
@@ -31,6 +32,33 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
   // What each shot has cost and whether it keeps failing the same way (lib/queue/shotCosts.ts).
   const costs = await shotCosts(id).catch(() => ({}));
   return NextResponse.json({ run, segments: rows, prices: currentPriceSheet(run), costs, home: await runHome(run) });
+}
+
+/**
+ * Switch the run's video model (customer feedback 2026-12-01: "switch the video
+ * model freely between runs"). Clips made from now on — the first videos after the
+ * frame review, a Regenerate, an auto-fix — use it; clips already made stay as they
+ * are. Body: { videoProvider: "flow:Veo 3.1 - Fast" | "default" | null }.
+ */
+export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const { id } = await ctx.params;
+  const run = await runInBrand(id);
+  if (!run) return notFound('not found');
+  const body = await req.json().catch(() => null);
+  if (!body || !('videoProvider' in body) || (body.videoProvider !== null && typeof body.videoProvider !== 'string')) {
+    return NextResponse.json({ error: 'Send { videoProvider }: a model id from /api/video-models, or "default".' }, { status: 400 });
+  }
+  if (run.status === 'failed' || run.status === 'cancelled') {
+    return NextResponse.json({ error: `This run is ${run.status} — retry it first.` }, { status: 409 });
+  }
+  const videoProvider = normalizeVideoChoice(body.videoProvider);
+  // Only the new video model is checked: the run's image model being signed out right now must not block the switch.
+  const problem = await modelChoiceProblem(null, videoProvider).then((p) =>
+    p === 'A real video model needs real starter frames: pick an image model too (the default is mock).' && normalizeImageChoice(run.imageProvider) ? null : p,
+  );
+  if (problem) return NextResponse.json({ error: problem }, { status: 400 });
+  const [row] = await db.update(runs).set({ videoProvider, updatedAt: new Date() }).where(eq(runs.id, id)).returning();
+  return NextResponse.json({ ok: true, videoProvider: row?.videoProvider ?? null });
 }
 
 /** Stop run. Cancellation is cooperative — the worker checks between stages. */

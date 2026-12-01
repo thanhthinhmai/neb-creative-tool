@@ -807,7 +807,7 @@ export function Editor({ runId }: { runId: string }) {
               {selected.videoUrl ? (
                 <QcNote qc={selected.qc} segmentId={selected.id} onReported={load} />
               ) : (
-                selected.frameUrl && <FrameQcNote qc={selected.frameQc} hasEndFrame={Boolean(selected.endFrameUrl)} segmentId={selected.id} onReported={load} />
+                selected.frameUrl && <FrameQcNote qc={selected.frameQc} hasEndFrame={Boolean(selected.endFrameUrl)} frameUrl={selected.frameUrl} endFrameUrl={selected.endFrameUrl} segmentId={selected.id} onReported={load} />
               )}
               <ClipTools
                 key={`${selected.id}|${selected.videoUrl}`}

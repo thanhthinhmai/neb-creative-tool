@@ -505,14 +505,17 @@ export async function generateMedia(
       const ref = seg.continuityRef && !portrait ? rows.find((r) => r.key === seg.continuityRef) : null;
       // The same place as an earlier shot: wait for its frame, then hand it on
       // as the set. Points backwards too, so it cannot deadlock either.
-      if (seg.setRef) await frameDone.get(seg.setRef);
-      const setFrame = seg.setRef ? rows.find((r) => r.key === seg.setRef)?.frameUrl : null;
+      // Only an earlier shot is waited for: a set picked by hand on the run page can point forward.
+      const setRow = seg.setRef ? rows.find((r) => r.key === seg.setRef) : undefined;
+      if (setRow && setRow.index < seg.index) await frameDone.get(setRow.key);
+      const setFrame = setRow?.frameUrl ?? null;
       await markWorking(seg.id, 'frame_working');
 
-      // A copied reference shot (Social): its own frames and photos, no style.
+      // A copied reference shot (Social): its own frames and photos, no style —
+      // and the frame of the shot filmed in the same place, so the backdrop matches it.
       if (seg.sceneUrl) {
         const drawn = await drawReplicaFrames({
-          shot: { ...seg, sceneUrl: seg.sceneUrl, talentUrl: portrait ?? null },
+          shot: { ...seg, sceneUrl: seg.sceneUrl, talentUrl: portrait ?? null, setUrls: setFrame && !setFrame.startsWith('mock://') ? [setFrame] : [] },
           image: replicaImageProviderFor(run.imageProvider),
           aspectRatio: run.aspectRatio,
         });
@@ -531,6 +534,7 @@ export async function generateMedia(
           endInstruction: seg.endFramePrompt,
           motion: seg.animationSubject || seg.animationPrompt,
           talentUrl: portrait ?? null,
+          setUrls: setFrame && !setFrame.startsWith('mock://') ? [setFrame] : [],
         });
         await db
           .update(segmentsTable)

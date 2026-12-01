@@ -93,6 +93,7 @@ async function readImage(res: Response): Promise<Buffer> {
 
 export class OpenAIImageProvider implements ImageProvider {
   readonly name = `openai:${OPENAI_IMAGE_MODEL}`;
+  readonly maxRefs = 8;
 
   async generate(req: ImageRequest): Promise<ImageResult> {
     throwIfCancelled();

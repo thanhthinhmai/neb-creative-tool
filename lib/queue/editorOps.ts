@@ -18,6 +18,8 @@ import { EXPORT_RATIOS, renderRun } from '../render/render';
 import { persistRemote, save, localPath } from '../storage';
 import { makeKenBurnsClip, KENBURNS_VERSION } from '../render/kenburns';
 import { actionWindow, composeReplicaMotion, cropFrameToReference, drawReplicaFrames, fitClipToShot, framingOf, zoomOutFrame } from '../social/replica';
+import { setFramesFor } from '../social/setFrames';
+import { frameFixText } from '../social/qcMisses';
 import { stillShotClip } from '../social/stillClip';
 import { adRefsFor, avoidNamesFor, checkAdShotFrames, checkClip, checkFrames, checkShotFrames, qcFlags, shotReferenceFor, type ShotPlace } from '../social/clipQc';
 import { withClipHistory } from '../social/clipHistory';
@@ -519,6 +521,8 @@ export async function recheckClip(segmentId: string): Promise<void> {
     ...(copied ? await clipReference(seg) : { referenceUrl: null }),
     ad: copied ? null : { styleId: seg.styleId },
   });
+  // Did not finish (and found nothing): keep the earlier check (see recheckFrames).
+  if (qc?.error && !qc.issues.length) throw new Error(`The check did not finish: ${qc.error}`);
   await db.update(segments).set({ qc, qualityFlags: qc ? qcFlags(qc) : [], updatedAt: new Date() }).where(eq(segments.id, seg.id));
 }
 
@@ -1024,8 +1028,20 @@ async function executeRegenerate(job: Job): Promise<void> {
       const talentUrl = seg.characterKey
         ? ((await characterPortraits(run, image, () => markVendorCall(job.id))).get(seg.characterKey) ?? null)
         : null;
+      // The frame of a shot filmed in the same place: a redrawn shot keeps the backdrop of the shots around it.
+      const setUrls = await setFramesFor(seg).catch(() => [] as string[]);
+      // What the user marked wrong on the frame before (boxed or not), said to the image model as a fix list.
+      const fix = await frameFixText(seg.runId, seg.index).catch(() => null);
+      const withFix = (p: string) => (fix ? `${p}\n\n${fix}` : p);
       ({ frameUrl, endFrameUrl } = await drawReplicaFrames({
-        shot: { ...seg, sceneUrl: seg.sceneUrl, framePrompt, talentUrl },
+        shot: {
+          ...seg,
+          sceneUrl: seg.sceneUrl,
+          framePrompt: withFix(framePrompt),
+          endFramePrompt: seg.endFramePrompt ? withFix(seg.endFramePrompt) : null,
+          talentUrl,
+          setUrls,
+        },
         image: replicaImageProviderFor(run.imageProvider),
         aspectRatio: run.aspectRatio,
         beforeCall: () => markVendorCall(job.id),
@@ -1041,6 +1057,7 @@ async function executeRegenerate(job: Job): Promise<void> {
         endInstruction: seg.endFramePrompt,
         motion: animationSubject,
         talentUrl,
+        setUrls,
       });
       await db
         .update(segments)

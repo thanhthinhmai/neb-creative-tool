@@ -157,6 +157,8 @@ export interface QcMiss {
   stage: 'frame' | 'clip';
   note: string;
   at: string;
+  /** The area the user boxed on the frame (fractions of its size, top-left origin), when they marked one. */
+  region?: { frame: 'start' | 'end'; box: Box } | null;
 }
 
 /**

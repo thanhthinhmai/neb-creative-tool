@@ -3,16 +3,18 @@ import { keepShot } from '@/lib/queue/autoFix';
 import { cropInFrame, editClip, enqueueRegenerate, recheckClip, replaceSegmentVideo, restoreClip, restoreFrames, stillFromFrame } from '@/lib/queue/editorOps';
 import { InsufficientCredits } from '@/lib/db/credits';
 import { recheckFrames } from '@/lib/social/clipQc';
-import { recordMiss } from '@/lib/social/qcMisses';
+import { cleanBox, recordMiss } from '@/lib/social/qcMisses';
 import { REGEN_MODES, type RegenMode } from '@/lib/domain/pricing';
 import { isUuid, notFound, segmentInBrand } from '@/lib/api/guard';
 import { withIdempotency } from '@/lib/api/idempotency';
+import { probeFrames } from '@/lib/render/ffmpeg';
+import { localPath } from '@/lib/storage';
 
 const VALID = new Set<RegenMode>(REGEN_MODES.map((m) => m.mode));
 
 const ACTIONS = new Set([
   'regenerate', 'replace', 'still', 'redraw_frame', 'zoom_out', 'restore_frames', 'recheck_frames',
-  'crop_in', 'preview_clip', 'edit_clip', 'restore_clip', 'recheck_clip', 'continue', 'report_miss',
+  'crop_in', 'clip_info', 'preview_clip', 'edit_clip', 'restore_clip', 'recheck_clip', 'continue', 'report_miss',
 ]);
 
 /** The actions that call Claude: a failure they do not name is the vendor's (502). */
@@ -43,6 +45,7 @@ const KNOWN: Array<[string, number]> = [
   ['Out of tries', 409],
   ['This run is a QC test', 400],
   ['The stretch kept must be at least', 400],
+  ['The check did not finish', 502],
 ];
 
 /**
@@ -59,11 +62,18 @@ const KNOWN: Array<[string, number]> = [
 async function postHandler(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
   const body = await req.json().catch(() => null);
-  if (!(await segmentInBrand(id))) return notFound('Segment not found');
+  const owned = await segmentInBrand(id);
+  if (!owned) return notFound('Segment not found');
   const action = String(body?.action ?? 'regenerate');
   if (!ACTIONS.has(action)) return NextResponse.json({ error: 'Unknown action.' }, { status: 400 });
 
   try {
+    if (action === 'clip_info') {
+      // The model's clip in frames, for the clip edit's frame counts (ClipTools). Read only.
+      const file = owned.segment.rawVideoUrl ? localPath(owned.segment.rawVideoUrl) : null;
+      if (!file) return NextResponse.json({ error: 'This shot has no kept clip to read.' }, { status: 409 });
+      return NextResponse.json({ ok: true, ...(await probeFrames(file)), shotFps: 30 });
+    }
     if (action === 'replace') {
       const assetId = String(body?.assetId ?? '');
       if (!assetId) return NextResponse.json({ error: 'assetId is required' }, { status: 400 });
@@ -139,9 +149,17 @@ async function postHandler(req: Request, ctx: { params: Promise<{ id: string }> 
       // A problem the user saw that the check passed: kept for every later check of
       // this shot (and the template's next clones), then the check runs again. Claude only.
       const stage = body?.stage === 'frame' ? 'frame' : 'clip';
-      await recordMiss(id, stage, String(body?.note ?? ''));
-      if (stage === 'clip') await recheckClip(id);
-      else await recheckFrames(id);
+      // The area the user boxed on the start or end frame, when they marked one.
+      const box = cleanBox(body?.region?.box);
+      const region = box ? { frame: body?.region?.frame === 'end' ? ('end' as const) : ('start' as const), box } : null;
+      await recordMiss(id, stage, String(body?.note ?? ''), region);
+      // Saved either way; a recheck that fails is said, not hidden behind "ok".
+      try {
+        if (stage === 'clip') await recheckClip(id);
+        else await recheckFrames(id);
+      } catch (err) {
+        return NextResponse.json({ ok: true, credits: 0, checkError: err instanceof Error ? err.message : String(err) });
+      }
       return NextResponse.json({ ok: true, credits: 0 });
     }
 

@@ -49,7 +49,7 @@ export const ReferenceShot = z.object({
     .describe('still = almost nothing moves; subtle = small slow movement; moderate = a clear action; large = the subject or camera travels far.'),
   cameraStill: z
     .boolean()
-    .describe('True when the camera does not move (fixed, or only the faintest handheld drift). False only for a clear pan, push, tilt or follow.'),
+    .describe('True when the camera does not move (fixed, or only the faintest handheld drift). False for any pan, push, tilt or follow, a slow or small one included (see the MEASURED camera line).'),
   productDetails: z
     .array(z.string())
     .describe('Each part of the product this shot shows, e.g. "front, full garment", "left sleeve patch, close", "cuff trim".'),

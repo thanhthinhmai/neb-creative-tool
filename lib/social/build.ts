@@ -213,15 +213,28 @@ async function runSound(
   return { audioUrl, voice: { placed, voiceId, words } };
 }
 
+/**
+ * Every copied shot drawn as a start + end pair (Settings › QC & auto-fix, on by default).
+ * SOCIAL_END_FRAMES=always|auto overrides it for scripts and tests.
+ */
+export function startEndFrames(): boolean {
+  const env = process.env.SOCIAL_END_FRAMES;
+  if (env === 'always' || env === 'auto') return env === 'always';
+  return readAutoFixSettings().startEndFrames;
+}
+
 /** The shots a clone will have, in order: kept reference shots, accepted extras after theirs. */
 export function clonePieces(plan: StoredPlan, detected: DetectedShot[]): { spec: Spec; seconds: number; role: 'hook' | 'body' | 'cta'; refIndex: number | null; refStart: number | null; refEnd: number | null }[] {
   const skipped = new Set(plan.skipped ?? []);
   const included = new Set(plan.includedExtras ?? []);
+  // Settings › QC & auto-fix › Start + end frame: every copied shot is drawn as a pair of key frames.
+  const pairs = startEndFrames();
   const list: { spec: Spec; seconds: number; role: 'hook' | 'body' | 'cta'; refIndex: number | null; refStart: number | null; refEnd: number | null }[] = [];
   for (const shot of plan.shots) {
     const ref = detected.find((d) => d.index === shot.refIndex);
     if (!ref || skipped.has(shot.refIndex)) continue;
-    list.push({ spec: shot, seconds: ref.endS - ref.startS, role: 'body', refIndex: shot.refIndex, refStart: ref.startS, refEnd: ref.endS });
+    const spec = pairs && shot.method === 'replicate' && ref.lastFrameUrl ? { ...shot, useEndFrame: true } : shot;
+    list.push({ spec, seconds: ref.endS - ref.startS, role: 'body', refIndex: shot.refIndex, refStart: ref.startS, refEnd: ref.endS });
     plan.extraScenes.forEach((x, i) => {
       if (included.has(i) && x.afterRefIndex === shot.refIndex) list.push({ spec: x, seconds: EXTRA_SCENE_SECONDS, role: 'body', refIndex: null, refStart: null, refEnd: null });
     });
@@ -272,7 +285,8 @@ export function estimateClone(plan: StoredPlan, detected: DetectedShot[], models
 export function estimateTemplate(template: Pick<typeof socialTemplates.$inferSelect, 'shots'>, models: ModelChoices = {}): CloneEstimate {
   const prices = currentPriceSheet(models);
   const shots = template.shots;
-  const frameCount = shots.reduce((n, s) => n + (s.sceneEndAt != null || s.sceneEndUrl ? 2 : 1), 0) + (shots.some((s) => s.hasPerson) ? 1 : 0);
+  const pairs = startEndFrames();
+  const frameCount = shots.reduce((n, s) => n + (pairs || s.sceneEndAt != null || s.sceneEndUrl ? 2 : 1), 0) + (shots.some((s) => s.hasPerson) ? 1 : 0);
   const videoSeconds = shots.reduce((n, s) => n + s.genLength, 0);
   const framesUsd = frameCount * (prices.replicaImageUsd ?? prices.imageUsd);
   const videosUsd = videoSeconds * prices.videoUsdPerSec;
@@ -449,10 +463,19 @@ export async function createSocialRun(
     };
 
     // The reference's own amount of motion, and whether its camera moves.
+    // A camera move measured in the reference (lib/social/cameraMove.ts) that the motion prompt does not name: said
+    // outright, or a slow push-in comes back as a locked-off camera. Not when the analysis judged the camera still.
+    const measuredCamera = () => {
+      const m = ref?.camera;
+      if (!m || m.kind === 'static' || info?.cameraStill) return '';
+      const p = (spec.motionPrompt || '').toLowerCase().replace(/static camera/g, '');
+      return /push|pull|dolly|zoom|pan|tilt|drift|track|truck|crane|orbit/.test(p) ? '' : `Camera: ${m.description.replace(/ (measured)$/, '')}.`;
+    };
     const motionOf = () =>
       [
         info?.motionAmount === 'still' ? 'Almost nothing moves.' : info?.motionAmount === 'subtle' ? 'The movement is small and slow.' : '',
         spec.motionPrompt || 'A very small natural movement.',
+        measuredCamera(),
       ]
         .filter(Boolean)
         .join(' ');
@@ -497,6 +520,8 @@ export async function createSocialRun(
         characterKey: spec.hasPerson ? talentKey : null,
         productInShot: true,
         refUrls: [photo?.url, detail?.url].filter((u): u is string => Boolean(u)),
+        // Filmed in the same place as an earlier shot: its frame is handed in so the backdrop matches (replica.ts setUrls).
+        setRef: setRefFor(spec, index),
         // The reference frames with their overlay text erased, where it was found (lib/social/onScreenText.ts).
         sceneUrl: clean?.first ?? ref.firstFrameUrl,
         sceneEndUrl: spec.useEndFrame ? (clean?.last ?? ref.lastFrameUrl ?? null) : null,
@@ -700,11 +725,14 @@ export async function createRunFromTemplate(
     return (picked.length ? picked : photos).slice(0, 2);
   };
 
+  const pairs = startEndFrames();
   for (const [i, shot] of shots.entries()) {
     const a = adapted.shots.find((x) => x.index === shot.index) ?? shot;
     const seconds = shot.endS - shot.startS;
     const sceneUrl = shot.sceneUrl || (await referenceFrame(template.referenceVideoUrl, shot.sceneAt));
-    const sceneEndUrl = shot.sceneEndUrl || (shot.sceneEndAt != null ? await referenceFrame(template.referenceVideoUrl, shot.sceneEndAt) : null);
+    // Start + end on every shot (Settings): a template shot saved without an end frame takes the reference's last moment of it.
+    const endAt = shot.sceneEndAt ?? (pairs ? Math.max(shot.sceneAt + 0.05, shot.endS - 0.06) : null);
+    const sceneEndUrl = shot.sceneEndUrl || (endAt != null ? await referenceFrame(template.referenceVideoUrl, endAt) : null);
     const overlayText = 'overlayText' in a ? a.overlayText : shot.overlayText;
     await db.insert(segments).values({
       runId: run.id,

@@ -71,6 +71,8 @@ export interface ImageResult {
 
 export interface ImageProvider {
   readonly name: string;
+  /** The most reference images one call takes (extra ones are dropped); unknown = 4. */
+  readonly maxRefs?: number;
   generate(req: ImageRequest): Promise<ImageResult>;
 }
 

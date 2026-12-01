@@ -14,6 +14,7 @@ import {
 } from './schema';
 import type { DetectedShot } from './video';
 import { claudeCodeStructured, viaClaudeCode } from '../claudeCode/structured';
+import { countImages, logClaudeCall } from '../claudeCode/callLog';
 import { anthropicClient, claudeModel, refusalFallback } from '../anthropic';
 
 /**
@@ -168,6 +169,45 @@ function lenientFormat(schema: Parameters<typeof zodOutputFormat>[0]) {
   };
 }
 
+type Effort = 'low' | 'medium' | 'high';
+
+/**
+ * How hard each task thinks (the call log names them too: lib/claudeCode/callLog.ts).
+ * Reading a reference or planning a clone sets up the whole run: high. A check
+ * compares pictures against a list of rules and a fix rewrites a prompt: medium.
+ * Copy, ideas and short reads: low. A task not listed thinks high.
+ */
+const EFFORT: Record<string, Effort> = {
+  analyze: 'high',
+  'plan-clone': 'high',
+  'adapt-template': 'high',
+  'static-spec': 'high',
+  lessons: 'high',
+  'qc-clip': 'medium',
+  'qc-frame': 'medium',
+  'qc-ad-frame': 'medium',
+  'qc-frames-round': 'medium',
+  'qc-clips-round': 'medium',
+  'static-qc': 'medium',
+  'static-fix-spec': 'medium',
+  'static-fix-layout': 'medium',
+  'fix-frame': 'medium',
+  'fix-motion': 'medium',
+  'motion-risk': 'medium',
+  views: 'medium',
+  framing: 'medium',
+  'framing-check': 'medium',
+  'template-source': 'medium',
+  'template-fit': 'medium',
+  'scene-check': 'medium',
+  'still-check': 'low',
+  talent: 'low',
+  variants: 'low',
+  headlines: 'low',
+  copy: 'low',
+  'voice-adapt': 'low',
+};
+
 /**
  * One structured call. Server-side fallbacks are on: if the primary model
  * declines (a safety classifier false positive on a fashion photo, say), the
@@ -180,10 +220,15 @@ export async function structured<T>(args: {
   format: Parameters<typeof zodOutputFormat>[0];
   /** The video model when not given; qcModel() for the checks. */
   model?: string;
+  /** What the call is for: sets its effort (EFFORT) and names it in the call log. */
+  task: string;
 }): Promise<T> {
   const model = args.model ?? claudeModel();
+  const effort = EFFORT[args.task] ?? 'high';
   if (await viaClaudeCode()) {
     const { parsed } = await claudeCodeStructured<T>({
+      task: args.task,
+      effort,
       model,
       system: args.system,
       content: args.content,
@@ -191,17 +236,33 @@ export async function structured<T>(args: {
     });
     return parsed;
   }
+  const started = Date.now();
+  const logged = { at: started, task: args.task, via: 'api' as const, model, effort, slot: null, images: countImages(args.content) };
   const response = await client()
     .beta.messages.stream({
       model,
       max_tokens: 32000,
       ...refusalFallback(model),
       thinking: { type: 'adaptive' },
-      output_config: { effort: 'high', format: lenientFormat(args.format) },
+      output_config: { effort, format: lenientFormat(args.format) },
       system: args.system,
       messages: [{ role: 'user', content: args.content }],
     })
-    .finalMessage();
+    .finalMessage()
+    .catch((err: unknown) => {
+      const error = (err instanceof Error ? err.message : String(err)).slice(0, 200);
+      void logClaudeCall({ ...logged, ms: Date.now() - started, ok: false, error, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+      throw err;
+    });
+  void logClaudeCall({
+    ...logged,
+    ms: Date.now() - started,
+    ok: response.stop_reason !== 'refusal',
+    input: response.usage.input_tokens,
+    output: response.usage.output_tokens,
+    cacheRead: response.usage.cache_read_input_tokens ?? 0,
+    cacheWrite: response.usage.cache_creation_input_tokens ?? 0,
+  });
   if (response.stop_reason === 'refusal') {
     throw new Error('The model declined to analyse this content.');
   }
@@ -221,8 +282,16 @@ For each shot describe what is actually in the frames — framing, subject, set,
 hands, props — and what changes between the first and the last frame (the
 product turning, a hand moving in, the camera drifting). Judge the AMOUNT of
 motion soberly: compare the two frames; when they are nearly the same, the shot
-is still or subtle, and its action says so. A camera is still unless it
-clearly pans, pushes, tilts or follows. List every part of the product the shot
+is still or subtle, and its action says so. Each shot may come with a
+MEASURED camera line, read from every frame of the shot (no AI): a slow push-in
+or a small pan barely changes the first and last frames but is a real camera
+move the clip must copy. Treat it as strong evidence, not a verdict: when it
+measures a move and the frames agree (the whole set, background included,
+grows or slides), name that move (subtle or slow if it is small) in cameraMove
+and set cameraStill false. It can be fooled by a big moving subject (a hand
+filling the frame, a product turning) or animated graphics (a logo end card):
+when the frames show the set itself does not move, keep the camera still. When
+it measures static, judge from the frames; hand-held drift that goes back and forth is still. List every part of the product the shot
 shows (front, back lettering, a sleeve patch close-up, cuff trim, collar...).
 Copy any overlaid on-screen text verbatim, emoji and accents included, and
 measure it: where the line's centre sits and how tall a capital letter is, as
@@ -236,12 +305,16 @@ export async function analyzeReference(shots: DetectedShot[]): Promise<Reference
   for (const s of shots) {
     content.push({
       type: 'text',
-      text: `Shot ${s.index}: ${s.startS.toFixed(2)}s–${s.endS.toFixed(2)}s (${(s.endS - s.startS).toFixed(2)}s)`,
+      text: `Shot ${s.index}: ${s.startS.toFixed(2)}s–${s.endS.toFixed(2)}s (${(s.endS - s.startS).toFixed(2)}s)${s.camera ? `
+MEASURED camera: ${s.camera.description}` : ''}`,
     });
     content.push(...(await shotFrames(s)));
   }
   content.push({ type: 'text', text: 'Analyse the video shot by shot.' });
   const result = await structured<ReferenceAnalysis>({ task: 'analyze', system: ANALYZE_SYSTEM, content, format: ReferenceAnalysis });
+  // The measured camera is a hint in the prompt only; the analysis decides. An automatic
+  // override was tried: on 7 real videos 2 of its 3 overrides were wrong (a big moving hand,
+  // an animated logo end card), 2026-12-01.
   return { ...result, shots: shots.map((s) => result.shots.find((r) => r.index === s.index) ?? mockShot(s.index)) };
 }
 
@@ -723,6 +796,7 @@ const FramingCheck = z.object({
 export async function framingMatches(referenceUrl: string, candidateUrl: string): Promise<{ ok: boolean; note: string }> {
   if (isMock()) return { ok: true, note: '' };
   const out = await structured<z.infer<typeof FramingCheck>>({
+    task: 'framing-check',
     system:
       'Compare the composition of two photos of a product. Ignore the product\'s design, colours and text: judge only framing — how large the product is in the frame, where it sits, and which parts of it are visible (e.g. whether the whole garment down to its hem and its hanger are visible).',
     content: [{ type: 'text', text: 'Reference:' }, await imageBlock(referenceUrl), { type: 'text', text: 'Candidate:' }, await imageBlock(candidateUrl)],
@@ -730,4 +804,3 @@ export async function framingMatches(referenceUrl: string, candidateUrl: string)
   });
   return { ok: out.sameFraming, note: out.note };
 }
-    task: 'framing-check',

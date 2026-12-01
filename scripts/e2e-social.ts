@@ -59,6 +59,8 @@ async function main() {
   process.env.MOCK_MEDIA = 'real';
   // The first run takes the copy route; the prompt route is checked after it.
   process.env.SOCIAL_PIPELINE = 'copy';
+  // The plan's own end-frame choice (the mock asks for one), not Settings' start + end on every shot.
+  process.env.SOCIAL_END_FRAMES = 'auto';
   delete process.env.MOCK_IMAGE_FAIL_RATE;
   const brand = await testBrand();
 

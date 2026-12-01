@@ -11,6 +11,7 @@ import type { ClipQc, ClipVersion, FrameQc, FrameVersion, PromptSuggestion } fro
 import type { ClipPost } from '@/lib/social/templateTypes';
 import { FrameHistory } from './FrameHistory';
 import { ClipTools } from './ClipTools';
+import { VideoModelSwitch } from './VideoModelSwitch';
 import { AutoFixNote, QcRoundsPanel, RepeatedFailure, ShotCostChip, VeoRiskNote } from './ShotCost';
 import type { QcRounds } from '@/lib/social/clipQcTypes';
 import type { ShotCost } from '@/lib/queue/shotCosts';
@@ -19,7 +20,7 @@ import { ScriptVoicePanel } from './ScriptVoicePanel';
 import { SaveTemplateButton } from './templates/SaveTemplateButton';
 import { ExportsButton } from './editor/ExportsPanel';
 import { HookVariantsButton, VariantSwitch } from './social/HookVariants';
-import { Badge, Button, buttonClass, Card, Field, IconButton, Notice, PageHeader, SectionHeader, Spinner, Textarea, confirmDialog, toast } from '@/components/ui';
+import { Badge, Button, buttonClass, Card, Field, IconButton, Menu, Notice, PageHeader, SectionHeader, Spinner, Textarea, confirmDialog, toast } from '@/components/ui';
 
 const STAGE_LABEL: Record<RunStage, string> = {
   voiceover: 'Voiceover',
@@ -73,6 +74,10 @@ interface Segment {
   needsEndFrame: boolean;
   /** Social: a copied reference shot, drawn by the dearer edit model. */
   sceneUrl?: string | null;
+  /** The reference's last moment of the shot, which the end frame copies. */
+  sceneEndUrl?: string | null;
+  /** The shot filmed in the same place, whose frame this one's backdrop matches when drawn. */
+  setRef?: string | null;
   genLength: number;
   frameSubject: string;
   animationSubject: string;
@@ -396,6 +401,21 @@ export function RunProgress({ runId }: { runId: string }) {
             {ready && social && projectOfRun && (
               <SaveTemplateButton projectId={projectOfRun} defaultName={run.name} className={buttonClass('secondary', 'md')} />
             )}
+            {/* The frames drawn so far, as a ZIP (GET /api/runs/[id]/frames). */}
+            {segments.some((x) => x.frameUrl && !x.frameUrl.startsWith('mock://')) && (
+              <Menu
+                label="Download frames"
+                trigger={(p) => (
+                  <Button variant="secondary" {...p}>
+                    Download frames
+                  </Button>
+                )}
+                items={[
+                  { label: 'Start + end frames (ZIP)', onSelect: () => void (window.location.href = `/api/runs/${run.id}/frames`) },
+                  { label: '…with every earlier drawing', onSelect: () => void (window.location.href = `/api/runs/${run.id}/frames?all=1`) },
+                ]}
+              />
+            )}
             {/* The same video in other formats, every export kept. */}
             {ready && <ExportsButton runId={run.id} />}
             {/* A/B: other openings, every other shot reused. */}
@@ -422,6 +442,7 @@ export function RunProgress({ runId }: { runId: string }) {
         <div className="-mt-3 mb-5 flex flex-wrap items-center gap-1.5">
           {imageModel && <Badge>Images · {imageModel}</Badge>}
           {videoModel && <Badge>Video · {videoModel}</Badge>}
+          {run.status !== 'failed' && run.status !== 'cancelled' && <VideoModelSwitch runId={run.id} value={run.videoProvider} onChanged={refresh} />}
         </div>
       )}
 
@@ -659,6 +680,7 @@ export function RunProgress({ runId }: { runId: string }) {
                 cost={data.costs?.[s.id]}
                 billing={prices.billing}
                 runId={runId}
+                others={segments.filter((o) => o.id !== s.id && o.sceneUrl).map((o) => ({ key: o.key, index: o.index }))}
                 kept={(run.qcRounds?.keep ?? []).includes(s.id)}
                 onChanged={refresh}
               />
@@ -735,6 +757,8 @@ function ShotCard(props: {
   cost?: ShotCost;
   billing?: boolean;
   runId: string;
+  /** The run's other copied shots, for "match the backdrop of". */
+  others: { key: string; index: number }[];
   /** Kept as it is: the QC auto-fix skips it. */
   kept: boolean;
   onChanged: () => void;
@@ -1002,18 +1026,24 @@ function ShotCard(props: {
   const stateTone = s.videoUrl ? 'success' : busy ? 'accent' : s.error ? 'danger' : s.frameUrl ? 'neutral' : 'neutral';
   const playable = s.videoUrl && !s.videoUrl.startsWith('mock://') ? s.videoUrl : null;
 
+  // A shot made from two key frames shows them side by side, start → end, so the pair is judged together.
+  const paired = Boolean(s.endFrameUrl || s.needsEndFrame);
+  const real = (u: string | null | undefined) => Boolean(u && !u.startsWith('mock://'));
+
   return (
     <div className="flex flex-col gap-4 rounded-card border border-line bg-surface p-4 sm:flex-row">
-      <div className="flex shrink-0 gap-3 sm:w-[120px] sm:flex-col sm:gap-1.5">
-        <div className="relative aspect-[9/16] w-[96px] overflow-hidden rounded-control bg-subtle sm:w-full">
-          {s.frameUrl && !s.frameUrl.startsWith('mock://') ? (
-            <a href={s.frameUrl} target="_blank" rel="noreferrer" title="Open full size">
+      <div className={`flex shrink-0 flex-col gap-1.5 ${paired ? 'sm:w-[236px]' : 'sm:w-[120px]'}`}>
+        <div className="flex gap-2">
+        <div className={`relative aspect-[9/16] overflow-hidden rounded-control bg-subtle ${paired ? 'w-[110px] sm:w-1/2' : 'w-[96px] sm:w-full'}`}>
+          {real(s.frameUrl) ? (
+            <a href={s.frameUrl!} target="_blank" rel="noreferrer" title="Open the start frame full size">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={s.frameUrl} alt={s.key} className="h-full w-full object-cover" />
+              <img src={s.frameUrl!} alt={`${s.key} start`} className="h-full w-full object-cover" />
             </a>
           ) : (
             <span className="grid h-full place-items-center px-2 text-center text-caption text-ink-3">{s.frameUrl ? 'Mock frame' : 'Not drawn yet'}</span>
           )}
+          {paired && <FrameTag>Start</FrameTag>}
           {busy && (
             <span className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-black/55 px-1 text-center text-caption font-medium text-white">
               <Spinner size={20} className="text-white" />
@@ -1035,10 +1065,33 @@ function ShotCard(props: {
             </a>
           )}
         </div>
-        {s.endFrameUrl && !s.endFrameUrl.startsWith('mock://') && (
-          <a href={s.endFrameUrl} target="_blank" rel="noreferrer" className="self-start text-caption text-accent hover:underline sm:self-center">
-            End frame
-          </a>
+        {paired && (
+          <div className="relative aspect-[9/16] w-[110px] overflow-hidden rounded-control bg-subtle sm:w-1/2">
+            {real(s.endFrameUrl) ? (
+              <a href={s.endFrameUrl!} target="_blank" rel="noreferrer" title="Open the end frame full size">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={s.endFrameUrl!} alt={`${s.key} end`} className="h-full w-full object-cover" />
+              </a>
+            ) : (
+              <span className="grid h-full place-items-center px-2 text-center text-caption text-ink-3">{s.endFrameUrl ? 'Mock frame' : 'Not drawn yet'}</span>
+            )}
+            <FrameTag>End</FrameTag>
+          </div>
+        )}
+        </div>
+        {/* The reference's own moments the pair was drawn from, small, to compare at a glance. */}
+        {s.sceneUrl && real(s.sceneUrl) && (
+          <div className="flex items-start gap-2">
+            {[s.sceneUrl, paired ? s.sceneEndUrl : null].map((u, k) =>
+              u && real(u) ? (
+                <a key={k} href={u} target="_blank" rel="noreferrer" title={k ? 'Reference end frame' : 'Reference start frame'} className={`relative block aspect-[9/16] overflow-hidden rounded-md bg-subtle opacity-90 hover:opacity-100 ${paired ? 'w-1/3' : 'w-1/2'}`}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={u} alt={k ? 'reference end' : 'reference start'} className="h-full w-full object-cover" />
+                </a>
+              ) : null,
+            )}
+            <span className="text-caption leading-tight text-ink-3">Reference{paired ? ' start · end' : ''}</span>
+          </div>
         )}
       </div>
 
@@ -1112,6 +1165,36 @@ function ShotCard(props: {
                   ⚠ {w}
                 </p>
               ))}
+            {s.sceneUrl && props.others.length > 0 && (
+              <label className="flex flex-wrap items-center gap-2 text-caption text-ink-2" title="When this frame is drawn or redrawn, that shot's frame is handed to the image model as the backdrop to match: same material, colour and texture.">
+                Match the backdrop of
+                <select
+                  className="rounded-md border border-line bg-surface px-2 py-1 text-caption text-ink"
+                  value={s.setRef ?? ''}
+                  disabled={busy || pending !== null}
+                  onChange={(e) => {
+                    // Read now: the select is controlled, so React puts the saved value back before the answer comes.
+                    const picked = e.target.value;
+                    void fetch(`/api/segments/${s.id}`, {
+                      method: 'PATCH',
+                      headers: { 'content-type': 'application/json' },
+                      body: JSON.stringify({ setRef: picked || null }),
+                    }).then(async (res) => {
+                      if (!res.ok) setError((await res.json().catch(() => ({}))).error ?? 'Could not save.');
+                      else setNotice(picked ? 'Saved — the next redraw matches that shot’s backdrop.' : 'Saved — the next redraw matches a shot set to match this one, if any.');
+                      props.onChanged();
+                    });
+                  }}
+                >
+                  <option value="">auto (a shot set to match this one, if any)</option>
+                  {props.others.map((o) => (
+                    <option key={o.key} value={o.key}>
+                      Shot {o.index + 1}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <div className="flex flex-wrap items-center gap-2">
               {dirty && (
                 <Button size="sm" variant="secondary" onClick={() => void onSave()} disabled={pending !== null || busy}>
@@ -1176,6 +1259,8 @@ function ShotCard(props: {
             <FrameQcNote
               qc={s.frameQc}
               hasEndFrame={Boolean(s.endFrameUrl)}
+              frameUrl={s.frameUrl}
+              endFrameUrl={s.endFrameUrl}
               busy={busy || pending !== null}
               segmentId={s.id}
               onReported={props.onChanged}
@@ -1222,6 +1307,15 @@ function ShotCard(props: {
         </div>
       </div>
     </div>
+  );
+}
+
+/** "Start" / "End" on a key frame of a pair. */
+function FrameTag({ children }: { children: React.ReactNode }) {
+  return (
+    <span className="pointer-events-none absolute left-1.5 top-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-white">
+      {children}
+    </span>
   );
 }
 

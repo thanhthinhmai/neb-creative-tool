@@ -120,6 +120,7 @@ export function SocialProject({ id }: { id: string }) {
     pipeline: 'prompt',
     prices: { frameUsd: 0.04, copyFrameUsd: 0.15, videoUsdPerSec: 0.07 },
     freeLength: true,
+    startEndFrames: false,
   });
   const photoRef = useRef<HTMLInputElement>(null);
   const [voiceBusy, setVoiceBusy] = useState<string | null>(null);
@@ -134,7 +135,7 @@ export function SocialProject({ id }: { id: string }) {
       if (res?.ok && alive) {
         const j = await res.json();
         setProject(j.project);
-        if (j.pipeline) setMeta({ pipeline: j.pipeline, prices: j.prices, freeLength: j.freeLength });
+        if (j.pipeline) setMeta({ pipeline: j.pipeline, prices: j.prices, freeLength: j.freeLength, startEndFrames: Boolean(j.startEndFrames) });
         if (!WORKING.has(j.project.status)) return;
       }
       if (alive) timer = setTimeout(poll, 2000);
@@ -243,7 +244,7 @@ export function SocialProject({ id }: { id: string }) {
     const byCopy = meta.pipeline === 'copy';
     // The copy route draws end frames too, with the dearer edit model; the
     // prompt route draws one frame per shot from words.
-    const copyFrames = byCopy ? copies.reduce((n, s) => n + (s.useEndFrame ? 2 : 1), 0) : copies.length;
+    const copyFrames = byCopy ? copies.reduce((n, s) => n + ((s.useEndFrame || meta.startEndFrames) && analysis?.detected.find((d) => 'refIndex' in s && d.index === s.refIndex)?.lastFrameUrl ? 2 : 1), 0) : copies.length;
     const frames = copyFrames + ai.length;
     const secondsOf = (s: Planned) => {
       const ref = analysis?.detected.find((d) => d.index === s.refIndex);
@@ -539,6 +540,7 @@ export function SocialProject({ id }: { id: string }) {
                     onSpec={(spec) => void patch({ shot: { refIndex: s.refIndex, spec } })}
                     onPreview={setPreview}
                     pipeline={meta.pipeline}
+                    startEndFrames={meta.startEndFrames}
                     referenceVideoUrl={project.referenceVideoUrl}
                     onSkip={(skip) =>
                       void patch({
@@ -729,6 +731,7 @@ function ShotRow(props: {
   onPreview: (p: Preview) => void;
   referenceVideoUrl: string;
   pipeline: Meta['pipeline'];
+  startEndFrames: boolean;
 }) {
   const { shot: s, refShot, info } = props;
   const [overlay, setOverlay] = useState(s.overlayText);
@@ -902,8 +905,21 @@ function ShotRow(props: {
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             {byPrompt && <span className="text-caption text-ink-3">GPT draws the frame from the prompt and these photos · Grok animates it</span>}
             {byCopy && (
-              <label className="flex items-center gap-2 text-caption text-ink-2" title="Redraw the last frame of the reference shot too, so the clip ends where it does. One more frame (~$0.15).">
-                <input type="checkbox" disabled={props.locked || !refShot?.lastFrameUrl} checked={s.useEndFrame ?? false} onChange={(e) => save({ useEndFrame: e.target.checked })} className="size-4 accent-[var(--color-accent)]" />
+              <label
+                className="flex items-center gap-2 text-caption text-ink-2"
+                title={
+                  props.startEndFrames
+                    ? 'Every copied shot gets its start and end frame (Settings › QC & auto-fix › Start + end frame).'
+                    : 'Redraw the last frame of the reference shot too, so the clip ends where it does. One more frame (~$0.15).'
+                }
+              >
+                <input
+                  type="checkbox"
+                  disabled={props.locked || !refShot?.lastFrameUrl || props.startEndFrames}
+                  checked={(s.useEndFrame || props.startEndFrames) && Boolean(refShot?.lastFrameUrl)}
+                  onChange={(e) => save({ useEndFrame: e.target.checked })}
+                  className="size-4 accent-[var(--color-accent)]"
+                />
                 Copy the end frame too
               </label>
             )}
@@ -1094,6 +1110,8 @@ interface Meta {
   pipeline: 'prompt' | 'copy';
   prices: { frameUsd: number; copyFrameUsd: number; videoUsdPerSec: number };
   freeLength: boolean;
+  /** Every copied shot is drawn as a start + end pair (Settings › QC & auto-fix). */
+  startEndFrames: boolean;
 }
 
 type Preview =

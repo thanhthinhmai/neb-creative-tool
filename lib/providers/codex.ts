@@ -47,6 +47,7 @@ async function localFile(url: string): Promise<string> {
 
 export class CodexImageProvider implements ImageProvider {
   readonly name = `codex:${CODEX_IMAGE_MODEL}`;
+  readonly maxRefs = MAX_REFS;
 
   async generate(req: ImageRequest): Promise<ImageResult> {
     throwIfCancelled();

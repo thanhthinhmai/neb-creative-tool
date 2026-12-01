@@ -52,6 +52,13 @@ export interface AutoFixSettings {
    * shots the reference FILMED (2026-10-10); this only ever takes shots that are stills there.
    */
   stillShots: boolean;
+  /**
+   * Every copied shot gets a start AND an end frame (the reference's first and last
+   * moments, both drawn with our product) and its clip is made from the pair: easier to
+   * QC side by side, and the motion lands where the reference's does (customer feedback
+   * 2026-12-01). Off: only shots the plan marks as changing between first and last frame.
+   */
+  startEndFrames: boolean;
   /** Before the clips: rate each shot's risk of coming out still and rewrite the motion of shots that move by their product (lib/social/motionRisk.ts). Free; on by default. */
   motionPlan: boolean;
   /**
@@ -117,6 +124,7 @@ export const AUTO_FIX_DEFAULTS: AutoFixSettings = {
   skipStillReference: true,
   motionPlan: true,
   stillShots: false,
+  startEndFrames: true,
   autopilot: false,
   strict: true,
   // Off by default: the user rejected trims they did not ask for ("a failing shot is regenerated, not trimmed").
@@ -152,7 +160,7 @@ function num(v: unknown, label: string, min: number, max: number): number {
 
 export function saveAutoFixSettings(input: Partial<AutoFixSettings>): AutoFixSettings {
   const next = { ...readAutoFixSettings() };
-  for (const k of ['enabled', 'frames', 'clips', 'rounds', 'motion', 'skipStillReference', 'motionPlan', 'stillShots', 'autopilot', 'strict', 'freeFixes', 'warp', 'holdDisputed', 'fallbackOnFault', 'bestTake', 'agentReview', 'agentFrameReview'] as const) if (input[k] !== undefined) next[k] = Boolean(input[k]);
+  for (const k of ['enabled', 'frames', 'clips', 'rounds', 'motion', 'skipStillReference', 'motionPlan', 'stillShots', 'startEndFrames', 'autopilot', 'strict', 'freeFixes', 'warp', 'holdDisputed', 'fallbackOnFault', 'bestTake', 'agentReview', 'agentFrameReview'] as const) if (input[k] !== undefined) next[k] = Boolean(input[k]);
   if (input.fallbackVideo !== undefined) {
     const v = String(input.fallbackVideo ?? '').trim();
     if (v.length > 80) throw new Error('Fallback video model: at most 80 characters.');

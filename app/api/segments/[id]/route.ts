@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import { segments } from '@/lib/db/schema';
 import { updateSegmentPrompts } from '@/lib/queue/editorOps';
@@ -31,8 +31,15 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     typeof body?.animationSubject === 'string' ? body.animationSubject : undefined;
   const overlayText = typeof body?.overlayText === 'string' ? body.overlayText : undefined;
   const endFramePrompt = typeof body?.endFramePrompt === 'string' ? body.endFramePrompt.trim() : undefined;
-  if (frameSubject === undefined && animationSubject === undefined && overlayText === undefined && endFramePrompt === undefined) {
+  // The shot whose frame this one's backdrop must match when it is drawn (null = none).
+  const setRef = body && 'setRef' in body ? (typeof body.setRef === 'string' && body.setRef ? body.setRef : null) : undefined;
+  if (frameSubject === undefined && animationSubject === undefined && overlayText === undefined && endFramePrompt === undefined && setRef === undefined) {
     return NextResponse.json({ error: 'nothing to update' }, { status: 400 });
+  }
+  if (setRef) {
+    const [own] = await db.select({ runId: segments.runId, key: segments.key }).from(segments).where(eq(segments.id, id));
+    const [target] = own ? await db.select({ key: segments.key }).from(segments).where(and(eq(segments.runId, own.runId), eq(segments.key, setRef))) : [];
+    if (!own || !target || setRef === own.key) return NextResponse.json({ error: 'Pick another shot of this video.' }, { status: 400 });
   }
   try {
     let segment: Segment | undefined;
@@ -44,7 +51,8 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
       // A check's suggestion the fields now hold is marked taken.
       await markSuggestionsTaken(id).catch(() => {});
     }
-    const text: Partial<Pick<Segment, 'overlayText' | 'endFramePrompt'>> = {};
+    const text: Partial<Pick<Segment, 'overlayText' | 'endFramePrompt' | 'setRef'>> = {};
+    if (setRef !== undefined) text.setRef = setRef;
     if (overlayText !== undefined) text.overlayText = overlayText.trim().slice(0, 120) || null;
     // A copied shot's end frame (where it lands): used as is when that frame is next drawn.
     if (endFramePrompt !== undefined) text.endFramePrompt = endFramePrompt || null;

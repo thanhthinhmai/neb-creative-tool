@@ -911,6 +911,94 @@
             }
           }
         }
+      },
+      "patch": {
+        "tags": [
+          "Runs"
+        ],
+        "summary": "Switch the run's video model",
+        "operationId": "Runs_setVideoModel",
+        "description": "Stores another video model on the run. Clips made from now on (the videos after the frame review, a Regenerate, an auto-fix) use it; clips already made are kept. The model must be one /api/video-models offers and be ready, and a real video model needs the run to draw real frames. Not allowed on a failed or cancelled run (retry it first).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Run id",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c"
+            }
+          }
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunVideoModelRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Switched",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunVideoModelResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body has no videoProvider, the model is unknown or not ready (e.g. \"Veo 3.1 - Fast: Flow is signed out — sign in on the Accounts page\"), or the run draws mock frames.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No run with this id, the id is not a UUID, or the run belongs to another brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The run is failed or cancelled. Message: \"This run is failed — retry it first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/runs/{id}/approve": {
@@ -1815,6 +1903,79 @@
           },
           "502": {
             "description": "The voice service failed (for example \"ElevenLabs 401: …\", \"ElevenLabs returned no audio.\") or the database write failed; the run is unchanged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runs/{id}/frames": {
+      "get": {
+        "tags": [
+          "Runs"
+        ],
+        "summary": "Download the run's frames as a ZIP",
+        "operationId": "Runs_downloadFrames",
+        "description": "Every shot's start frame and end frame (when it has one) in one ZIP, named \"01-start.png\", \"01-end.png\"... in shot order. With all=1 the earlier drawings of each frame (its redraw history) are included too, under \"history/\". Frames on another host or mock frames are left out. 404 when the run has no frame to download.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Run id",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c"
+            }
+          },
+          {
+            "name": "all",
+            "in": "query",
+            "required": false,
+            "description": "1 = add the earlier drawings of each frame under history/.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The ZIP",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\" (proxy.ts).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such run in this brand, or it has no frames yet. Message: \"not found\" / \"This run has no frames to download yet.\"",
             "content": {
               "application/json": {
                 "schema": {
@@ -4644,6 +4805,43 @@
         "audioUrl",
         "transcriptError"
       ]
+    },
+    "RunVideoModelRequestDto": {
+      "type": "object",
+      "required": [
+        "videoProvider"
+      ],
+      "properties": {
+        "videoProvider": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A video model id from GET /api/video-models (\"flow:Veo 3.1 - Fast\", \"grokweb\"...), or \"default\" / null for the environment default.",
+          "example": "flow:Veo 3.1 - Fast"
+        }
+      }
+    },
+    "RunVideoModelResponseDto": {
+      "type": "object",
+      "required": [
+        "ok",
+        "videoProvider"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "example": true
+        },
+        "videoProvider": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The model now stored on the run; null = the default.",
+          "example": "flow:Veo 3.1 - Fast"
+        }
+      }
     }
   }
 }
