@@ -20,7 +20,8 @@ import { assignProxy, proxyEnvFor, proxyOf } from '../proxy/proxy';
  *
  * Several accounts ("slots" 1–5): slot 1 is the folder "claude-code" (the one
  * the app always had), the next ones "claude-code-2"… A slot exists while its
- * folder does. Calls rotate over the signed-in ones (structured.ts).
+ * folder does — slot 1 too, so a fresh install lists no Claude account.
+ * Calls rotate over the signed-in ones (structured.ts).
  *
  * Each slot is the account "claude:<slot>" of lib/accounts/health.ts (resting,
  * needs sign-in, off) and can have a proxy (lib/proxy): every Claude Code
@@ -37,7 +38,7 @@ const root = () => path.dirname(profileDir('chatgpt'));
 
 export const claudeConfigDir = (slot = 1) => path.join(root(), slot <= 1 ? 'claude-code' : `claude-code-${slot}`);
 
-/** The slots: 1 always, then every "claude-code-N" folder. */
+/** The slots: 1 while its "claude-code" folder exists, then every "claude-code-N" folder. */
 export function claudeSlots(): number[] {
   let extra: number[] = [];
   try {
@@ -48,7 +49,7 @@ export function claudeSlots(): number[] {
   } catch {
     // No folder yet.
   }
-  return [1, ...extra.sort((a, b) => a - b)];
+  return [...(existsSync(claudeConfigDir(1)) ? [1] : []), ...extra.sort((a, b) => a - b)];
 }
 
 /** The Claude Code binary the Agent SDK installed for this platform. */
@@ -174,7 +175,7 @@ export async function claudeSignOut(slot = 1): Promise<void> {
 /** The slot "+ Add another Claude account" would make, without making it (its proxy is picked first); null when full. */
 export function nextClaudeSlot(): number | null {
   const taken = new Set(claudeSlots());
-  for (let s = 2; s <= MAX_CLAUDE_ACCOUNTS; s++) if (!taken.has(s)) return s;
+  for (let s = 1; s <= MAX_CLAUDE_ACCOUNTS; s++) if (!taken.has(s)) return s;
   return null;
 }
 
@@ -186,12 +187,11 @@ export function addClaudeSlot(): number {
   return s;
 }
 
-/** Sign an added slot out and delete its folder. The first slot is only signed out. */
+/** Sign a slot out and delete its folder — the first one too ("Add account" makes it again). */
 export async function removeClaudeSlot(slot: number): Promise<void> {
-  if (slot <= 1) throw new Error('The first Claude account cannot be removed; sign out instead.');
   await claudeSignOut(slot).catch(() => {});
   await rm(claudeConfigDir(slot), { recursive: true, force: true });
-  await rm(path.join(root(), `claude-plan-usage-${slot}.json`), { force: true });
+  await rm(path.join(root(), slot <= 1 ? 'claude-plan-usage.json' : `claude-plan-usage-${slot}.json`), { force: true });
   forgetClaudeStatus(slot);
   forget(claudeId(slot));
   assignProxy(claudeId(slot), null);

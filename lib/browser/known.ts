@@ -19,8 +19,8 @@ import { accountKey, chromeIsUp, MAX_ACCOUNTS, parseAccount, profileDir, type Br
  * account holder (a notice to answer, no credits left) — written by the worker
  * when a job runs into it, cleared when the next job gets through.
  *
- * And which accounts a service has: the first ("flow") always, the next ones
- * ("flow-2"…) from the moment they are added on the Accounts page.
+ * And which accounts a service has: each one ("flow", "flow-2"…) from the
+ * moment it is added on the Accounts page (none on a fresh install).
  */
 
 export interface Credits {
@@ -265,10 +265,14 @@ export async function knownSignedIn(account: BrowserAccount): Promise<boolean | 
   return (await readAll())[account]?.signedIn ?? null;
 }
 
-/** A service's accounts, the first one first: "flow" (unless removed), then every "flow-N" added. */
+/**
+ * A service's accounts, the first one first: "flow" once it has a record
+ * (added, or checked before) and is not removed, then every "flow-N" added.
+ * A fresh install lists none: nothing shows that was never signed in.
+ */
 export async function accountsOf(service: BrowserService): Promise<BrowserAccount[]> {
   const all = await readAll();
-  const first = all[service]?.removed ? [] : [service];
+  const first = all[service] && !all[service]?.removed ? [service] : [];
   const extra = (Object.keys(all) as BrowserAccount[])
     .map((k) => ({ k, p: parseAccount(k) }))
     .filter((x) => x.p?.service === service && x.p.slot > 1)
@@ -283,9 +287,10 @@ export async function knownAccounts(service: BrowserService): Promise<{ account:
   return (await accountsOf(service)).map((account) => ({ account, known: all[account] ?? null }));
 }
 
-/** Add another account to a service: the first slot when it was removed, else the next free one; not signed in yet. */
+/** Add an account to a service: the first slot when it was never added or was removed, else the next free one; not signed in yet. */
 export async function addAccount(service: BrowserService): Promise<BrowserAccount> {
-  if ((await readAll())[service]?.removed) {
+  const first = (await readAll())[service];
+  if (!first || first.removed) {
     await update(service, () => ({ signedIn: false, email: null, checkedAt: Date.now() }));
     return service;
   }

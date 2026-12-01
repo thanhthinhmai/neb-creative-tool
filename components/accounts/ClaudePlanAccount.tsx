@@ -53,7 +53,7 @@ const label = (slot: number) => (slot > 1 ? `Claude #${slot}` : 'Claude');
  * `addRequest`: "New account › Claude · plan" — each new value starts adding
  * another account here (the first one signs in if none is yet).
  */
-export function ClaudePlanAccount({ addRequest = 0 }: { addRequest?: number }) {
+export function ClaudePlanAccount({ addRequest = 0, onCount }: { addRequest?: number; onCount?: (n: number) => void }) {
   const [status, setStatus] = useState<Status | null>(null);
   // The account a sign-in was started for, while it waits.
   const [signing, setSigning] = useState<number | null>(null);
@@ -170,7 +170,11 @@ export function ClaudePlanAccount({ addRequest = 0 }: { addRequest?: number }) {
   const ids = accounts.map((a) => `claude:${a.slot}`);
   const signedIn = accounts.filter((a) => a.signedIn && !a.sameAs);
   const several = accounts.length > 1;
-  const canAdd = Boolean(status && accounts[0]?.signedIn && accounts.length < MAX && !adding);
+  const canAdd = Boolean(status && (!accounts.length || accounts[0]?.signedIn) && accounts.length < MAX && !adding);
+  const count = status ? status.accounts.length : null;
+  useEffect(() => {
+    if (count !== null) onCount?.(count);
+  }, [count, onCount]);
 
   // Asked from "New account": a new account is added here (or the list is full; or the first
   // account is not signed in yet, which comes first) — handled while rendering, once per request.
@@ -185,6 +189,9 @@ export function ClaudePlanAccount({ addRequest = 0 }: { addRequest?: number }) {
   useEffect(() => {
     if (addRequest) document.getElementById('account-claude-plan')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, [addRequest]);
+
+  // No Claude account (a fresh install): no card until one is added from "New account".
+  if (status && !accounts.length && !adding && signing === null && !error) return null;
 
   return (
     <ProviderCard
@@ -289,7 +296,8 @@ export function ClaudePlanAccount({ addRequest = 0 }: { addRequest?: number }) {
                 menuLabel={`More for ${name}`}
                 menu={[
                   a.signedIn && { label: 'Sign out', danger: true, onSelect: () => void signOut(a) },
-                  a.slot > 1 && { label: 'Remove', danger: true, onSelect: () => void remove(a) },
+                  // An added account can always go; any account not signed in (the first one too) can be taken off the list.
+                  (a.slot > 1 || !a.signedIn) && { label: 'Remove', danger: true, onSelect: () => void remove(a) },
                 ]}
               >
                 {(a.proxyError || a.sameAs) && (

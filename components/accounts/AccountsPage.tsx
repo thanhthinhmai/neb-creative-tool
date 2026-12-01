@@ -99,6 +99,9 @@ export function AccountsPage({ initialTab = 'plans' }: { initialTab?: AccountsTa
     setAddRequest((r) => ({ ...r, [kind]: r[kind] + 1 }));
   };
   const [keysVersion, setKeysVersion] = useState(0);
+  // How many accounts the ChatGPT · direct and Claude · plan cards hold (null until they have read it): none anywhere shows the empty state.
+  const [codexCount, setCodexCount] = useState<number | null>(null);
+  const [claudeCount, setClaudeCount] = useState<number | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -313,7 +316,8 @@ export function AccountsPage({ initialTab = 'plans' }: { initialTab?: AccountsTa
   // Every kind (Flow, ChatGPT, Meta, Grok…) is sorted, so a move shows on the cards at once.
   const ordered = useOrderSorter();
   const all = accounts ?? [];
-  const kindsShown = ['flow', 'chatgpt', ...new Set(all.map((a) => a.kind).filter((k) => k !== 'flow' && k !== 'chatgpt'))];
+  // Only the kinds that have an account (a fresh install has none), Flow and ChatGPT first.
+  const kindsShown = [...new Set(['flow', 'chatgpt', ...all.map((a) => a.kind)])];
   const groups: { kind: string; list: Account[] }[] = kindsShown
     .map((kind) => ({
       kind,
@@ -501,8 +505,17 @@ export function AccountsPage({ initialTab = 'plans' }: { initialTab?: AccountsTa
               );
             })
           )}
-          <CodexAccount addRequest={addRequest.codex} />
-          <ClaudePlanAccount addRequest={addRequest.claude} />
+          {accounts && !groups.length && codexCount === 0 && claudeCount === 0 && (
+            <div className="rounded-card border border-dashed border-line px-5 py-10 text-center">
+              <p className="text-body font-medium text-ink">No accounts yet</p>
+              <p className="mt-1 text-[13.5px] text-ink-3">Sign in to Google Flow, ChatGPT, Claude or Grok to generate on your own plans.</p>
+              <Button variant="primary" size="sm" className="mt-4" onClick={() => setAdding({ key: null })}>
+                New account
+              </Button>
+            </div>
+          )}
+          <CodexAccount addRequest={addRequest.codex} onCount={setCodexCount} />
+          <ClaudePlanAccount addRequest={addRequest.claude} onCount={setClaudeCount} />
         </div>
       )}
       {tab === 'keys' && <ApiKeysSection version={keysVersion} onAdd={(p) => setAdding({ key: p })} onNew={() => setAdding({ key: null, only: 'keys' })} />}

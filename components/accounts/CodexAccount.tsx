@@ -50,7 +50,7 @@ function windowName(seconds: number | null): string {
  * `addRequest`: "New account › ChatGPT · direct" — each new value starts adding
  * another account here (its proxy picker, then the sign-in).
  */
-export function CodexAccount({ addRequest = 0 }: { addRequest?: number }) {
+export function CodexAccount({ addRequest = 0, onCount }: { addRequest?: number; onCount?: (n: number) => void }) {
   const [status, setStatus] = useState<Status | null>(null);
   /** The sign-in waiting: 'new' for an added account, else the slot signed in again. */
   const [signing, setSigning] = useState<number | 'new' | null>(null);
@@ -154,6 +154,13 @@ export function CodexAccount({ addRequest = 0 }: { addRequest?: number }) {
   }, [addRequest]);
   const ids = accounts.map((a) => `codex:${a.slot}`);
   const max = status?.max ?? 5;
+  const count = status ? (status.accounts?.length ?? 0) : null;
+  useEffect(() => {
+    if (count !== null) onCount?.(count);
+  }, [count, onCount]);
+
+  // No ChatGPT · direct account (a fresh install): no card until one is added from "New account".
+  if (status && !accounts.length && !adding && !signing && !error) return null;
 
   return (
     <ProviderCard
