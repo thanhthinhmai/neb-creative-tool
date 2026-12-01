@@ -80,7 +80,7 @@ export async function stillTheReference(args: { sceneUrl: string; url: string; p
       { type: 'text', text: 'PRODUCT PHOTOS (our product):' },
     ];
     for (const p of args.photos.slice(0, 2)) content.push(await imageBlock(p));
-    const out = await structured<z.infer<typeof StillModel>>({ system: STILL_SYSTEM, content, format: StillModel, model: qcModel() });
+    const out = await structured<z.infer<typeof StillModel>>({ task: 'still-check', system: STILL_SYSTEM, content, format: StillModel, model: qcModel() });
     console.log(`[replica] look at a low-difference redraw: ${out.replaced ? 'our product' : 'still the reference'} (${out.why})`);
     return !out.replaced;
   } catch (err) {

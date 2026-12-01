@@ -70,7 +70,7 @@ export async function rewriteFrameText(args: {
       .filter(Boolean)
       .join('\n\n'),
   });
-  return structured<Rewritten>({ system: FRAME_SYSTEM, content, format: Rewritten });
+  return structured<Rewritten>({ task: 'fix-frame', system: FRAME_SYSTEM, content, format: Rewritten });
 }
 
 /** A motion text tried earlier on this shot and what its clip came back with. */
@@ -103,5 +103,5 @@ export async function rewriteMotionText(args: {
         .join('\n\n'),
     },
   ];
-  return structured<Rewritten>({ system: MOTION_SYSTEM, content, format: Rewritten });
+  return structured<Rewritten>({ task: 'fix-motion', system: MOTION_SYSTEM, content, format: Rewritten });
 }

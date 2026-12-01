@@ -113,6 +113,7 @@ export async function learnFromRun(runId: string, opts: { force?: boolean; dry?:
   if (!records.length && !agent.length) return null;
 
   const out = await structured<z.infer<typeof LessonsModel>>({
+    task: 'lessons',
     system: SYSTEM,
     content: [{ type: 'text', text: [`VIDEO: ${run.name}`, ...records, ...agent].join('\n\n') }],
     format: LessonsModel,

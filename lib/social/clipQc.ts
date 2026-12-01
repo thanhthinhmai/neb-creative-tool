@@ -493,7 +493,7 @@ export async function checkClip(args: {
         ...(args.ad ? await adNotes(args.shot?.runId ?? '', args.ad.styleId, args.shot?.index ?? null) : await qcNotesFor(args.shot, 'clip').then((n) => notesText(n)).then((t) => (t ? [{ type: 'text' as const, text: t }] : []))),
         ...closeUps,
       );
-      const out = await structured<z.infer<typeof QcModel>>({ system: args.ad ? AD_QC_SYSTEM : QC_SYSTEM, content, format: QcModel, model: qcModel() });
+      const out = await structured<z.infer<typeof QcModel>>({ task: 'qc-clip', system: args.ad ? AD_QC_SYSTEM : QC_SYSTEM, content, format: QcModel, model: qcModel() });
       if (out.suggestion?.motion?.trim()) suggestion = { picture: null, motion: out.suggestion.motion.trim(), why: out.suggestion.why };
       const seen: QcIssue[] = out.issues.map((i) => ({
         kind: i.kind,
@@ -724,7 +724,7 @@ export async function checkFrames(args: {
         await imageBlock(args.talentUrl),
       );
     }
-    const out = await structured<z.infer<typeof FrameQcModel>>({ system: FRAME_QC_SYSTEM, content, format: FrameQcModel, model: qcModel() });
+    const out = await structured<z.infer<typeof FrameQcModel>>({ task: 'qc-frame', system: FRAME_QC_SYSTEM, content, format: FrameQcModel, model: qcModel() });
     const okBox = (b: { x0: number; y0: number; x1: number; y1: number } | null) =>
       b && b.x1 > b.x0 && b.y1 > b.y0 && [b.x0, b.y0, b.x1, b.y1].every((v) => v >= 0 && v <= 1) ? b : null;
     const issues: FrameQcIssue[] = out.issues
@@ -1057,7 +1057,7 @@ export async function checkAdFrames(args: {
     });
     const missed = args.index != null ? await missesText(args.runId, args.index, 'frame').catch(() => null) : null;
     if (missed) content.push({ type: 'text', text: missed });
-    const out = await structured<z.infer<typeof FrameQcModel>>({ system: AD_FRAME_QC_SYSTEM, content, format: FrameQcModel, model: qcModel() });
+    const out = await structured<z.infer<typeof FrameQcModel>>({ task: 'qc-ad-frame', system: AD_FRAME_QC_SYSTEM, content, format: FrameQcModel, model: qcModel() });
     // Kinds that only mean something against a reference video are dropped.
     const issues: FrameQcIssue[] = out.issues
       .filter((i) => (i.frame === 'start' || args.endFrameUrl) && i.kind !== 'framing' && i.kind !== 'wrong_side' && i.kind !== 'material_wrong')

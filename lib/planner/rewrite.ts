@@ -89,6 +89,7 @@ export async function rewritePrompts(req: RewriteRequest): Promise<RewrittenProm
       content: user,
       format: zodOutputFormat(RewrittenPrompts),
       effort: 'medium',
+      task: 'rewrite',
     });
     return parsed;
   }

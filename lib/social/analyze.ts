@@ -241,7 +241,7 @@ export async function analyzeReference(shots: DetectedShot[]): Promise<Reference
     content.push(...(await shotFrames(s)));
   }
   content.push({ type: 'text', text: 'Analyse the video shot by shot.' });
-  const result = await structured<ReferenceAnalysis>({ system: ANALYZE_SYSTEM, content, format: ReferenceAnalysis });
+  const result = await structured<ReferenceAnalysis>({ task: 'analyze', system: ANALYZE_SYSTEM, content, format: ReferenceAnalysis });
   return { ...result, shots: shots.map((s) => result.shots.find((r) => r.index === s.index) ?? mockShot(s.index)) };
 }
 
@@ -366,7 +366,7 @@ export async function planClone(args: {
     content.push(...(await shotFrames(s)));
   }
   content.push({ type: 'text', text: 'Plan the same video for our product: one entry per reference shot, in order.' });
-  const plan = await structured<ClonePlanModel>({ system: PLAN_SYSTEM, content, format: ClonePlanModel });
+  const plan = await structured<ClonePlanModel>({ task: 'plan-clone', system: PLAN_SYSTEM, content, format: ClonePlanModel });
   return normalisePlan(plan, args.shots, args.photos.length);
 }
 
@@ -526,7 +526,7 @@ export async function viewsFromRun(shots: { index: number; instruction: string; 
     if (s.frameUrl) content.push({ type: 'text', text: 'Frame drawn:' }, await imageBlock(s.frameUrl));
     if (s.endFrameUrl) content.push({ type: 'text', text: 'End frame drawn:' }, await imageBlock(s.endFrameUrl));
   }
-  const out = await structured<z.infer<typeof ViewsModel>>({ system: VIEWS_SYSTEM, content, format: ViewsModel });
+  const out = await structured<z.infer<typeof ViewsModel>>({ task: 'views', system: VIEWS_SYSTEM, content, format: ViewsModel });
   return shots.map((s) => {
     const v = out.shots.find((x) => x.index === s.index);
     return { index: s.index, view: v?.view ?? s.instruction, endView: s.endInstruction ? (v?.endView ?? s.endInstruction) : null };
@@ -664,7 +664,7 @@ export async function adaptTemplate(args: {
     if (quarters.length) content.push({ type: 'text', text: `Photo ${i} zoomed (quarters, for small lettering):` }, ...quarters);
   }
   content.push({ type: 'text', text: `EXAMPLE PRODUCT the recipe was written for:\n${args.exampleProduct}\n\nRECIPE:\n${JSON.stringify(args.shots, null, 1)}` });
-  const out = await structured<AdaptedTemplateT>({ system: ADAPT_SYSTEM, content, format: AdaptedTemplate });
+  const out = await structured<AdaptedTemplateT>({ task: 'adapt-template', system: ADAPT_SYSTEM, content, format: AdaptedTemplate });
   return {
     product: out.product,
     shots: args.shots.map((s) => {
@@ -703,7 +703,7 @@ export async function framingOfFrames(shots: { index: number; frameUrl: string; 
     content.push({ type: 'text', text: `Shot ${s.index} frame:` }, await imageBlock(s.frameUrl));
     if (s.endFrameUrl) content.push({ type: 'text', text: `Shot ${s.index} end frame:` }, await imageBlock(s.endFrameUrl));
   }
-  const out = await structured<z.infer<typeof FramingModel>>({ system: FRAMING_SYSTEM, content, format: FramingModel });
+  const out = await structured<z.infer<typeof FramingModel>>({ task: 'framing', system: FRAMING_SYSTEM, content, format: FramingModel });
   return shots.map((s) => {
     const f = out.shots.find((x) => x.index === s.index);
     return { index: s.index, framing: f?.framing ?? '', endFraming: s.endFrameUrl ? (f?.endFraming ?? null) : null };
@@ -730,3 +730,4 @@ export async function framingMatches(referenceUrl: string, candidateUrl: string)
   });
   return { ok: out.sameFraming, note: out.note };
 }
+    task: 'framing-check',

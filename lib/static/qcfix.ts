@@ -66,7 +66,7 @@ export async function proposeFix(ad: Ad): Promise<{ spec?: CompositeSpec; layout
     for (const [i, url] of (ad.product?.photos ?? []).entries()) content.push({ type: 'text', text: `Product photo ${i}` }, await imageBlock(url));
     content.push({ type: 'text', text: `CURRENT DESIGN:\n${JSON.stringify({ template: spec.template, slots: spec.slots, words: spec.words })}\n\nPropose the fix.` });
     if (isMock()) return { spec, changes: [] };
-    const fix = await structured<z.infer<typeof SpecFix>>({ system: SYSTEM, content, format: SpecFix });
+    const fix = await structured<z.infer<typeof SpecFix>>({ task: 'static-fix-spec', system: SYSTEM, content, format: SpecFix });
     const count = Math.max(1, ad.product?.photos.length ?? 1);
     const next = withSpecDefaults({
       ...spec,
@@ -88,7 +88,7 @@ export async function proposeFix(ad: Ad): Promise<{ spec?: CompositeSpec; layout
   content.push({ type: 'text', text: `PICTURE (under the words):` }, await imageBlock(ad.imageUrl));
   content.push({ type: 'text', text: `CURRENT LAYOUT:\n${JSON.stringify(layout)}\n\nPropose the fix.` });
   if (isMock()) return { layout, changes: [] };
-  const fix = await structured<z.infer<typeof LayoutFix>>({ system: SYSTEM, content, format: LayoutFix });
+  const fix = await structured<z.infer<typeof LayoutFix>>({ task: 'static-fix-layout', system: SYSTEM, content, format: LayoutFix });
   return {
     layout: {
       ...layout,

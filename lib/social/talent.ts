@@ -42,7 +42,7 @@ export async function talentFor(userTalent: string | null | undefined, personFra
   try {
     const content: Anthropic.Beta.BetaContentBlockParam[] = [{ type: 'text', text: 'Frames of the reference video showing the person:' }];
     for (const url of personFrames.slice(0, 3)) content.push(await imageBlock(url));
-    const out = await structured<z.infer<typeof TalentModel>>({ system: SYSTEM, content, format: TalentModel, model: qcModel() });
+    const out = await structured<z.infer<typeof TalentModel>>({ task: 'talent', system: SYSTEM, content, format: TalentModel, model: qcModel() });
     const d = out.description.trim().replace(/\.$/, '');
     return d ? `${d} — a new person, not modelled on anyone real` : DEFAULT_TALENT;
   } catch (err) {

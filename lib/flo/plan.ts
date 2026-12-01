@@ -2,7 +2,7 @@ import { createSdkMcpServer, query, tool, type SDKUserMessage } from '@anthropic
 import { z } from 'zod';
 import { markNeedsLogin, noteFailure, noteStart, noteSuccess, orderOrWait, restNow } from '../accounts/health';
 import { applyPriority } from '../accounts/priority';
-import { claudeEnv, claudeExe, claudeId, forgetClaudeStatus } from '../claudeCode/auth';
+import { claudeEnv, claudeExe, claudeId, claudeSlots, forgetClaudeStatus } from '../claudeCode/auth';
 import { ensureFresh } from '../claudeCode/fresh';
 import { NOT_SIGNED_IN } from '../claudeCode/structured';
 import { claudeFamily, claudeOrder, noteClaudeLimit, noteClaudeRateLimit } from '../claudeCode/usage';
@@ -92,7 +92,7 @@ function server(ctx: ToolContext, kit?: AgentKit) {
 }
 
 /** Errors that are about the account, not the request: the next account may take it. */
-const LIMIT = /usage limit|rate.?limit|hit your (usage )?limit|limit (reached|will reset)|out of (extra )?usage|\b429\b/i;
+const LIMIT = /usage limit|rate.?limit|hit your (usage |session |weekly |opus )?limit|(session|weekly) limit|limit (reached|will reset)|out of (extra )?usage|\b429\b/i;
 const AUTH = /\/login|not logged in|log ?in again|authenticat|oauth token (has )?(expired|revoked)|unauthori[sz]ed|\b401\b|\b403\b/i;
 
 export async function* runFloOnPlan(args: {
@@ -105,7 +105,8 @@ export async function* runFloOnPlan(args: {
 }): AsyncGenerator<FloEvent> {
   const family = claudeFamily(args.model);
   const ranked = applyPriority('claude', await claudeOrder(), claudeId);
-  const order = ranked.length ? await orderOrWait('Claude · plan', ranked, claudeId, family, args.signal) : [1];
+  if (!claudeSlots().length) throw new Error(NOT_SIGNED_IN);
+  const order = ranked.length ? await orderOrWait('Claude · plan', ranked, claudeId, family, args.signal) : [claudeSlots()[0]];
 
   let last: unknown = null;
   for (const [i, slot] of order.entries()) {

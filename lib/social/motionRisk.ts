@@ -172,7 +172,7 @@ export async function assessMotion(
             'one main action, visibly lively body movement of at least the reference\'s size, already moving in the first frame.',
         });
       }
-      const out = await structured<z.infer<typeof RiskModel>>({ system: SYSTEM, content, format: RiskModel });
+      const out = await structured<z.infer<typeof RiskModel>>({ task: 'motion-risk', system: SYSTEM, content, format: RiskModel });
       for (const o of out.shots) {
         const row = rows.find((r) => r.shot === o.shot);
         if (!row) continue;

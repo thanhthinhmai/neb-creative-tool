@@ -89,7 +89,7 @@ export async function sourceOfShot(referenceVideoUrl: string, seg: { startS: num
   }
   content.push({ type: 'text', text: "The clone's start frame:" }, await imageBlock(seg.frameUrl));
   if (seg.endFrameUrl) content.push({ type: 'text', text: "The clone's end frame:" }, await imageBlock(seg.endFrameUrl));
-  const out = await structured<z.infer<typeof SourceModel>>({ system: SOURCE_SYSTEM, content, format: SourceModel });
+  const out = await structured<z.infer<typeof SourceModel>>({ task: 'template-source', system: SOURCE_SYSTEM, content, format: SourceModel });
   const pick = (i: number | null) => (i == null ? null : moments[Math.min(moments.length - 1, Math.max(0, i))]);
   return { sceneAt: pick(out.startMoment)!, sceneEndAt: seg.endFrameUrl ? pick(out.endMoment ?? moments.length - 1) : null, sameStaging: out.sameStaging, why: out.why };
 }

@@ -101,6 +101,7 @@ export async function suggestHooks(runId: string, n: number): Promise<HookIdea[]
     }));
   }
   const out = await structured<z.infer<typeof Ideas>>({
+    task: 'variants',
     system: SYSTEM,
     format: Ideas,
     content: [

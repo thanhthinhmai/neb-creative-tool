@@ -249,6 +249,9 @@ STYLE LIBRARY
 ${styleLibraryBlock()}`,
       content: buildUserMessage(req),
       format: zodOutputFormat(ScenePlan),
+      task: 'planner',
+      // The rules and the style library repeat word for word on every plan: worth the cache.
+      cache: true,
     });
     validatePlan(plan, req);
     return { plan, usage, onPlan: true };

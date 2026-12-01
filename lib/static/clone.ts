@@ -159,7 +159,7 @@ export async function designFromReference(
       text: `HEADLINE IDEAS from the brand's copywriter — use the one that fits the reference's headline shape best (or adapt it), still true from the facts:\n${opts.headlineIdeas.map((h) => `- ${h}`).join('\n')}`,
     });
   }
-  const m = await structured<SpecModelT>({ system: SYSTEM + writeIn(opts.language), content, format: SpecModel });
+  const m = await structured<SpecModelT>({ task: 'static-spec', system: SYSTEM + writeIn(opts.language), content, format: SpecModel });
   const spec = toSpec(m, product.photos.length);
   if (keep) {
     // The proven look is not the model's to change.
@@ -181,6 +181,7 @@ export async function moreHeadlines(referenceUrl: string, product: FetchedProduc
   const content: Parameters<typeof structured>[0]['content'] = [{ type: 'text', text: 'REFERENCE AD:' }, await imageBlock(referenceUrl), ...(await photoBlocks(product))];
   content.push({ type: 'text', text: `CURRENT: headline "${spec.words.headline}", subhead "${spec.words.subhead}". Write 6 other pairs to test against it.` });
   const out = await structured<z.infer<typeof Headlines>>({
+    task: 'headlines',
     system: `${SYSTEM}\n\nNow write only headline + subhead pairs for this ad. Angles to vary: the experience, a standout feature, the craft or challenge, the gift, the display piece, the place or story behind it. Each pair must be true from the facts.${writeIn(language)}`,
     content,
     format: Headlines,

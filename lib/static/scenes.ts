@@ -33,6 +33,7 @@ The setting itself (room, light, props) is free to differ. Be specific.
 export async function checkScene(realUrl: string, sceneUrl: string, facts: string): Promise<{ ok: boolean; issues: string[] }> {
   if (isMock()) return { ok: true, issues: [] };
   return structured<z.infer<typeof Check>>({
+    task: 'scene-check',
     system: CHECK_SYSTEM,
     format: Check,
     content: [

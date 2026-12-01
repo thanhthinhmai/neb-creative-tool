@@ -32,6 +32,7 @@ export async function suggestCopy(args: { imageUrl: string; productName: string;
     return { headlines: [`Meet ${args.productName}`], sub: '', badge: '', cta: 'Shop now', bullets: [] };
   }
   return structured<CopyOptionsT>({
+    task: 'copy',
     system: SYSTEM + writeIn(args.language),
     format: CopyOptions,
     content: [

@@ -32,6 +32,7 @@ export async function checkTemplateFit(args: {
 }): Promise<TemplateFit> {
   if (isMock() || !args.template.trim()) return { fit: 'good', note: '' };
   return structured<TemplateFit>({
+    task: 'template-fit',
     system: SYSTEM,
     format: Fit,
     content: [

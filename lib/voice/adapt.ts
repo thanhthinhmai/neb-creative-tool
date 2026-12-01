@@ -62,6 +62,7 @@ export async function adaptVoiceLines(args: {
     onScreen: (args.overlays ?? []).filter((o) => o.text.trim() && o.start < l.end && o.end > l.start).map((o) => o.text).join(' / ') || undefined,
   }));
   const out = await structured<z.infer<typeof Rewritten>>({
+    task: 'voice-adapt',
     system: SYSTEM,
     format: Rewritten,
     content: [

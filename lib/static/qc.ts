@@ -70,7 +70,7 @@ export async function checkStaticAd(adId: string): Promise<ReportT | null> {
       text: `PRODUCT: ${ad.product.title}\nFACTS:\n${ad.product.facts || '(none given)'}\nTHE AD'S LANGUAGE: ${languageName(ad.language)}\n\nCheck the rendered ad.`,
     });
     try {
-      report = await structured<ReportT>({ system: SYSTEM, content, format: Report, model: qcModel() });
+      report = await structured<ReportT>({ task: 'static-qc', system: SYSTEM, content, format: Report, model: qcModel() });
     } catch (err) {
       await noteCheckFailed(adId, err);
       throw err;
