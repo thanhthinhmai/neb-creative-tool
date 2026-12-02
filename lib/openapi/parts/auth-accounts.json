@@ -3397,7 +3397,7 @@
         },
         "warmupDefault": {
           "type": "boolean",
-          "description": "Built-in warm-up setting (on for flow, chatgpt browser and codex; off for claude)",
+          "description": "Built-in warm-up setting (off for every kind; it can be switched on per kind)",
           "example": true
         },
         "priority": {

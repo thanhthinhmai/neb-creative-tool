@@ -35,11 +35,12 @@ export const PACE_NAMES: Record<PacedKind, string> = {
 };
 
 export const DEFAULT_PACE: Record<PacedKind, Pace> = {
-  'browser:flow': { gapS: 20, perHour: 30, perDay: 300 },
+  // Owner's choice (2026-12-02): Flow and Codex only keep a short gap, no hour/day caps.
+  'browser:flow': { gapS: 10, perHour: 0, perDay: 0 },
   'browser:chatgpt': { gapS: 30, perHour: 25, perDay: 150 },
   // A clip takes a minute or two to make; a person would not start more than this.
   'browser:grok': { gapS: 30, perHour: 20, perDay: 100 },
-  codex: { gapS: 5, perHour: 60, perDay: 400 },
+  codex: { gapS: 5, perHour: 0, perDay: 0 },
   claude: { gapS: 0, perHour: 0, perDay: 0 },
 };
 
@@ -97,8 +98,10 @@ export function savePace(kind: PacedKind, pace: Partial<Pace>): void {
 // gap), day 2 at 50%, day 3 at 70%, full pace from day 4. An account with no
 // history that suddenly runs at full speed is what a farm of new accounts
 // looks like. Accounts already there when warm-up came in are not slowed.
+// Off by default since 2026-12-02 (owner's choice: a re-signed account was cut
+// to 18/hour and failed a whole import batch); it can still be switched on per kind.
 
-export const DEFAULT_WARMUP: Record<PacedKind, boolean> = { 'browser:flow': true, 'browser:chatgpt': true, 'browser:grok': true, codex: true, claude: false };
+export const DEFAULT_WARMUP: Record<PacedKind, boolean> = { 'browser:flow': false, 'browser:chatgpt': false, 'browser:grok': false, codex: false, claude: false };
 const WARMUP_STEPS = [0.3, 0.5, 0.7];
 
 export function warmupSettings(): Record<PacedKind, boolean> {
