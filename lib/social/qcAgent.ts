@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,6 +12,7 @@ import type { AgentKit, KitTool, ToolImage, ToolOutput } from '../flo/kit';
 import { editClip, enqueueExport, enqueueRegenerate, flowCreditsOf, recheckClip, restoreClip, restoreFrames } from '../queue/editorOps';
 import { flowCapProblem, keepShot } from '../queue/autoFix';
 import { run as ffmpeg } from '../render/ffmpeg';
+import { envFile, resourcesDir } from '../paths';
 import { localPath } from '../storage';
 import { arenaOf, gensUsed, markArena } from './arena';
 import { exportReference, recheckFrames } from './clipQc';
@@ -32,8 +34,21 @@ const exec = promisify(execFile);
  * arena (lib/social/arena.ts).
  */
 
-const ROOT = process.cwd();
-const QC_SCRIPT = path.join(ROOT, '.claude', 'skills', 'social-qc', 'scripts', 'qc.ts');
+/**
+ * How look_shots runs the sheets script, with this process's Node and env (the
+ * child inherits DATABASE_URL and the rest, so no env file is needed):
+ *   desktop app  desktop/dist/qc-sheets.cjs (desktop/build.mjs) — it has no tsx
+ *                and no .claude folder; ELECTRON_RUN_AS_NODE is already set
+ *   web / dev    the skill's qc.ts through tsx, plus .env.local when it exists
+ */
+export function sheetsCommand(args: string[]): { cmd: string[]; cwd: string } {
+  const root = resourcesDir();
+  const bundled = path.join(root, 'desktop', 'dist', 'qc-sheets.cjs');
+  if (process.env.APP_DATA_DIR && existsSync(bundled)) return { cmd: [bundled, ...args], cwd: root };
+  const env = envFile();
+  const script = path.join(root, '.claude', 'skills', 'social-qc', 'scripts', 'qc.ts');
+  return { cmd: [path.join(root, 'node_modules', 'tsx', 'dist', 'cli.mjs'), ...(existsSync(env) ? [`--env-file=${env}`] : []), script, ...args], cwd: root };
+}
 const BUSY = ['queued', 'frame_working', 'video_working'];
 const WAIT_MAX_MS = 2 * 60 * 1000;
 const POLL_MS = 10_000;
@@ -129,8 +144,8 @@ async function status(runId: string): Promise<string> {
 async function sheets(runId: string, shots: number[], which: string[]): Promise<ToolOutput> {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'qca-sheets-'));
   try {
-    const args = ['--env-file=.env.local', QC_SCRIPT, runId, dir, ...(shots.length ? [`--shots=${shots.join(',')}`] : [])];
-    await exec(process.execPath, [path.join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs'), ...args], { cwd: ROOT, maxBuffer: 32 * 1024 * 1024, timeout: 10 * 60 * 1000, windowsHide: true });
+    const { cmd, cwd } = sheetsCommand([runId, dir, ...(shots.length ? [`--shots=${shots.join(',')}`] : [])]);
+    await exec(process.execPath, cmd, { cwd, maxBuffer: 32 * 1024 * 1024, timeout: 10 * 60 * 1000, windowsHide: true });
     const report = JSON.parse(await readFile(path.join(dir, 'report.json'), 'utf8')) as { shots: Record<string, unknown>[]; export: unknown };
     const files = await readdir(dir);
     const images: ToolImage[] = [];

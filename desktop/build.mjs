@@ -2,7 +2,8 @@
 //   main.cjs     the Electron main process (desktop/main.ts)
 //   worker.cjs   scripts/worker.ts      ┐ run by Electron's own Node
 //   migrate.cjs  scripts/migrate.ts     │ (ELECTRON_RUN_AS_NODE), no tsx needed
-//   import.cjs   scripts/desktop-import.ts ┘
+//   import.cjs   scripts/desktop-import.ts │
+//   qc-sheets.cjs .claude/skills/social-qc/scripts/qc.ts ┘ (the QC agent's look_shots)
 //   preload.cjs  the setup and license windows' bridge (desktop/preload.ts)
 // CT_LICENSE_SERVER (e.g. https://app.example.com): the build asks for a license key there.
 // Packages stay in node_modules (external); only our code is bundled.
@@ -35,6 +36,8 @@ await Promise.all([
   build({ ...common, entryPoints: ['scripts/worker.ts'], outfile: 'desktop/dist/worker.cjs' }),
   build({ ...common, entryPoints: ['scripts/migrate.ts'], outfile: 'desktop/dist/migrate.cjs' }),
   build({ ...common, entryPoints: ['scripts/desktop-import.ts'], outfile: 'desktop/dist/import.cjs' }),
+  // The QC agent's look_shots sheets (lib/social/qcAgent.ts): the installed app has no tsx and no .claude folder.
+  build({ ...common, entryPoints: ['.claude/skills/social-qc/scripts/qc.ts'], outfile: 'desktop/dist/qc-sheets.cjs' }),
   build({ ...common, entryPoints: ['desktop/preload.ts'], outfile: 'desktop/dist/preload.cjs', external: ['electron'] }),
 ]);
 console.log('desktop: built desktop/dist');
