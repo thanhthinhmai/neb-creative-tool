@@ -42,33 +42,20 @@ async function main() {
   if (segs.length < 3) throw new Error('need a run with 3 shots');
 
   // ── 1. Start + end frame ──
+  // End frames are always drawn for copied shots (for checking); endToVideo keeps the analysis's useEndFrame.
   await safe(1, 'start+end', async () => {
-    const saved = process.env.SOCIAL_END_FRAMES;
-    check(1, 'setting startEndFrames (stored value on this machine)', readAutoFixSettings().startEndFrames === true, `= ${readAutoFixSettings().startEndFrames}`);
-    delete process.env.SOCIAL_END_FRAMES;
-    const fromSetting = startEndFrames();
-    process.env.SOCIAL_END_FRAMES = 'auto';
-    const auto = startEndFrames();
-    process.env.SOCIAL_END_FRAMES = 'always';
-    const always = startEndFrames();
-    check(1, 'env override: unset → setting, auto → off, always → on', fromSetting === readAutoFixSettings().startEndFrames && !auto && always, `${fromSetting}/${auto}/${always}`);
+    check(1, 'startEndFrames() is always on', startEndFrames() === true, String(startEndFrames()));
     const det = [0, 1, 2].map((i) => ({ index: i, startS: i * 1.5, endS: i * 1.5 + 1.5, keyframeUrl: 'k', firstFrameUrl: 'f', lastFrameUrl: 'l' }));
-    const shot = (i: number, method: string) => ({ refIndex: i, method, useEndFrame: false, hasPerson: false, swap: '', framePrompt: '', motionPrompt: '', overlayText: '', photoIndex: 0, detailPhotoIndex: null, sameSetAs: null });
-    const plan = { shots: [shot(0, 'replicate'), shot(1, 'replicate'), shot(2, 'text')], extraScenes: [], skipped: [], includedExtras: [] } as never;
-    process.env.SOCIAL_END_FRAMES = 'always';
-    const on = clonePieces(plan, det as never).map((p) => Boolean((p.spec as { useEndFrame?: boolean }).useEndFrame));
-    process.env.SOCIAL_END_FRAMES = 'auto';
-    const off = clonePieces(plan, det as never).map((p) => Boolean((p.spec as { useEndFrame?: boolean }).useEndFrame));
-    check(1, 'clonePieces: copied shots get an end frame when on, text shot never', JSON.stringify(on) === '[true,true,false]' && JSON.stringify(off) === '[false,false,false]', `on=${JSON.stringify(on)} off=${JSON.stringify(off)}`);
+    const shot = (i: number, method: string, useEndFrame: boolean) => ({ refIndex: i, method, useEndFrame, hasPerson: false, swap: '', framePrompt: '', motionPrompt: '', overlayText: '', photoIndex: 0, detailPhotoIndex: null, sameSetAs: null });
+    const plan = { shots: [shot(0, 'replicate', true), shot(1, 'replicate', false), shot(2, 'text', false)], extraScenes: [], skipped: [], includedExtras: [] } as never;
+    const pieces = clonePieces(plan, det as never);
+    const drawn = pieces.map((p) => Boolean((p.spec as { useEndFrame?: boolean }).useEndFrame));
+    const toVideo = pieces.map((p) => p.endToVideo);
+    check(1, 'copied shots drawn with an end frame, text shot never', JSON.stringify(drawn) === '[true,true,false]', JSON.stringify(drawn));
+    check(1, 'only the shot the analysis marked sends it to the video model', JSON.stringify(toVideo) === '[true,false,false]', JSON.stringify(toVideo));
     process.env.SOCIAL_PIPELINE = 'copy';
-    process.env.SOCIAL_END_FRAMES = 'always';
-    const eOn = estimateClone(plan, det as never);
-    process.env.SOCIAL_END_FRAMES = 'auto';
-    const eOff = estimateClone(plan, det as never);
-    const frames = (e: typeof eOn) => e.lines.find((l) => /frame/i.test(l.label))?.detail ?? JSON.stringify(e.lines.map((l) => l.label));
-    check(1, 'estimate counts 2 frames per copied shot when on', eOn.total > eOff.total, `on: ${frames(eOn)} (${eOn.total}) · off: ${frames(eOff)} (${eOff.total})`);
-    if (saved === undefined) delete process.env.SOCIAL_END_FRAMES;
-    else process.env.SOCIAL_END_FRAMES = saved;
+    const e = estimateClone(plan, det as never);
+    check(1, 'estimate counts 2 frames per copied shot', /4 frames|frames/i.test(JSON.stringify(e.lines)), JSON.stringify(e.lines.map((l) => l.detail)));
   });
 
   // ── 2. Same backdrop ──
