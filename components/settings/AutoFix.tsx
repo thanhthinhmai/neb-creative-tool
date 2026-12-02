@@ -247,7 +247,7 @@ export function AutoFixSection() {
             checked={s.startEndFrames}
             disabled={busy}
             onChange={(on) => void save({ startEndFrames: on })}
-            label="Start + end frame on every copied shot (on by default): both key frames are drawn, shown side by side at the frame review, and every clip is made from the pair. Off: only shots whose first and last frames differ get an end frame. New clones only."
+            label="Start + end frame on every copied shot (off by default): both key frames are drawn and every clip is made from the pair — a camera push-in drawn as a separate end frame can make the video model jump-cut to it mid-shot. Off: only shots the analysis marks (the product turns, a hand enters, the scene changes) get an end frame. New clones only."
           />
           <Switch checked={s.motion} disabled={busy} onChange={(on) => void save({ motion: on })} label="Check motion vs reference" />
           <Switch

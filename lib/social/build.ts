@@ -214,7 +214,8 @@ async function runSound(
 }
 
 /**
- * Every copied shot drawn as a start + end pair (Settings › QC & auto-fix, on by default).
+ * Every copied shot drawn as a start + end pair (Settings › QC & auto-fix, off by default:
+ * then only shots the analysis marks with useEndFrame).
  * SOCIAL_END_FRAMES=always|auto overrides it for scripts and tests.
  */
 export function startEndFrames(): boolean {

@@ -110,7 +110,7 @@ export const ShotSpec = z.object({
     ),
   useEndFrame: z
     .boolean()
-    .describe('replicate: true when the last frame differs from the first (the garment turns, a hand moves in), so it is redrawn too.'),
+    .describe('replicate: true when the last frame shows something the first does not (the garment turns, a hand moves in or out), so it is redrawn too; false when only the camera pushes in, zooms or pans.'),
   photoMove: z.enum(PHOTO_MOVES).nullable().describe('Camera move over the photo, for photo shots.'),
   framePrompt: z
     .string()

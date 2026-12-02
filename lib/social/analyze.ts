@@ -375,8 +375,11 @@ our photos, following swap; write swap too.)
      where each sits) so the right side and parts show. Photorealistic, in
      the FORMAT given (vertical 9:16 unless stated). End with: no on-screen text, captions or watermarks.
      Never mention the reference brand, its team, names or numbers.
-   - useEndFrame: true when the last frame differs from the first (the product
-     turns, a hand enters, the framing changes); false when it barely moves.
+   - useEndFrame: true when the last frame shows something the first does not
+     (the product turns to another side, a hand enters or leaves, the scene
+     changes); false when it barely moves AND when only the camera moves
+     (a push-in, zoom or pan on the same view: say that move in motionPrompt —
+     a separately drawn end frame there makes the video model jump-cut to it).
    - motionPrompt: for the video model, which starts from that first frame and
      already sees it: describe ONLY what moves, in order and in time across
      the shot ("over the first second… then…"), exactly as in the reference

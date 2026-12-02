@@ -56,7 +56,8 @@ export interface AutoFixSettings {
    * Every copied shot gets a start AND an end frame (the reference's first and last
    * moments, both drawn with our product) and its clip is made from the pair: easier to
    * QC side by side, and the motion lands where the reference's does (customer feedback
-   * 2026-12-01). Off: only shots the plan marks as changing between first and last frame.
+   * 2026-12-01). Off (the default since 2026-12-02): only shots the analysis marks as changing
+   * between first and last frame (useEndFrame).
    */
   startEndFrames: boolean;
   /** Before the clips: rate each shot's risk of coming out still and rewrite the motion of shots that move by their product (lib/social/motionRisk.ts). Free; on by default. */
@@ -124,7 +125,9 @@ export const AUTO_FIX_DEFAULTS: AutoFixSettings = {
   skipStillReference: true,
   motionPlan: true,
   stillShots: false,
-  startEndFrames: true,
+  // Off by default since 2026-12-02 (owner's choice): a separately drawn end frame on a plain
+  // push-in made Veo jump-cut to it mid-shot; only shots the analysis marks get one.
+  startEndFrames: false,
   autopilot: false,
   strict: true,
   // Off by default: the user rejected trims they did not ask for ("a failing shot is regenerated, not trimmed").
