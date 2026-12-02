@@ -285,6 +285,12 @@ export const segments = pgTable(
     framePrompt: text('frame_prompt').notNull().default(''),
     animationPrompt: text('animation_prompt').notNull().default(''),
     needsEndFrame: boolean('needs_end_frame').notNull().default(false),
+    /**
+     * The drawn end frame also goes to the video model (start + end). Off: the end frame is
+     * only drawn to check the shot against the reference's last moment. Copied shots set it
+     * from the analysis (useEndFrame: the product turns, a hand enters or leaves).
+     */
+    endFrameToVideo: boolean('end_frame_to_video').notNull().default(true),
     /** On-screen text for this shot (Social). Burned in at render, shown on the canvas. */
     overlayText: text('overlay_text'),
     /** Where and how big the overlay sits, copied from the reference shot. Null = bottom, medium. */

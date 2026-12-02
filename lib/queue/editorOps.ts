@@ -1181,7 +1181,8 @@ async function executeRegenerate(job: Job): Promise<void> {
       await markVendorCall(job.id);
       const vid = await video.generate({
         startFrameUrl: frameUrl!,
-        endFrameUrl,
+        // An end frame drawn only to check the shot is not sent (segments.endFrameToVideo).
+        endFrameUrl: seg.endFrameToVideo ? endFrameUrl : null,
         prompt: animationPrompt,
         lengthS: genLength,
         aspectRatio: run.aspectRatio,

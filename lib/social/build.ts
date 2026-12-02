@@ -214,30 +214,29 @@ async function runSound(
 }
 
 /**
- * Every copied shot drawn as a start + end pair (Settings › QC & auto-fix, off by default:
- * then only shots the analysis marks with useEndFrame).
- * SOCIAL_END_FRAMES=always|auto overrides it for scripts and tests.
+ * Every copied shot is drawn as a start + end pair, so the frame review can check both
+ * against the reference (owner's rule, 2026-12-02). The end frame goes to the video model
+ * only where the analysis asks for it (useEndFrame: the product turns, a hand enters or
+ * leaves) — a separately drawn end frame on a plain push-in made Veo jump-cut to it.
  */
 export function startEndFrames(): boolean {
-  const env = process.env.SOCIAL_END_FRAMES;
-  if (env === 'always' || env === 'auto') return env === 'always';
-  return readAutoFixSettings().startEndFrames;
+  return true;
 }
 
 /** The shots a clone will have, in order: kept reference shots, accepted extras after theirs. */
-export function clonePieces(plan: StoredPlan, detected: DetectedShot[]): { spec: Spec; seconds: number; role: 'hook' | 'body' | 'cta'; refIndex: number | null; refStart: number | null; refEnd: number | null }[] {
+export function clonePieces(plan: StoredPlan, detected: DetectedShot[]): { spec: Spec; seconds: number; role: 'hook' | 'body' | 'cta'; refIndex: number | null; refStart: number | null; refEnd: number | null; endToVideo: boolean }[] {
   const skipped = new Set(plan.skipped ?? []);
   const included = new Set(plan.includedExtras ?? []);
-  // Settings › QC & auto-fix › Start + end frame: every copied shot is drawn as a pair of key frames.
+  // Every copied shot is drawn as a pair of key frames (startEndFrames); endToVideo keeps the analysis's own answer.
   const pairs = startEndFrames();
-  const list: { spec: Spec; seconds: number; role: 'hook' | 'body' | 'cta'; refIndex: number | null; refStart: number | null; refEnd: number | null }[] = [];
+  const list: { spec: Spec; seconds: number; role: 'hook' | 'body' | 'cta'; refIndex: number | null; refStart: number | null; refEnd: number | null; endToVideo: boolean }[] = [];
   for (const shot of plan.shots) {
     const ref = detected.find((d) => d.index === shot.refIndex);
     if (!ref || skipped.has(shot.refIndex)) continue;
     const spec = pairs && shot.method === 'replicate' && ref.lastFrameUrl ? { ...shot, useEndFrame: true } : shot;
-    list.push({ spec, seconds: ref.endS - ref.startS, role: 'body', refIndex: shot.refIndex, refStart: ref.startS, refEnd: ref.endS });
+    list.push({ spec, seconds: ref.endS - ref.startS, role: 'body', refIndex: shot.refIndex, refStart: ref.startS, refEnd: ref.endS, endToVideo: shot.method === 'replicate' && Boolean(shot.useEndFrame) });
     plan.extraScenes.forEach((x, i) => {
-      if (included.has(i) && x.afterRefIndex === shot.refIndex) list.push({ spec: x, seconds: EXTRA_SCENE_SECONDS, role: 'body', refIndex: null, refStart: null, refEnd: null });
+      if (included.has(i) && x.afterRefIndex === shot.refIndex) list.push({ spec: x, seconds: EXTRA_SCENE_SECONDS, role: 'body', refIndex: null, refStart: null, refEnd: null, endToVideo: false });
     });
   }
   if (list.length) list[0].role = 'hook';
@@ -419,7 +418,7 @@ export async function createSocialRun(
   // SOCIAL_STILL_SHOTS=on|off overrides the setting (the tests, without touching the owner's settings).
   const stillShots = process.env.SOCIAL_STILL_SHOTS ? process.env.SOCIAL_STILL_SHOTS === 'on' : readAutoFixSettings().stillShots;
   let t = 0;
-  for (const [index, { spec, seconds, role, refIndex, refStart, refEnd }] of list.entries()) {
+  for (const [index, { spec, seconds, role, refIndex, refStart, refEnd, endToVideo }] of list.entries()) {
     const photo = spec.photoIndex !== null ? photos[spec.photoIndex] : undefined;
     const detail = spec.detailPhotoIndex !== null && spec.detailPhotoIndex !== undefined ? photos[spec.detailPhotoIndex] : undefined;
     const ref = refIndex !== null ? detected0.find((d) => d.index === refIndex) : undefined;
@@ -527,6 +526,8 @@ export async function createSocialRun(
         sceneUrl: clean?.first ?? ref.firstFrameUrl,
         sceneEndUrl: spec.useEndFrame ? (clean?.last ?? ref.lastFrameUrl ?? null) : null,
         needsEndFrame: Boolean(spec.useEndFrame && ref.lastFrameUrl),
+        // Drawn for every copied shot; sent to the video model only where the analysis asked.
+        endFrameToVideo: endToVideo,
         endFramePrompt: endInstruction,
         frameSubject: instruction,
         animationSubject: motion,
@@ -731,7 +732,8 @@ export async function createRunFromTemplate(
     const a = adapted.shots.find((x) => x.index === shot.index) ?? shot;
     const seconds = shot.endS - shot.startS;
     const sceneUrl = shot.sceneUrl || (await referenceFrame(template.referenceVideoUrl, shot.sceneAt));
-    // Start + end on every shot (Settings): a template shot saved without an end frame takes the reference's last moment of it.
+    // Start + end drawn on every shot: a template shot saved without an end frame takes the reference's last moment of it
+    // (for checking only — the video model gets an end frame only where the template saved one).
     const endAt = shot.sceneEndAt ?? (pairs ? Math.max(shot.sceneAt + 0.05, shot.endS - 0.06) : null);
     const sceneEndUrl = shot.sceneEndUrl || (endAt != null ? await referenceFrame(template.referenceVideoUrl, endAt) : null);
     const overlayText = 'overlayText' in a ? a.overlayText : shot.overlayText;
@@ -757,6 +759,7 @@ export async function createRunFromTemplate(
       sceneUrl,
       sceneEndUrl,
       needsEndFrame: Boolean(sceneEndUrl),
+      endFrameToVideo: Boolean(shot.sceneEndUrl || shot.sceneEndAt != null),
       endFramePrompt: sceneEndUrl ? templateFrameInstruction(a.endView ?? shot.endView ?? a.view, adaptedFraming(a, 'endFraming') ?? shot.endFraming ?? adaptedFraming(a, 'framing') ?? shot.framing, opts.sets?.[shot.index]) : null,
       frameSubject: templateFrameInstruction(a.view, adaptedFraming(a, 'framing') ?? shot.framing, opts.sets?.[shot.index]),
       framePrompt: templateFrameInstruction(a.view, adaptedFraming(a, 'framing') ?? shot.framing, opts.sets?.[shot.index]),

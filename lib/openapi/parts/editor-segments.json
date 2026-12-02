@@ -1321,6 +1321,11 @@
           "description": "The shot also has an end frame.",
           "example": false
         },
+        "endFrameToVideo": {
+          "type": "boolean",
+          "description": "The drawn end frame also goes to the video model (start + end). False: the end frame is only drawn to check the shot against the reference's last moment. Copied shots set it from the analysis (the product turns, a hand enters or leaves).",
+          "example": false
+        },
         "endFramePrompt": {
           "type": "string",
           "description": "How the end frame is drawn when it differs from the start.",

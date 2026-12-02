@@ -287,8 +287,8 @@ function approachFor(fault: Fault, history: AutoFixAttempt[], s: AutoFixSettings
   if (!same.length) return motion ?? fresh;
   if (motion && !used.has('suggestion')) return 'suggestion';
   if (same.length + 1 < limit) return rewrites < 2 ? 'rewrite_motion' : fresh;
-  // Start + end frames on (Settings): every clip is made from the pair, so the end frame is never dropped.
-  const canDrop = seg.endFrameUrl && !(seg.sceneUrl && readAutoFixSettings().startEndFrames);
+  // Only an end frame the video model gets can be dropped; the drawn frame stays for checking.
+  const canDrop = Boolean(seg.endFrameUrl && seg.endFrameToVideo);
   const ladder = [rewrites < 2 ? 'rewrite_motion' : null, canDrop ? 'drop_end_frame' : null, 'redraw_frame'].filter(Boolean) as string[];
   return ladder.find((a) => !used.has(a)) ?? null;
 }
@@ -416,7 +416,8 @@ async function queueFix(fault: Fault, approach: string, attempt: number, provide
     await markSuggestionsTaken(seg.id).catch(() => {});
   }
   if (approach === 'drop_end_frame') {
-    await db.update(segments).set({ endFrameUrl: null, needsEndFrame: false }).where(eq(segments.id, seg.id));
+    // The clip is made from the start frame only; the end frame stays drawn so the shot can still be checked against it.
+    await db.update(segments).set({ endFrameToVideo: false }).where(eq(segments.id, seg.id));
   }
   if (approach === 'rewrite' || approach === 'rewrite_frame') await rewriteFrames(seg).catch((err) => console.error(`[auto-fix] shot ${seg.index + 1}: rewrite failed, redrawing as is:`, err instanceof Error ? err.message : err));
   if (approach === 'rewrite_motion') await rewriteMotion(seg, fault.signal === 'refused' ? fault.reason : undefined).catch((err) => console.error(`[auto-fix] shot ${seg.index + 1}: motion rewrite failed, regenerating as is:`, err instanceof Error ? err.message : err));

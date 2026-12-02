@@ -907,20 +907,16 @@ function ShotRow(props: {
             {byCopy && (
               <label
                 className="flex items-center gap-2 text-caption text-ink-2"
-                title={
-                  props.startEndFrames
-                    ? 'Every copied shot gets its start and end frame (Settings › QC & auto-fix › Start + end frame).'
-                    : 'Redraw the last frame of the reference shot too, so the clip ends where it does. One more frame (~$0.15).'
-                }
+                title="The end frame is always drawn, to check the shot against the reference's last moment. Ticked: the video model also gets it and lands the clip on it — for shots where the product turns or a hand enters or leaves. Leave it off for a plain camera push-in (the model can jump-cut to a separate end frame)."
               >
                 <input
                   type="checkbox"
-                  disabled={props.locked || !refShot?.lastFrameUrl || props.startEndFrames}
-                  checked={(s.useEndFrame || props.startEndFrames) && Boolean(refShot?.lastFrameUrl)}
+                  disabled={props.locked || !refShot?.lastFrameUrl}
+                  checked={Boolean(s.useEndFrame) && Boolean(refShot?.lastFrameUrl)}
                   onChange={(e) => save({ useEndFrame: e.target.checked })}
                   className="size-4 accent-[var(--color-accent)]"
                 />
-                Copy the end frame too
+                Clip lands on the end frame
               </label>
             )}
             {s.method === 'ai' && (

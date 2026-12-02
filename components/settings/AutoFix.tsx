@@ -21,7 +21,6 @@ interface Settings {
   skipStillReference: boolean;
   motionPlan: boolean;
   stillShots: boolean;
-  startEndFrames: boolean;
   autopilot: boolean;
   strict: boolean;
   freeFixes: boolean;
@@ -242,12 +241,6 @@ export function AutoFixSection() {
             disabled={busy}
             onChange={(on) => void save({ stillShots: on })}
             label="Still shots without a video model (off by default): a shot that is a still picture in the reference — frozen, or one picture zoomed and panned evenly — is made from our frame with the same measured move. Never used for shots the reference filmed. New clones only; Regenerate in the editor makes a real clip."
-          />
-          <Switch
-            checked={s.startEndFrames}
-            disabled={busy}
-            onChange={(on) => void save({ startEndFrames: on })}
-            label="Start + end frame on every copied shot (off by default): both key frames are drawn and every clip is made from the pair — a camera push-in drawn as a separate end frame can make the video model jump-cut to it mid-shot. Off: only shots the analysis marks (the product turns, a hand enters, the scene changes) get an end frame. New clones only."
           />
           <Switch checked={s.motion} disabled={busy} onChange={(on) => void save({ motion: on })} label="Check motion vs reference" />
           <Switch

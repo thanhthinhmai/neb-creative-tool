@@ -389,7 +389,8 @@ export function qcAgentKit(runId: string, opts: { autoFix?: boolean; review?: { 
         await refuseOverFlowCap({ ...seg, needsEndFrame: seg.needsEndFrame && !input.drop_end_frame }, run, { videoProvider: input.video_model ? String(input.video_model) : null, mode: 'video_only' });
         const patch: Partial<Seg> = {};
         if (typeof input.motion === 'string' && input.motion.trim()) patch.animationSubject = input.motion.trim();
-        if (input.drop_end_frame) Object.assign(patch, { endFrameUrl: null, needsEndFrame: false });
+        // The end frame stays drawn for checking; only the video model stops getting it.
+        if (input.drop_end_frame) Object.assign(patch, { endFrameToVideo: false });
         if (Object.keys(patch).length) await db.update(segments).set(patch).where(eq(segments.id, seg.id));
         spend(seg.index + 1);
         const res = await enqueueRegenerate({ segmentId: seg.id, mode: 'video_only', note: 'QC agent: regenerate clip', ...(input.video_model ? { videoProvider: String(input.video_model) } : {}) });

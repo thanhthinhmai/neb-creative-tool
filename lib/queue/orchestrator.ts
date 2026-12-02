@@ -754,7 +754,8 @@ export async function generateMedia(
         }
         const produced = await video.generate({
           startFrameUrl: seg.frameUrl!,
-          endFrameUrl: seg.endFrameUrl,
+          // An end frame drawn only to check the shot is not sent (segments.endFrameToVideo).
+          endFrameUrl: seg.endFrameToVideo ? seg.endFrameUrl : null,
           prompt: seg.animationPrompt,
           lengthS: seg.genLength as GenLength,
           aspectRatio: run.aspectRatio,

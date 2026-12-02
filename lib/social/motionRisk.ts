@@ -156,7 +156,7 @@ export async function assessMotion(
       for (const s of shots) {
         const seconds = s.endS - s.startS;
         content.push(
-          { type: 'text', text: `SHOT ${s.index + 1} — ${seconds.toFixed(2)} s, ${s.endFrameUrl ? 'has an end frame' : 'no end frame'}. Current motion: ${s.animationSubject || s.animationPrompt}` },
+          { type: 'text', text: `SHOT ${s.index + 1} — ${seconds.toFixed(2)} s, ${s.endFrameUrl && s.endFrameToVideo ? 'has an end frame' : 'no end frame'}. Current motion: ${s.animationSubject || s.animationPrompt}` },
           { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: (await strip(ref, refStart.get(s.id)!, seconds, dir, `s${s.index}`)).toString('base64') } },
         );
       }

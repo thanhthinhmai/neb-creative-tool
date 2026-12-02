@@ -1,0 +1,1 @@
+ALTER TABLE "segments" ADD COLUMN "end_frame_to_video" boolean DEFAULT true NOT NULL;
