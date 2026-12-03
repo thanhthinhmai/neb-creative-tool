@@ -214,20 +214,21 @@ async function runSound(
 }
 
 /**
- * Every copied shot is drawn as a start + end pair, so the frame review can check both
- * against the reference (owner's rule, 2026-12-02). The end frame goes to the video model
- * only where the analysis asks for it (useEndFrame: the product turns, a hand enters or
- * leaves) — a separately drawn end frame on a plain push-in made Veo jump-cut to it.
+ * Off (owner's rule, 2026-12-04, back to how it worked before 2026-12-01): an end frame is
+ * drawn only where the analysis asks for one (useEndFrame: the product turns, a hand enters
+ * or leaves; never for a camera move alone), and a drawn end frame always goes to the video
+ * model. Template shots likewise get one only where the template saved one.
+ * Drawing a pair on every shot (true) is kept as a switch, not used.
  */
 export function startEndFrames(): boolean {
-  return true;
+  return false;
 }
 
 /** The shots a clone will have, in order: kept reference shots, accepted extras after theirs. */
 export function clonePieces(plan: StoredPlan, detected: DetectedShot[]): { spec: Spec; seconds: number; role: 'hook' | 'body' | 'cta'; refIndex: number | null; refStart: number | null; refEnd: number | null; endToVideo: boolean }[] {
   const skipped = new Set(plan.skipped ?? []);
   const included = new Set(plan.includedExtras ?? []);
-  // Every copied shot is drawn as a pair of key frames (startEndFrames); endToVideo keeps the analysis's own answer.
+  // A copied shot gets an end frame where the analysis asks (or every shot, if startEndFrames()); endToVideo keeps the analysis's own answer.
   const pairs = startEndFrames();
   const list: { spec: Spec; seconds: number; role: 'hook' | 'body' | 'cta'; refIndex: number | null; refStart: number | null; refEnd: number | null; endToVideo: boolean }[] = [];
   for (const shot of plan.shots) {
@@ -732,7 +733,7 @@ export async function createRunFromTemplate(
     const a = adapted.shots.find((x) => x.index === shot.index) ?? shot;
     const seconds = shot.endS - shot.startS;
     const sceneUrl = shot.sceneUrl || (await referenceFrame(template.referenceVideoUrl, shot.sceneAt));
-    // Start + end drawn on every shot: a template shot saved without an end frame takes the reference's last moment of it
+    // With startEndFrames() on, a template shot saved without an end frame takes the reference's last moment of it
     // (for checking only — the video model gets an end frame only where the template saved one).
     const endAt = shot.sceneEndAt ?? (pairs ? Math.max(shot.sceneAt + 0.05, shot.endS - 0.06) : null);
     const sceneEndUrl = shot.sceneEndUrl || (endAt != null ? await referenceFrame(template.referenceVideoUrl, endAt) : null);

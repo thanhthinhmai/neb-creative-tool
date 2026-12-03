@@ -42,16 +42,16 @@ async function main() {
   if (segs.length < 3) throw new Error('need a run with 3 shots');
 
   // ── 1. Start + end frame ──
-  // End frames are always drawn for copied shots (for checking); endToVideo keeps the analysis's useEndFrame.
+  // End frames only where the analysis asks (2026-12-04); a drawn end frame always goes to the video model.
   await safe(1, 'start+end', async () => {
-    check(1, 'startEndFrames() is always on', startEndFrames() === true, String(startEndFrames()));
+    check(1, 'startEndFrames() is off', startEndFrames() === false, String(startEndFrames()));
     const det = [0, 1, 2].map((i) => ({ index: i, startS: i * 1.5, endS: i * 1.5 + 1.5, keyframeUrl: 'k', firstFrameUrl: 'f', lastFrameUrl: 'l' }));
     const shot = (i: number, method: string, useEndFrame: boolean) => ({ refIndex: i, method, useEndFrame, hasPerson: false, swap: '', framePrompt: '', motionPrompt: '', overlayText: '', photoIndex: 0, detailPhotoIndex: null, sameSetAs: null });
     const plan = { shots: [shot(0, 'replicate', true), shot(1, 'replicate', false), shot(2, 'text', false)], extraScenes: [], skipped: [], includedExtras: [] } as never;
     const pieces = clonePieces(plan, det as never);
     const drawn = pieces.map((p) => Boolean((p.spec as { useEndFrame?: boolean }).useEndFrame));
     const toVideo = pieces.map((p) => p.endToVideo);
-    check(1, 'copied shots drawn with an end frame, text shot never', JSON.stringify(drawn) === '[true,true,false]', JSON.stringify(drawn));
+    check(1, 'end frame drawn only where the analysis asks', JSON.stringify(drawn) === '[true,false,false]', JSON.stringify(drawn));
     check(1, 'only the shot the analysis marked sends it to the video model', JSON.stringify(toVideo) === '[true,false,false]', JSON.stringify(toVideo));
     process.env.SOCIAL_PIPELINE = 'copy';
     const e = estimateClone(plan, det as never);
