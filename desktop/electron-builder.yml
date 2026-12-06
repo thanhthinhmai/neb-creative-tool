@@ -34,6 +34,7 @@ files:
   - drizzle/**
   - scripts/proxy-forwarder.mjs
   - lib/openapi/parts/**
+  - docs/guide/** # the in-app Guide (lib/guide.ts)
   # Packages come from dependencies (not devDependencies); electron-builder adds them.
 extraResources:
   # pg_dump and Real-ESRGAN for this OS (npm run desktop:vendor)

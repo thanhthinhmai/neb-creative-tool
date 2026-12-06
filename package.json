@@ -51,6 +51,7 @@
     "gen-gpt": "tsx --env-file=.env.local scripts/gen-gpt.ts",
     "clean:generated": "tsx --env-file=.env.local scripts/clean-generated.ts",
     "check:openapi": "node scripts/check-openapi.mjs",
+    "check:guide": "node scripts/check-guide.mjs",
     "check:qc-calibration": "tsx scripts/check-qc-calibration.ts",
     "backup:db": "tsx --env-file=.env.local scripts/backup-db.ts",
     "license:server": "tsx --env-file=.env.local scripts/license-server.ts",

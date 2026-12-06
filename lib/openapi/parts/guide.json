@@ -1,0 +1,87 @@
+{
+  "tags": [
+    {
+      "name": "Guide",
+      "description": "The in-app Guide: how to use Creative Flow, one Vietnamese Markdown article per task, kept in `docs/guide/NN-<slug>.md` and shown at /guide. Agents read it to answer \"how do I…\" questions the way the app shows them. Links between articles are relative file links (`05-duyet-va-sua-video.md`); app pages are written as paths (`/accounts`)."
+    }
+  ],
+  "paths": {
+    "/api/guide": {
+      "get": {
+        "summary": "List the Guide's articles",
+        "description": "Every article in reading order (the number in its name), each with its title (the first `# ` heading) and one-line summary (the first paragraph). Anyone signed in, by session or API token.",
+        "operationId": "Guide_list",
+        "tags": ["Guide"],
+        "responses": {
+          "200": {
+            "description": "The articles.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/GuideListResponseDto" } } }
+          },
+          "401": {
+            "description": "No session cookie or API token, or it is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponseDto" } } }
+          }
+        }
+      }
+    },
+    "/api/guide/{slug}": {
+      "get": {
+        "summary": "Read one Guide article",
+        "description": "The article's Markdown (without its title line), title and summary. Only names of the form `NN-words` that exist in docs/guide are read; anything else is 404.",
+        "operationId": "Guide_get",
+        "tags": ["Guide"],
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "description": "The article's name: two digits, a dash, lower-case words (its file name without .md).",
+            "schema": { "type": "string", "pattern": "^[0-9]{2}-[a-z0-9-]+$", "example": "01-bat-dau" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The article.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/GuideArticleDto" } } }
+          },
+          "401": {
+            "description": "No session cookie or API token, or it is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponseDto" } } }
+          },
+          "404": {
+            "description": "Not an article. Message: \"This guide article does not exist.\"",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponseDto" } } }
+          }
+        }
+      }
+    }
+  },
+  "schemas": {
+    "GuideArticleSummaryDto": {
+      "type": "object",
+      "required": ["slug", "title", "summary"],
+      "properties": {
+        "slug": { "type": "string", "example": "01-bat-dau" },
+        "title": { "type": "string", "example": "Bắt đầu" },
+        "summary": { "type": "string", "example": "App làm được gì, lộ trình từ lúc cài đến video đầu tiên." }
+      }
+    },
+    "GuideListResponseDto": {
+      "type": "object",
+      "required": ["articles"],
+      "properties": {
+        "articles": { "type": "array", "items": { "$ref": "#/components/schemas/GuideArticleSummaryDto" } }
+      }
+    },
+    "GuideArticleDto": {
+      "type": "object",
+      "required": ["slug", "title", "summary", "markdown"],
+      "properties": {
+        "slug": { "type": "string", "example": "01-bat-dau" },
+        "title": { "type": "string", "example": "Bắt đầu" },
+        "summary": { "type": "string" },
+        "markdown": { "type": "string", "description": "The article body in Markdown, without its `# ` title line. Raw HTML is never rendered by the app." }
+      }
+    }
+  }
+}

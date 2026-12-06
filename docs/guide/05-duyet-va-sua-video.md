@@ -1,0 +1,83 @@
+# Duyệt và sửa video
+
+Theo dõi một video đang làm, duyệt ảnh khung hình trước khi tốn tiền làm clip, sửa shot hỏng, rồi chỉnh trong Editor và xuất MP4.
+
+## Trang theo dõi video
+
+Sau khi bấm tạo, app mở trang của video (lúc nào cũng mở lại được từ [Videos](/videos)).
+
+- Dòng trạng thái cho biết app đang làm gì: "Recording the voiceover…", "Drawing frames · 3 of 8", "Making videos…". Mỗi ảnh mất vài giây đến một phút, mỗi clip mất 1–3 phút.
+- **Show steps** hiện các bước: Sound/Voiceover → Planning → Images → Videos → Building Editor.
+- Bấm **Notify me in the browser** để được báo khi có việc cần duyệt. Không cần ngồi chờ: đóng trang rồi quay lại sau cũng được.
+- Cuối trang có chi phí ước tính, số đã tiêu, và nút **Stop run**.
+
+## Điểm duyệt 1: ảnh khung hình
+
+Khi thấy **"Frames ready for your review"**, xem từng shot trong mục **Shots**. Mỗi shot có ảnh đầu (Start), có thể có ảnh cuối (End), và mô tả chuyển động (Motion).
+
+Cần soi kỹ:
+
+- Sản phẩm đúng hình dáng, màu, chữ và logo không méo.
+- Người, bối cảnh, góc máy giống video mẫu.
+- App tự kiểm tra và ghi chú các shot có vấn đề. Đọc ghi chú này trước.
+
+Sửa một shot:
+
+- Sửa chữ ở **Picture** / **End frame** / **Motion** → **Save · free** (miễn phí, chưa vẽ lại).
+- **↻ Redraw frame** để vẽ lại (tốn một ít).
+- Ghi chú kiểm tra có thể gợi ý **⤢ Zoom out**, **⤡ Crop in · free** hoặc **Use it and Redraw frame**. Không có gì bị vẽ lại cho đến khi bạn bấm chọn.
+- **Frame history**: lấy lại ảnh cũ bằng **Restore**.
+
+Khi mọi shot đã ổn: **Approve & make videos**. Lúc này app mới làm clip. Không muốn làm nữa: **Discard run**.
+
+> Vẽ lại ảnh thì rẻ, làm clip thì đắt. Sửa hết ở bước ảnh, đừng để đến bước clip.
+
+## Điểm duyệt 2: clip
+
+Khi thấy **"Clone ready"** / **"VSL ready"**, mỗi clip có kết quả kiểm tra:
+
+- **✓ Clip checked: no problems found**: ổn.
+- **⚠ Clip check: worth a look**: nên xem lại.
+- **✕ Clip check: serious problem found**: nên làm lại.
+
+Clip hỏng (sản phẩm biến dạng, tay lỗi, nhân vật nhảy hình): **↻ Regenerate clip**. Nếu kiểm tra bỏ sót lỗi, bấm "Report a problem the check missed" để ghi lỗi rồi làm lại. Shot chưa có clip: **↻ Make clip**.
+
+**Clip tools** cho phép chọn đoạn dùng (from/to), xem trước, rồi **✓ Use this edit**. Cách này chỉ để cắt bớt đầu hoặc đuôi clip. Clip bị giật hay lỗi ở giữa thì làm lại clip, đừng cố cắt.
+
+Muốn sửa lời đọc: panel **Script Voice** → **Edit the lines** → **Read again and replace the sound**. Sau đó phải **xuất lại** trong Editor thì video mới có tiếng mới.
+
+## Khi video dừng hoặc lỗi
+
+Thấy **"Run failed"** hoặc **"Run stopped"**: bấm **↻ Retry from where it stopped**. Những gì đã làm được giữ lại. Đọc dòng lỗi để biết nguyên nhân:
+
+| Lỗi | Nghĩa là | Làm gì |
+|---|---|---|
+| Out of credits at the provider | Hết credit ở tài khoản AI | Nạp thêm hoặc thêm tài khoản khác, rồi Retry |
+| Refused by the provider's content filter | Bị bộ lọc nội dung chặn | Sửa mô tả shot cho nhẹ hơn, rồi làm lại |
+| Not authorised at the provider | Tài khoản bị đăng xuất hoặc khoá hết hạn | Đăng nhập lại ở [Account](/accounts) |
+
+Xem thêm [Lỗi thường gặp](11-loi-thuong-gap.md).
+
+## Editor: chỉnh lần cuối và xuất
+
+Bấm **Open in Editor** (nút sáng lên khi đã có clip).
+
+- **Captions**, **Headline**: kiểu chữ phụ đề và tiêu đề (font, màu, hiệu ứng). Video làm từ video mẫu có phụ đề sẽ mở sẵn kiểu phụ đề của video mẫu; chọn một preset là quay về kiểu một chữ một lần ở dưới.
+- **Assets**: clip, giọng, nhạc. **+ Upload** để thêm clip của bạn.
+- Chọn một clip → **✦ Fix this clip**:
+  - **Regenerate**: mô tả lỗi để làm lại clip (tốn tiền), hoặc **Use still · free** để dùng ảnh tĩnh.
+  - **Replace**: thay bằng clip dự phòng, miễn phí.
+  - **New clip**: tạo clip mới.
+- **Music** → **+ Add music**, chỉnh độ nhỏ dưới giọng. Chỉ dùng nhạc bạn có quyền.
+- App tự lưu ("Saved").
+
+Xuất video: **⤓ Export MP4 (1x)**. App render rồi tải về. **Formats & versions** cho phép làm thêm bản 4:5, 1:1, 16:9 miễn phí và tải lại các bản xuất cũ. Nếu thấy "Changed since export" thì bản tải về chưa có thay đổi mới nhất, cần xuất lại.
+
+## Gửi cho người khác duyệt
+
+Ở [Videos](/videos), menu ⋯ của video → **Share for review**. Người nhận link không cần tài khoản: họ nhập tên rồi bấm **Approve** hoặc **Request changes** kèm nhận xét. Kết quả hiện trên thẻ video.
+
+## Đọc tiếp
+
+- [Thư viện: Videos, Templates, Folders](08-thu-vien.md)
+- [Lỗi thường gặp](11-loi-thuong-gap.md)

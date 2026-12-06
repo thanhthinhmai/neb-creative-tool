@@ -1,0 +1,53 @@
+# Quản trị: thành viên, cài đặt, sao lưu
+
+Dành cho chủ app: thêm người dùng, chọn dịch vụ mặc định, chỉnh tốc độ chạy, nhận thông báo và sao lưu dữ liệu.
+
+Mọi thứ trong bài này nằm ở [Settings](/settings). Chỉ chủ app mở được trang này.
+
+## Các tab của Settings
+
+| Tab | Dùng để |
+|---|---|
+| **General** | Dịch vụ mặc định: vẽ ảnh, làm clip, giọng đọc, Claude cho kế hoạch/kiểm tra. Đổi xong có hiệu lực từ việc kế tiếp |
+| **Proxies** | Thêm proxy, gán mỗi tài khoản một proxy riêng (**Give every account its own proxy**) |
+| **Pacing** | Số clip chạy cùng lúc, giới hạn theo giờ/ngày cho mỗi loại tài khoản. Tài khoản mới tự chạy chậm trong 3 ngày đầu |
+| **Usage** | Số việc mỗi ngày, số lần bị từ chối, tài khoản sắp chạm giới hạn |
+| **QC & auto-fix** | Bật tự sửa ảnh/clip bị lỗi, giới hạn số lần thử và ngân sách |
+| **Worker** | Bộ phận chạy việc nền: đang chạy hay không, nút **Restart** |
+| **Notifications** | Báo qua Telegram, Discord, Slack |
+| **Activity** | Nhật ký sự kiện tài khoản 14 ngày gần nhất |
+| **Users** | Người được đăng nhập |
+| **API tokens**, **Webhooks** | Cho agent và hệ thống khác. Xem [Agent và API](10-agent-va-api.md) |
+| **Backup** | Sao lưu dữ liệu |
+
+## Thêm thành viên
+
+**Users** → **Add user** → tên đăng nhập, mật khẩu (ít nhất 10 ký tự), vai trò:
+
+- **Member**: dùng mọi công cụ làm quảng cáo, không thấy Account và Settings.
+- **Owner**: toàn quyền.
+
+Menu của mỗi người: đặt lại mật khẩu, đổi vai trò, đăng xuất mọi nơi, tạm tắt, xoá. Ai cũng tự đổi được mật khẩu: bấm tên mình ở cuối menu → **Change password**.
+
+## Nhận thông báo qua Telegram
+
+**Notifications** → điền "Bot token" (tạo bằng @BotFather) và "Chat id" (lấy từ @userinfobot) → chọn sự kiện ở "Send when" (ví dụ tài khoản cần đăng nhập lại, video đã xuất) → **Save** → **Send test**. Mỗi loại thông báo gửi tối đa 1 lần/giờ.
+
+## Sao lưu
+
+Tab **Backup** có hai phần:
+
+- **Database**: **Back up now**, hoặc đặt lịch hằng ngày (giờ, số ngày giữ, thư mục chép thêm). Khôi phục phải gõ `RESTORE` để xác nhận.
+- **Accounts and settings**: file `.ctbackup` có mật khẩu, chứa tài khoản và cài đặt.
+
+Ảnh và video đã làm **không** nằm trong bản sao lưu. Hãy tự chép thư mục dữ liệu (khay → Data folder) sang ổ khác.
+
+## License và cập nhật
+
+- App kiểm tra license định kỳ và chạy được tối đa 3 ngày khi mất mạng. Khi license dừng, app hiện **"Creative Flow is locked"**. Không dữ liệu nào bị xoá: nhập key mới ở khay → **License…**.
+- Kiểm tra bản mới: khay → **Updates › Check for updates**.
+
+## Đọc tiếp
+
+- [Agent và API](10-agent-va-api.md)
+- [Lỗi thường gặp](11-loi-thuong-gap.md)

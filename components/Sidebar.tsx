@@ -83,6 +83,8 @@ const ICONS: Record<string, React.ReactNode> = {
     </>
   ),
   code: <path d="m16 18 6-6-6-6M8 6l-6 6 6 6" />,
+  // An open book: the Guide.
+  book: <path d="M12 7v14M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z" />,
   updown: <path d="m7 15 5 5 5-5M7 9l5-5 5 5" />,
   menu: <path d="M4 6h16M4 12h16M4 18h16" />,
   close: <path d="M18 6 6 18M6 6l12 12" />,
@@ -128,8 +130,10 @@ const LIBRARY: Item[] = [
   { href: '/templates', label: 'Templates', icon: 'template' },
   { href: '/folders', label: 'Folders', icon: 'folder' },
 ];
-/** For everyone: the API reference (Swagger), for people and agents working with the API. */
-const DEVELOPER: Item[] = [{ href: '/docs', label: 'API docs', icon: 'code', external: true }];
+/** For everyone: the Guide (how to use the app, docs/guide) and the API reference (Swagger) for people and agents working with the API. */
+const DEVELOPER: Item[] = [
+  { href: '/guide', label: 'Guide', icon: 'book' },
+  { href: '/docs', label: 'API docs', icon: 'code', external: true }];
 const OWNER: Item[] = [
   { href: '/accounts', label: 'Account', icon: 'account' },
   { href: '/settings', label: 'Settings', icon: 'settings' },

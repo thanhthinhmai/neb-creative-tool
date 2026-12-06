@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import type { ReactNode } from 'react';
 
 /**
@@ -5,12 +6,33 @@ import type { ReactNode } from 'react';
  * and numbered lists, tables (hooks and headlines often come as one), bold,
  * italics, inline code, quotes and rules. Not a dependency on purpose — this is
  * what the model writes, and nothing it writes runs as HTML.
+ *
+ * Links `[text](href)` show as their text unless the caller passes `link`, which
+ * says where each one goes (null: text only) — the Guide does (lib/guide.ts
+ * guideHref). App paths open in the app, web addresses in a new tab.
  */
 
-function inline(text: string, key: string): ReactNode[] {
-  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*\s][^*]*\*|_[^_\s][^_]*_)/g);
+type LinkFn = (href: string) => string | null;
+const LINK_CLASS = 'font-medium text-accent underline decoration-accent/40 underline-offset-2 hover:decoration-accent';
+
+function inline(text: string, key: string, link?: LinkFn): ReactNode[] {
+  const parts = text.split(/(\[[^\]]+\]\([^)\s]+\)|\*\*[^*]+\*\*|`[^`]+`|\*[^*\s][^*]*\*|_[^_\s][^_]*_)/g);
   return parts.map((p, i) => {
     const k = `${key}-${i}`;
+    const a = p.match(/^\[([^\]]+)\]\(([^)\s]+)\)$/);
+    if (a) {
+      const to = link?.(a[2]);
+      if (!to) return <span key={k}>{inline(a[1], k)}</span>;
+      return /^https?:/.test(to) ? (
+        <a key={k} href={to} target="_blank" rel="noopener noreferrer" className={LINK_CLASS}>
+          {inline(a[1], k)}
+        </a>
+      ) : (
+        <Link key={k} href={to} className={LINK_CLASS}>
+          {inline(a[1], k)}
+        </Link>
+      );
+    }
     if (p.startsWith('**') && p.endsWith('**') && p.length > 4)
       return (
         <strong key={k} className="font-semibold text-ink">
@@ -35,8 +57,9 @@ const cells = (row: string) =>
     .split('|')
     .map((c) => c.trim());
 
-export function Markdown({ text, className = '' }: { text: string; className?: string }) {
+export function Markdown({ text, className = '', link }: { text: string; className?: string; link?: LinkFn }) {
   if (!text) return null;
+  const il = (t: string, k: string) => inline(t, k, link);
   const lines = text.split('\n');
   const out: ReactNode[] = [];
   for (let i = 0; i < lines.length; i++) {
@@ -73,7 +96,7 @@ export function Markdown({ text, className = '' }: { text: string; className?: s
               <tr>
                 {head.map((h, j) => (
                   <th key={j} className="border-b border-line-strong bg-subtle px-3 py-2 text-left text-caption font-semibold text-ink-2">
-                    {inline(h, `h${i}${j}`)}
+                    {il(h, `h${i}${j}`)}
                   </th>
                 ))}
               </tr>
@@ -83,7 +106,7 @@ export function Markdown({ text, className = '' }: { text: string; className?: s
                 <tr key={ri} className="border-b border-line">
                   {r.map((c, j) => (
                     <td key={j} className="px-3 py-2 align-top text-ink-2">
-                      {inline(c, `c${i}${ri}${j}`)}
+                      {il(c, `c${i}${ri}${j}`)}
                     </td>
                   ))}
                 </tr>
@@ -100,7 +123,7 @@ export function Markdown({ text, className = '' }: { text: string; className?: s
       const size = heading[1].length <= 1 ? 'text-section' : heading[1].length === 2 ? 'text-[16px] font-semibold' : 'text-subsection';
       out.push(
         <p key={i} className={`pt-2 font-semibold text-ink ${size}`}>
-          {inline(heading[2], `hd${i}`)}
+          {il(heading[2], `hd${i}`)}
         </p>,
       );
       continue;
@@ -113,7 +136,7 @@ export function Markdown({ text, className = '' }: { text: string; className?: s
     if (quote) {
       out.push(
         <p key={i} className="border-l-2 border-line-strong pl-3 text-ink-2">
-          {inline(quote[1], `q${i}`)}
+          {il(quote[1], `q${i}`)}
         </p>,
       );
       continue;
@@ -123,7 +146,7 @@ export function Markdown({ text, className = '' }: { text: string; className?: s
       out.push(
         <p key={i} className="flex gap-2 pl-1">
           <span className="w-5 shrink-0 text-right tabular-nums text-ink-3">{numbered[1]}.</span>
-          <span className="min-w-0">{inline(numbered[2], `n${i}`)}</span>
+          <span className="min-w-0">{il(numbered[2], `n${i}`)}</span>
         </p>,
       );
       continue;
@@ -133,12 +156,12 @@ export function Markdown({ text, className = '' }: { text: string; className?: s
       out.push(
         <p key={i} className="flex gap-2" style={{ paddingLeft: `${4 + Math.min(bullet[1].length, 6) * 6}px` }}>
           <span className="shrink-0 text-ink-3">•</span>
-          <span className="min-w-0">{inline(bullet[2], `b${i}`)}</span>
+          <span className="min-w-0">{il(bullet[2], `b${i}`)}</span>
         </p>,
       );
       continue;
     }
-    out.push(<p key={i}>{inline(line, `p${i}`)}</p>);
+    out.push(<p key={i}>{il(line, `p${i}`)}</p>);
   }
   return <div className={`min-w-0 space-y-2.5 break-words text-body leading-relaxed text-ink ${className}`}>{out}</div>;
 }

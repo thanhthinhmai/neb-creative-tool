@@ -45,6 +45,7 @@ const TAG_ORDER = [
   'API Tokens',
   'Webhooks',
   'MCP',
+  'Guide',
   'Backup',
   'System',
   'Models',
