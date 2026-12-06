@@ -7,6 +7,7 @@ import {
   type Headline,
   type OverlayStyle,
 } from '../domain/captions';
+import { safeZone } from '../domain/safeZone';
 import type { WordTiming } from '../domain/types';
 
 /**
@@ -122,7 +123,12 @@ export function buildAss(args: {
   const shadow = soft ? Math.max(1, Math.round(width / 400)) : 0;
 
   const fontSize = Math.round(height / 20);
-  const marginV = Math.round(height * 0.16);
+  // Preset captions, the headline and coarse on-screen text stay clear of the
+  // platform UI (lib/domain/safeZone.ts); the per-shot text sits a line above the captions.
+  const zone = safeZone(width, height);
+  const marginV = Math.round(height * zone.bottom);
+  const marginX = Math.round(width * zone.left);
+  const overlayMarginV = Math.round(height * (zone.bottom + 0.08));
 
   const primary = assColour(style.fill, style.opacity);
   const outlineColour = boxed
@@ -145,10 +151,10 @@ export function buildAss(args: {
       ' Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline,' +
       ' Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
     `Style: Cap,${style.font},${fontSize},${primary},${primary},${outlineColour},${back},` +
-      `${soft ? 0 : -1},0,0,0,100,100,0,0,${borderStyle},${outline},${shadow},2,60,60,${marginV},1`,
+      `${soft ? 0 : -1},0,0,0,100,100,0,0,${borderStyle},${outline},${shadow},2,${marginX},${marginX},${marginV},1`,
     // Per-shot text: the caption look, larger, lower third (alignment 2).
     `Style: Overlay,${style.font},${Math.round(fontSize * 1.25)},${primary},${primary},${outlineColour},${back},` +
-      `-1,0,0,0,100,100,0,0,${borderStyle},${outline},0,2,80,80,${Math.round(height * 0.24)},1`,
+      `-1,0,0,0,100,100,0,0,${borderStyle},${outline},0,2,${marginX},${marginX},${overlayMarginV},1`,
     // The social caption look: white, regular weight, a faint dark edge and a
     // soft shadow — not the ad caption preset. Sized and placed per event.
     `Style: Social,${SOCIAL_FONT},${Math.round(height * 0.03)},&H00FFFFFF,&H00FFFFFF,&H90000000,&HA0000000,` +
@@ -159,7 +165,7 @@ export function buildAss(args: {
       `0,0,0,0,100,100,0,0,3,${Math.max(4, Math.round(width / 70))},0,5,${Math.round(width * 0.06)},${Math.round(width * 0.06)},0,1`,
     // Same look as the captions, smaller, anchored top centre (alignment 8).
     `Style: Head,${style.font},${Math.round(fontSize * 0.8)},${primary},${primary},${outlineColour},${back},` +
-      `-1,0,0,0,100,100,0,0,${borderStyle},${outline},0,8,80,80,${Math.round(height * 0.08)},1`,
+      `-1,0,0,0,100,100,0,0,${borderStyle},${outline},0,8,${marginX},${marginX},${Math.round(height * zone.top)},1`,
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
@@ -244,7 +250,7 @@ export function buildAss(args: {
     const fs = o.size && o.size !== 'medium' ? `\\fs${Math.round(overlayFs * SIZE[o.size])}` : '';
     if (!o.position || o.position === 'bottom') return fs;
     return o.position === 'top'
-      ? `\\an8\\pos(${cx},${Math.round(height * 0.085)})${fs}`
+      ? `\\an8\\pos(${cx},${Math.round(height * Math.max(0.085, zone.top))})${fs}`
       : `\\an5\\pos(${cx},${Math.round(height / 2)})${fs}`;
   };
 

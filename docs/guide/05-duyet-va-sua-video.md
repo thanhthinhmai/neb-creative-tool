@@ -63,6 +63,7 @@ Xem thêm [Lỗi thường gặp](11-loi-thuong-gap.md).
 Bấm **Open in Editor** (nút sáng lên khi đã có clip).
 
 - **Captions**, **Headline**: kiểu chữ phụ đề và tiêu đề (font, màu, hiệu ứng). Video làm từ video mẫu có phụ đề sẽ mở sẵn kiểu phụ đề của video mẫu; chọn một preset là quay về kiểu một chữ một lần ở dưới.
+- **Safe zone** (góc trên khung Canvas): tô tối phần mà nút bấm và chữ của TikTok, Reels, Shorts sẽ che. Phụ đề, tiêu đề và chữ trên màn hình kiểu preset luôn được đặt trong khung sáng. Chữ chép vị trí từ video mẫu thì giữ đúng chỗ của video mẫu.
 - **Assets**: clip, giọng, nhạc. **+ Upload** để thêm clip của bạn.
 - Chọn một clip → **✦ Fix this clip**:
   - **Regenerate**: mô tả lỗi để làm lại clip (tốn tiền), hoặc **Use still · free** để dùng ảnh tĩnh.

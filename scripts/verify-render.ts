@@ -21,6 +21,7 @@ import { localPath } from '../lib/storage';
 import { probeDuration, frameSize } from '../lib/render/ffmpeg';
 import { buildAss } from '../lib/render/captions';
 import { CAPTION_PRESETS, type CaptionStyle } from '../lib/domain/captions';
+import { safeZone } from '../lib/domain/safeZone';
 import type { WordTiming } from '../lib/domain/types';
 
 import { execFile } from 'node:child_process';
@@ -118,7 +119,8 @@ async function main() {
     'a headline is one top-centred event for the whole ad',
     Boolean(head) &&
       head!.includes('0:00:00.00,0:00:42.31') &&
-      /Style: Head,.*,8,80,80,\d+,1$/m.test(headed) &&
+      // Alignment 8 (top centre); margins from the safe zone (lib/domain/safeZone.ts).
+      /Style: Head,.*,8,86,86,230,1$/m.test(headed) &&
       !head!.includes('{better}'),
     head?.slice(0, 60),
   );
@@ -181,7 +183,9 @@ async function main() {
     .filter(Boolean)
     .map((word) => ({ word: word.word, at: (word.start + word.end) / 2 }));
 
-  const band = { y: Math.round(h * 0.78), height: Math.round(h * 0.16) };
+  // The preset caption's line ends at the bottom of the safe zone (lib/domain/safeZone.ts).
+  const captionBottom = 1 - safeZone(w, h).bottom;
+  const band = { y: Math.round(h * (captionBottom - 0.06)), height: Math.round(h * 0.16) };
   const litted: string[] = [];
 
   for (const s of samples) {

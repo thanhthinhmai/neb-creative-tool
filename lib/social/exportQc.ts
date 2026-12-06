@@ -1,12 +1,12 @@
-import { probeDuration, run as ffmpeg } from '../render/ffmpeg';
+import { probeDuration, probeFrames, run as ffmpeg } from '../render/ffmpeg';
 import { localPath } from '../storage';
-import { jumpsOf, motionTrack } from './clipMeasure';
+import { flashFramesOf, jumpsOf, motionTrack } from './clipMeasure';
 import type { ExportQcIssue } from './clipQcTypes';
 
 /**
  * The autopilot's last check, on the exported video against the reference
  * (no AI, a few ffmpeg passes): the length, a cut at every shot boundary and
- * nowhere else, no black or frozen stretch the reference does not have, and
+ * nowhere else, no stray single frame at a cut, no black or frozen stretch the reference does not have, and
  * sound when the reference has sound. Each clip passed its own check before
  * this; what is left to catch here is what the render did to them.
  */
@@ -94,6 +94,32 @@ export async function checkExport(args: {
     for (const j of jumpsOf(track)) {
       if (bounds.some((b) => Math.abs(b - j.atS) < 0.1)) continue;
       issues.push({ kind: 'jump', severity: 'severe', shot: shotAt(j.atS), atS: j.atS, note: `the picture jumps at ${j.atS.toFixed(2)}s, inside a shot (${j.ratio}× the frames around it)` });
+    }
+    // A stray frame at a cut (A A X B B), which the jump check above lets through
+    // with every other jump near a cut — unless the reference flashes there too.
+    const strays = flashFramesOf(track).filter((f) => bounds.some((b) => Math.abs(b - f.atS) < 0.1));
+    if (strays.length) {
+      const refTrack = ref
+        ? await probeFrames(ref)
+            .then((p) => (p.seconds > 0 ? motionTrack(ref, 0, p.seconds) : null))
+            .catch(() => null)
+        : null;
+      const refStrays = refTrack ? flashFramesOf(refTrack) : [];
+      const onRefTimeline = !args.shots.some((s) => s.refStartS != null);
+      for (const f of strays) {
+        // The same moment in the reference: the export's own time, or the cut's shot's start in the reference.
+        const k = args.shots.findIndex((s, i) => i > 0 && Math.abs(s.startS - f.atS) < 0.1);
+        const refStart = k > 0 ? args.shots[k].refStartS : null;
+        const refAt = onRefTimeline ? f.atS : refStart != null ? refStart + (f.atS - args.shots[k].startS) : null;
+        if (refAt != null && refStrays.some((r) => Math.abs(r.atS - refAt) < 0.15)) continue;
+        issues.push({
+          kind: 'flash',
+          severity: 'severe',
+          shot: shotAt(f.atS),
+          atS: f.atS,
+          note: `one stray frame at the cut at ${f.atS.toFixed(2)}s: the picture flashes to something else for a single frame (${f.ratio}× the frames around it)`,
+        });
+      }
     }
     const sorted = [...track.whole].sort((a, b) => a - b);
     const median = sorted[Math.floor(sorted.length / 2)] || 1;

@@ -137,6 +137,11 @@ frame before, at and after, cropped around that area. Most are harmless (a
 hand moving fast, a blink, a fold settling, a light flicker the reference also
 has). Report only a defect you can see in the row — something popping in or
 out, lettering morphing, a finger or hand appearing, a flash — with its time.
+Each row also says what the numbers show on the frame after: FLASH — the
+area changed for one frame and went back (a one-frame glitch); STEP — it
+changed and stayed changed (something appeared, vanished or swapped places);
+moving — it kept changing (fast motion, usually harmless). The label points,
+the row decides: report what you see in it.
 
 EVIDENCE. Before you list a defect, name where it shows — the moment number,
 or the close-up or sudden-change row and its time — and look once for what
@@ -328,7 +333,8 @@ async function closeUpBlocks(
   if (changes.length) {
     const sheet = await changesSheet(clip, changes, dir).catch(() => null);
     if (sheet) {
-      const rows = changes.map((c, r) => `row ${r + 1}: around ${c.atS.toFixed(2)}s`).join('; ');
+      const what = { flash: 'FLASH', step: 'STEP', change: 'moving' } as const;
+      const rows = changes.map((c, r) => `row ${r + 1}: around ${c.atS.toFixed(2)}s, ${what[c.kind]}`).join('; ');
       out.push({ type: 'text', text: `SUDDEN CHANGES (each row: the frame before, at and after; ${rows}):` }, jpeg(sheet));
     }
   }
@@ -1037,6 +1043,11 @@ frame before, at and after, cropped around that area. Most are harmless (a
 hand moving fast, a blink, a fold settling, a light flicker the reference also
 has). Report only a defect you can see in the row — something popping in or
 out, lettering morphing, a finger or hand appearing, a flash — with its time.
+Each row also says what the numbers show on the frame after: FLASH — the
+area changed for one frame and went back (a one-frame glitch); STEP — it
+changed and stayed changed (something appeared, vanished or swapped places);
+moving — it kept changing (fast motion, usually harmless). The label points,
+the row decides: report what you see in it.
 
 Return an empty list when the clip is clean. Do not invent problems; when
 unsure whether something is a defect, leave it out.

@@ -216,7 +216,8 @@ async function main() {
       height: 1920,
       overlays: [{ start: 0, end: 1, text: 'TOP', position: 'top', size: 'small' }],
     });
-    check('text copied at the top, small', /\\an8\\pos\(540,163\)\\fs\d+\}TOP/.test(placed), placed.split('\n').pop());
+    // Top of the 9:16 safe zone (lib/domain/safeZone.ts): 12% of 1920.
+    check('text copied at the top, small', /\\an8\\pos\(540,230\)\\fs\d+\}TOP/.test(placed), placed.split('\n').pop());
     const social = buildAss({
       style: CAPTION_PRESETS[0].style,
       words: [],

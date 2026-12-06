@@ -493,7 +493,7 @@
         },
         "autopilot": {
           "type": "boolean",
-          "description": "Autopilot: carry a run to the finished video with nobody watching — approve the frames once every frame passes, export once every clip passes, check the export (length, cuts, jumps, black/frozen stretches, sound against the reference), then send the notice \"qc-done\" (delivered, with what is still off). Needs enabled. Default false."
+          "description": "Autopilot: carry a run to the finished video with nobody watching — approve the frames once every frame passes, export once every clip passes, check the export (length, cuts, jumps, a stray frame at a cut, black/frozen stretches, sound against the reference), then send the notice \"qc-done\" (delivered, with what is still off). Needs enabled. Default false."
         },
         "strict": {
           "type": "boolean",
@@ -966,6 +966,7 @@
                       "length",
                       "cut",
                       "jump",
+                      "flash",
                       "black",
                       "frozen",
                       "sound"

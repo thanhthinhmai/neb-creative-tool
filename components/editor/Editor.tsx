@@ -27,6 +27,7 @@ import { ClipTools } from '../ClipTools';
 import { RepeatedFailure, ShotCostChip, VeoRiskNote } from '../ShotCost';
 import { costLabel, estimateRegen } from '@/lib/domain/pricing';
 import type { GenLength } from '@/lib/domain/types';
+import { safeZoneForAspect } from '@/lib/domain/safeZone';
 import { ExportsButton } from './ExportsPanel';
 import {
   ClipThumb,
@@ -42,6 +43,7 @@ import {
 
 const ASPECT_CLASS: Record<string, string> = {
   '9:16': 'aspect-[9/16]',
+  '4:5': 'aspect-[4/5]',
   '1:1': 'aspect-square',
   '16:9': 'aspect-video',
 };
@@ -54,6 +56,8 @@ export function Editor({ runId }: { runId: string }) {
   const [playhead, setPlayhead] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [zoom, setZoom] = useState(34);
+  // The platform-UI guide on the canvas (lib/domain/safeZone.ts).
+  const [showSafeZone, setShowSafeZone] = useState(false);
   const [tab, setTab] = useState<'clips' | 'voice' | 'music'>('clips');
   const [generateOpen, setGenerateOpen] = useState(false);
   const [style, setStyle] = useState<CaptionStyle | null>(null);
@@ -441,6 +445,9 @@ export function Editor({ runId }: { runId: string }) {
   }
 
   const patch = (p: Partial<CaptionStyle>) => commit({ style: { ...style, ...p } });
+  // Where the export puts preset captions, the headline and coarse on-screen text (lib/render/captions.ts).
+  const zone = safeZoneForAspect(data.run.aspectRatio);
+  const pct = (f: number) => `${Math.round(f * 1000) / 10}%`;
   const needsReview = segments.filter(
     (s) => s.state === 'needs_review' || s.state === 'failed',
   ).length;
@@ -659,7 +666,20 @@ export function Editor({ runId }: { runId: string }) {
         <section className="flex min-w-0 flex-1 flex-col bg-subtle">
           <div className="flex items-center justify-between gap-2 px-4 py-2 text-caption text-ink-3">
             <span>Canvas</span>
-            <Badge>{data.run.aspectRatio}</Badge>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowSafeZone((v) => !v)}
+                aria-pressed={showSafeZone}
+                title="Show the area the platform's own buttons and text cover (TikTok, Reels, Shorts)"
+                className={`h-6 rounded-md border px-2 text-caption ${
+                  showSafeZone ? 'border-accent-line bg-accent-soft font-medium text-accent' : 'border-line bg-surface text-ink-2 hover:bg-subtle'
+                }`}
+              >
+                Safe zone
+              </button>
+              <Badge>{data.run.aspectRatio}</Badge>
+            </div>
           </div>
 
           <div className="grid min-h-0 flex-1 place-items-center px-4">
@@ -670,10 +690,21 @@ export function Editor({ runId }: { runId: string }) {
               data-no-overflow-check
             >
               <CanvasClip segment={activeSegment} playhead={playhead} playing={playing} rate={rate} />
+              {showSafeZone && (
+                // The platform UI's area, shaded; the export keeps preset text inside the clear box.
+                <div
+                  className="pointer-events-none absolute border border-dashed border-white/70 shadow-[0_0_0_9999px_rgba(0,0,0,0.35)]"
+                  style={{ left: pct(zone.left), right: pct(zone.right), top: pct(zone.top), bottom: pct(zone.bottom) }}
+                  aria-hidden
+                />
+              )}
               {headline.trim() && (
                 // Mirrors the export's "Head" style: caption look at 80% size,
-                // top centre, 8% down (lib/render/captions.ts).
-                <div className="pointer-events-none absolute inset-x-0 top-[8%] grid place-items-center px-4 text-center">
+                // top centre, at the top of the safe zone (lib/render/captions.ts).
+                <div
+                  className="pointer-events-none absolute grid place-items-center text-center"
+                  style={{ top: pct(zone.top), left: pct(zone.left), right: pct(zone.right) }}
+                >
                   <span style={captionCss(style, 0.8)}>{headline.trim()}</span>
                 </div>
               )}
@@ -690,16 +721,21 @@ export function Editor({ runId }: { runId: string }) {
               )}
               {activeSegment?.overlayText && activeSegment.overlayStyle?.look !== 'social' && (
                 // Mirrors the export's "Overlay" style: caption look at 125%,
-                // lower third, 24% up — or where the reference shot had it
-                // (top 8.5% / middle; small 50%, large 140%) (lib/render/captions.ts).
+                // a line above the captions — or where the reference shot had it
+                // (top of the safe zone / middle; small 50%, large 140%) (lib/render/captions.ts).
                 <div
-                  className={`pointer-events-none absolute inset-x-0 grid place-items-center px-4 text-center ${
-                    activeSegment.overlayStyle?.position === 'top'
-                      ? 'top-[8.5%]'
-                      : activeSegment.overlayStyle?.position === 'middle'
-                        ? 'top-1/2 -translate-y-1/2'
-                        : 'bottom-[24%]'
+                  className={`pointer-events-none absolute grid place-items-center text-center ${
+                    activeSegment.overlayStyle?.position === 'middle' ? 'top-1/2 -translate-y-1/2' : ''
                   }`}
+                  style={{
+                    left: pct(zone.left),
+                    right: pct(zone.right),
+                    ...(activeSegment.overlayStyle?.position === 'top'
+                      ? { top: pct(Math.max(0.085, zone.top)) }
+                      : activeSegment.overlayStyle?.position === 'middle'
+                        ? {}
+                        : { bottom: pct(zone.bottom + 0.08) }),
+                  }}
                 >
                   <span
                     key={activeSegment.id}
@@ -716,9 +752,13 @@ export function Editor({ runId }: { runId: string }) {
               )}
               {activeWord && (
                 <div
-                  className={`pointer-events-none absolute inset-x-0 grid place-items-center px-4 ${typeof style.y === 'number' ? '' : 'bottom-[16%]'}`}
-                  // Where the reference's captions sat, when the style was copied from one.
-                  style={typeof style.y === 'number' ? { top: `${style.y * 100}%`, transform: 'translateY(-50%)' } : undefined}
+                  className={`pointer-events-none absolute grid place-items-center ${typeof style.y === 'number' ? 'inset-x-0 px-4' : ''}`}
+                  // Where the reference's captions sat, when the style was copied from one; else bottom of the safe zone.
+                  style={
+                    typeof style.y === 'number'
+                      ? { top: `${style.y * 100}%`, transform: 'translateY(-50%)' }
+                      : { bottom: pct(zone.bottom), left: pct(zone.left), right: pct(zone.right) }
+                  }
                 >
                   <span
                     // Keyed per caption: a new element each time, so the animation

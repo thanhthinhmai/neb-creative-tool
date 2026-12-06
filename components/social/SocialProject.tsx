@@ -10,6 +10,7 @@ import { VoiceSelect } from '../voice/VoiceSelect';
 import { VoiceLinesEditor, type EditableLine } from '../voice/VoiceLinesEditor';
 import { SaveTemplateButton } from '../templates/SaveTemplateButton';
 import { ModelPicker, useModelOptions } from '@/components/ModelPicker';
+import { safeZone } from '@/lib/domain/safeZone';
 import { Badge, Button, Card, CardHeader, CONTROL, CONTROL_SIZE, Field, Menu, Notice, PageHeader, PageShell, SectionHeader, Select, Spinner, confirmDialog } from '@/components/ui';
 
 /* Shapes as stored (see lib/social/schema.ts). Kept loose on purpose: this
@@ -1146,13 +1147,16 @@ function SpecDemo({ demo, seconds, height }: { demo: Demo; seconds: number; heig
   const text = displayText(spec.overlayText);
   const move = spec.photoMove ?? 'push-in';
   // Where the export puts the text (lib/render/captions.ts): the reference's
-  // position and size for a copied shot, the lower third otherwise.
-  const textPlace =
-    spec.method === 'text' || spec.overlayPosition === 'middle'
-      ? 'top-1/2 -translate-y-1/2'
-      : spec.overlayPosition === 'top'
-        ? 'top-[8.5%]'
-        : 'bottom-[24%]';
+  // position and size for a copied shot, a line above the captions otherwise,
+  // inside the 9:16 safe zone (lib/domain/safeZone.ts).
+  const middle = spec.method === 'text' || spec.overlayPosition === 'middle';
+  const zone = safeZone(9, 16);
+  const textPlace = middle ? 'top-1/2 -translate-y-1/2' : '';
+  const textAt = middle
+    ? undefined
+    : spec.overlayPosition === 'top'
+      ? { top: `${Math.max(0.085, zone.top) * 100}%` }
+      : { bottom: `${Math.round((zone.bottom + 0.08) * 100)}%` };
   const textSize = { small: 'text-[12.5px]', medium: 'text-[22px]', large: 'text-[28px]' }[spec.overlaySize ?? 'medium'];
   return (
     <div style={{ height }} className="relative aspect-[9/16] max-w-[44vw] overflow-hidden rounded-control bg-surface">
@@ -1210,6 +1214,7 @@ function SpecDemo({ demo, seconds, height }: { demo: Demo; seconds: number; heig
       {text && (
         <span
           className={`absolute inset-x-3 text-center font-extrabold leading-tight text-white [-webkit-text-stroke:1.5px_black] [paint-order:stroke_fill] ${textPlace} ${textSize}`}
+          style={textAt}
         >
           {text}
         </span>

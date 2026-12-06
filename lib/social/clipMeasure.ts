@@ -202,6 +202,34 @@ export function jumpsOf(track: MotionTrack): { atS: number; ratio: number }[] {
   return out;
 }
 
+/**
+ * One stray frame: the picture jumps into a frame and straight out of it, with
+ * calm frames on both sides — A A X B B, a frame left over at a cut, or a
+ * video model's burst on a clip's first frame. Inside a shot jumpsOf already
+ * reports both jumps; at a cut it lets every jump through, so this is what
+ * catches a stray frame there (the fframes pop detector's "flash", for the
+ * whole picture). A whip or a flash transition changes several frames running
+ * and is not one. `atS` is the stray frame's time.
+ */
+export function flashFramesOf(track: MotionTrack): { atS: number; ratio: number }[] {
+  const v = track.whole;
+  const out: { atS: number; ratio: number }[] = [];
+  for (let i = 1; i + 1 < v.length; i++) {
+    const pair = Math.min(v[i], v[i + 1]);
+    if (pair < MEASURE_LIMITS.jumpFloor) continue;
+    const around = [...v.slice(Math.max(0, i - 4), i), ...v.slice(i + 2, i + 6)];
+    if (!around.length) continue;
+    const base = Math.max(median(around), 4);
+    if (pair < MEASURE_LIMITS.jump * base) continue;
+    // Above every frame around it, not only the median: the middle of a whip,
+    // or low-frame-rate footage doubled to 30 fps (203, 4, 185, 4, 208, 231, 8 —
+    // one undoubled frame makes two jumps running), has jumps as large nearby.
+    if (Math.max(...around) * 3 > pair) continue;
+    out.push({ atS: Math.round(track.t[i] * 100) / 100, ratio: Math.round((pair / base) * 10) / 10 });
+  }
+  return out;
+}
+
 const BINS = 16;
 
 /**
@@ -333,6 +361,13 @@ export interface LocalChange {
   box: { x0: number; y0: number; x1: number; y1: number };
   /** How many times the area's usual change. */
   score: number;
+  /**
+   * What the area does on the next frame (the fframes pop detector's split):
+   * flash — it changes for one frame and goes back to how it was; step — it
+   * changes and then stays (something appeared, vanished or swapped places);
+   * change — it keeps changing (fast movement).
+   */
+  kind: 'flash' | 'step' | 'change';
 }
 
 /** The detection grid: frames are read at GW×GH grey, in CELL×CELL cells. */
@@ -349,7 +384,34 @@ export const LOCAL_LIMITS = {
   /** Moments kept at most, and how far apart. */
   max: 3,
   apartS: 0.3,
+  /**
+   * The area's kind (LocalChange.kind), as shares of the change that was marked:
+   * the frame after differs from the frame before by at most `back` (it went
+   * back: a flash, when the next frame changes again by at least `again`); the
+   * next frame changes by at most `settled` (it stayed: a step).
+   */
+  back: 0.35,
+  again: 0.5,
+  settled: 0.25,
 } as const;
+
+/** A flash, a step or a plain change, from the area's change into the frame, out of it, and across both. */
+export function changeKind(into: number, outOf: number, across: number): LocalChange['kind'] {
+  const L = LOCAL_LIMITS;
+  if (outOf >= L.again * into && across <= L.back * into) return 'flash';
+  if (outOf <= L.settled * into && across > L.back * into) return 'step';
+  return 'change';
+}
+
+/** Mean grey difference of one detection cell between the frames starting at offsets `a` and `b` of `raw`. */
+function cellDifference(raw: Buffer, a: number, b: number, cell: number): number {
+  const cols = GW / CELL;
+  const x0 = (cell % cols) * CELL;
+  const y0 = Math.floor(cell / cols) * CELL;
+  let sum = 0;
+  for (let y = y0; y < y0 + CELL; y++) for (let x = x0; x < x0 + CELL; x++) sum += Math.abs(raw[b + y * GW + x] - raw[a + y * GW + x]);
+  return sum / (CELL * CELL);
+}
 
 /**
  * The glitches that fall between the 12 moments the picture check sees:
@@ -417,10 +479,21 @@ export async function localChanges(file: string, seconds: number): Promise<Local
       const near = hot.filter((c) => Math.abs((c % cols) - bx) <= 2 && Math.abs(Math.floor(c / cols) - by) <= 2);
       const xs = near.map((c) => c % cols);
       const ys = near.map((c) => Math.floor(c / cols));
+      // The area into this frame, out of it, and from the frame before to the frame after.
+      const mean = (f: (c: number) => number) => near.reduce((s, c) => s + f(c), 0) / near.length;
+      const kind =
+        i + 1 < n
+          ? changeKind(
+              mean((c) => d[i][c]),
+              mean((c) => d[i + 1][c]),
+              mean((c) => cellDifference(raw, (i - 1) * size, (i + 1) * size, c)),
+            )
+          : 'change';
       found.push({
         atS: Math.round(((i / n) * span) * 100) / 100,
         box: { x0: Math.min(...xs) / cols, y0: Math.min(...ys) / rows, x1: (Math.max(...xs) + 1) / cols, y1: (Math.max(...ys) + 1) / rows },
         score: Math.round(bestScore * 10) / 10,
+        kind,
       });
     }
     const kept: LocalChange[] = [];

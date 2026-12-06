@@ -349,7 +349,8 @@ export interface BestTake {
 }
 
 export interface ExportQcIssue {
-  kind: 'length' | 'cut' | 'jump' | 'black' | 'frozen' | 'sound';
+  /** flash: one stray frame at a cut (lib/social/clipMeasure.ts flashFramesOf). */
+  kind: 'length' | 'cut' | 'jump' | 'flash' | 'black' | 'frozen' | 'sound';
   severity: 'severe' | 'minor';
   /** The shot it falls in, 1-based, when it is in one. */
   shot: number | null;
