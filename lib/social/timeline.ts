@@ -11,6 +11,9 @@ import type { VoiceLine } from '../voice/lines';
  * the last lines (usually the call to action) fell off the end.
  */
 
+/** How long an optional scene the planner offered (no reference shot behind it) runs, when the user ticks it. */
+export const EXTRA_SCENE_SECONDS = 1.5;
+
 export interface Span {
   /** On the reference's clock; null for an extra scene (nothing of the reference plays there). */
   refStart: number | null;
@@ -81,4 +84,26 @@ export function retimeLines(lines: VoiceLine[], spans: Span[], total: number): V
 /** The reference audio to play on our timeline: one cut per kept shot (start, length on the reference), silence for extras. */
 export function audioCuts(spans: Span[]): { refStart: number | null; seconds: number }[] {
   return spans.map((s) => ({ refStart: s.refStart, seconds: +(s.end - s.start).toFixed(3) }));
+}
+
+/**
+ * ffmpeg arguments for the reference's own sound on our timeline: each kept
+ * shot's stretch of the reference, in order, silence for an extra scene, with
+ * a 15 ms fade at each cut so the joins do not click. Unchanged timeline (or
+ * none given): the reference from its start, padded to our length.
+ */
+export function referenceTrackArgs(reference: string, seconds: number, spans: Span[] | null, out: string): string[] {
+  const total = seconds.toFixed(3);
+  const cuts = spans ? audioCuts(spans) : [];
+  const identity = !spans || spans.every((x) => x.refStart !== null && Math.abs(x.refStart - x.start) < 0.01 && Math.abs((x.refEnd ?? 0) - x.end) < 0.01);
+  if (identity) return ['-y', '-i', reference, '-vn', '-af', `apad=whole_dur=${total}`, '-t', total, '-c:a', 'aac', '-b:a', '192k', out];
+  const chains = cuts.map((c, i) => {
+    const d = c.seconds.toFixed(3);
+    const fade = `afade=t=in:d=0.015,afade=t=out:st=${Math.max(0, c.seconds - 0.015).toFixed(3)}:d=0.015`;
+    return c.refStart === null
+      ? `aevalsrc=0|0:s=44100:d=${d}[c${i}]`
+      : `[0:a]atrim=start=${c.refStart.toFixed(3)}:duration=${d},asetpts=PTS-STARTPTS,aresample=44100,aformat=channel_layouts=stereo,apad=whole_dur=${d},atrim=0:${d},${fade}[c${i}]`;
+  });
+  const graph = `${chains.join(';')};${cuts.map((_, i) => `[c${i}]`).join('')}concat=n=${cuts.length}:v=0:a=1,apad=whole_dur=${total},atrim=0:${total}[out]`;
+  return ['-y', '-i', reference, '-filter_complex', graph, '-map', '[out]', '-c:a', 'aac', '-b:a', '192k', out];
 }

@@ -9,6 +9,7 @@ import {
   CAPTION_FONTS,
   CAPTION_PRESETS,
   CAPTION_TREATMENTS,
+  captionLayout,
   parseHeadline,
   type CaptionStyle,
 } from '@/lib/domain/captions';
@@ -25,7 +26,8 @@ const COLOUR = /^(transparent|#?[0-9a-f]{6}([0-9a-f]{2})?)?$/i;
 /**
  * The caption style as sent, checked field by field against the closed lists
  * in lib/domain/captions.ts, or the reason it is refused. Only the known
- * fields are kept.
+ * fields are kept — the layout copied from a reference (words per caption,
+ * place, size, timing) too, when in range.
  */
 function parseCaptionStyle(value: unknown): CaptionStyle | string {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return 'captionStyle must be an object';
@@ -51,6 +53,7 @@ function parseCaptionStyle(value: unknown): CaptionStyle | string {
     outline: v.outline,
     background: v.background,
     opacity: v.opacity,
+    ...captionLayout(v),
   } as CaptionStyle;
 }
 

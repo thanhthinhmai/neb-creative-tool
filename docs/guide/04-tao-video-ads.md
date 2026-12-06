@@ -28,6 +28,8 @@ Mở [Video Ads](/create). Trang **New video ad** có 5 tab. Bảng **Summary** 
 - **A saved template**: dùng lại một video đã làm tốt cho sản phẩm khác. Xem [Thư viện](08-thu-vien.md).
 - **Only a script**: đã có sẵn kịch bản → **Open the script wizard →** (xem mục cuối bài).
 
+Chưa biết chọn video mẫu nào: bấm **"Find a reference by views — scan a channel →"**, dán link kênh hoặc profile (YouTube, TikTok…) rồi bấm **Scan**. App liệt kê các video mới nhất của kênh, video có lượt xem gấp nhiều lần mức thường của kênh đứng đầu (số **3×** trở lên tô màu). Bấm **Use** để lấy video đó làm mẫu. App chỉ đọc danh sách công khai, không đăng nhập, không tải gì về; trang nào bắt đăng nhập mới xem được danh sách thì app báo lại.
+
 Cần làm nhiều video một lúc: dùng link **"Many videos at once — import a CSV or Excel file →"**.
 
 ### 2. Product: sản phẩm của bạn

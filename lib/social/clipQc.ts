@@ -14,6 +14,8 @@ import { imageBlock, isMock, photoQuarters, qcModel, structured } from './analyz
 import { referenceFrame } from './build';
 import { disputeIssues, localChanges, measureClip, measureIssues } from './clipMeasure';
 import { FRAME_QC_KINDS, QC_KINDS, type Box, type ClipQc, type FrameQc, type FrameQcIssue, type PromptSuggestion, type QcIssue, type QcMark } from './clipQcTypes';
+import { clipFaceIssues, faceCheckOn, frameFaceIssues } from './faceMeasure';
+import { clipGradeIssues, gradeCheckOn } from './gradeMeasure';
 import { missesText, placeOf, regionMisses } from './qcMisses';
 import { arenaOf } from './arena';
 import { setFramesFor } from './setFrames';
@@ -483,6 +485,11 @@ export async function checkClip(args: {
   const refFile = args.referenceUrl ? localPath(args.referenceUrl) : null;
   const measure = refFile ? await measureClip(file, Math.min(seconds, length), { file: refFile, startS: refStartS }, { person: args.person }).catch(() => null) : null;
   if (measure) issues.push(...measureIssues(measure));
+  // The person framed as in the reference (face size and place), measured: notes only (lib/social/faceMeasure.ts).
+  if (refFile && args.person && faceCheckOn()) issues.push(...(await clipFaceIssues(file, refFile, refStartS, Math.min(seconds, length)).catch(() => [])));
+  // The colours held from the start frame (no darkening, washing out or tint by the video model), measured: notes only (lib/social/gradeMeasure.ts).
+  const startFrameFile = gradeCheckOn() && args.frameUrl ? localPath(args.frameUrl) : null;
+  if (startFrameFile) issues.push(...(await clipGradeIssues(file, startFrameFile, Math.min(seconds, length)).catch(() => [])));
 
   if (ENABLED && !isMock()) {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'clip-qc-'));
@@ -709,7 +716,9 @@ export async function checkFrames(args: {
   setUrls?: string[] | null;
 }): Promise<FrameQc> {
   const checkedAt = new Date().toISOString();
-  if (!ENABLED || isMock()) return { verdict: 'pass', issues: [], checkedAt };
+  // The person framed as in the reference frame (face size and place), measured: notes only.
+  const faceNotes = faceCheckOn() ? await frameFaceIssues(args.sceneUrl, args.frameUrl).catch(() => []) : [];
+  if (!ENABLED || isMock()) return { verdict: faceNotes.length ? 'warn' : 'pass', issues: faceNotes, checkedAt };
   try {
     const content: Anthropic.Beta.BetaContentBlockParam[] = [
       { type: 'text', text: 'REFERENCE FRAME:' },
@@ -762,7 +771,7 @@ export async function checkFrames(args: {
     const out = await structured<z.infer<typeof FrameQcModel>>({ task: 'qc-frame', system: FRAME_QC_SYSTEM, content, format: FrameQcModel, model: qcModel() });
     const okBox = (b: { x0: number; y0: number; x1: number; y1: number } | null) =>
       b && b.x1 > b.x0 && b.y1 > b.y0 && [b.x0, b.y0, b.x1, b.y1].every((v) => v >= 0 && v <= 1) ? b : null;
-    const issues: FrameQcIssue[] = out.issues
+    const issues: FrameQcIssue[] = [...faceNotes, ...out.issues
       .filter((i) => i.frame === 'start' || args.endFrameUrl)
       .map((i) => ({
         kind: i.kind,
@@ -770,7 +779,7 @@ export async function checkFrames(args: {
         frame: i.frame,
         note: i.note,
         ...(i.kind === 'framing' ? { direction: i.direction, box: okBox(i.box), referenceBox: okBox(i.referenceBox) } : {}),
-      }));
+      }))];
     const verdict = issues.some((i) => i.severity === 'severe') ? 'fail' : issues.length ? 'warn' : 'pass';
     const s = out.suggestion;
     const suggestion =

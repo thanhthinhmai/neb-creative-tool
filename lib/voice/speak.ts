@@ -8,6 +8,7 @@ import { loadCached, localPath, save } from '../storage';
 import type { PlacedLine, TimedWord, VoiceLine } from './lines';
 import { keyChain } from '../keys';
 import { voiceFetch } from './accountVoices';
+import { mixBed, type BedMix, type BedSource } from './bed';
 
 /**
  * Read our lines with an AI voice and put each on the reference's mark, as
@@ -114,7 +115,9 @@ export async function speakLines(args: {
   lines: VoiceLine[];
   voiceId: string;
   seconds: number;
-}): Promise<{ audioUrl: string; placed: PlacedLine[]; words: TimedWord[] }> {
+  /** The reference's music to put under the voice (lib/voice/bed.ts); null/absent = the voice alone. */
+  bed?: BedSource | null;
+}): Promise<{ audioUrl: string; placed: PlacedLine[]; words: TimedWord[]; bed: BedMix | null }> {
   const spoken = args.lines.map((l, i) => ({ l, i })).filter(({ l }) => l.text.trim());
   if (!spoken.length) throw new Error('There are no lines to read.');
   const takes = new Map<number, Take>();
@@ -143,10 +146,22 @@ export async function speakLines(args: {
       `amix=inputs=${n}:normalize=0,apad=whole_dur=${total},atrim=0:${total},loudnorm=I=-15:TP=-1.5:LRA=11[out]`;
     const out = path.join(dir, 'voice.m4a');
     await ffmpeg([...inputs, '-filter_complex', mix, '-map', '[out]', '-ar', '44100', '-c:a', 'aac', '-b:a', '192k', out]);
+    // The reference's music under it, where it has some. A failed split never loses the voice.
+    let bed: BedMix | null = null;
+    let final = out;
+    if (args.bed) {
+      const withBed = path.join(dir, 'voice-bed.m4a');
+      bed = await mixBed(out, args.seconds, args.bed, withBed).catch(
+        (err): BedMix => ({ mixed: false, levels: null, gainDb: null, note: `the reference's music could not be split: ${err instanceof Error ? err.message : err}` }),
+      );
+      if (bed.mixed) final = withBed;
+      console.log(`[voice] bed: ${bed.note}${bed.gainDb != null ? ` (moved ${bed.gainDb} dB)` : ''}`);
+    }
+    const bedKey = bed?.mixed ? `|bed|${args.bed!.file}|${JSON.stringify(args.bed!.spans)}|${bed.gainDb}` : '';
     const saved = await save({
-      data: await readFile(out),
+      data: await readFile(final),
       ext: 'm4a',
-      key: `voice-track|${args.voiceId}|${total}|${JSON.stringify(args.lines.map((l) => [l.start, l.text]))}`,
+      key: `voice-track|${args.voiceId}|${total}|${JSON.stringify(args.lines.map((l) => [l.start, l.text]))}${bedKey}`,
     });
     // Each word where it is heard in the soundtrack: the captions' timing.
     const words = spoken.flatMap(({ i }) => {
@@ -155,6 +170,7 @@ export async function speakLines(args: {
     });
     return {
       words,
+      bed,
       audioUrl: saved.url,
       placed: args.lines.map((l, i) => ({ ...l, at: places[i].at, tempo: places[i].tempo, seconds: +(takes.get(i)?.seconds ?? 0).toFixed(3) })),
     };

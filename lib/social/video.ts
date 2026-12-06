@@ -9,6 +9,7 @@ const exec = promisify(execFile);
 import { save } from '../storage';
 import { stillOf, type StillMove } from './stillShot';
 import { cameraMotionOf, type CameraMotion } from './cameraMove';
+import { cutFramingAt, cutFramingOn, type CutFraming } from './cutFraming';
 import { describeCuts, flashInShot, frameTrack, gradualCuts, mixCuts, FPS as T_FPS, SIDE as T_SIDE, type CutTransition, type FrameTrack } from './transitions';
 
 /**
@@ -51,6 +52,13 @@ export interface DetectedShot {
    * still pictures, too-short shots and older analyses.
    */
   camera?: CameraMotion;
+  /**
+   * The picture across the cut into this shot, measured (lib/social/cutFraming.ts):
+   * closer on the shot before, wider, the same framing (a jump cut), or new. Info for
+   * drawing the frames (one set, person and light) — never a crop. Absent on the first
+   * shot and on older analyses.
+   */
+  framingIn?: CutFraming;
 }
 
 /** SOCIAL_STILLS=off: do not look for still shots. */
@@ -179,6 +187,10 @@ export async function detectShots(file: string, key: string): Promise<{ duration
       });
       const shot = out[out.length - 1];
       if (!shot.still) Object.assign(shot, await cameraFor(file, s.startS, s.endS));
+      if (index > 0 && cutFramingOn()) {
+        const framingIn = await cutFramingAt(file, s.startS, shots[index - 1].startS, s.endS).catch(() => null);
+        if (framingIn) shot.framingIn = framingIn;
+      }
     }
     return { durationS, shots: out };
   } finally {

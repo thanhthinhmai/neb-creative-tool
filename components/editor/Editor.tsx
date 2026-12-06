@@ -8,7 +8,9 @@ import {
   CAPTION_FONTS,
   CAPTION_PRESETS,
   CAPTION_TREATMENTS,
+  CAP_HEIGHT_PER_EM,
   HEADLINE_MAX_CHARS,
+  captionChunks,
   displayText,
   overlayParts,
   parseHeadline,
@@ -296,10 +298,12 @@ export function Editor({ runId }: { runId: string }) {
     () => segments.find((s) => playhead >= s.startS && playhead < s.endS) ?? segments[0] ?? null,
     [segments, playhead],
   );
-  const activeWord = useMemo(
-    () => words.find((w) => playhead >= w.start && playhead < w.end) ?? null,
-    [words, playhead],
-  );
+  // What the captions show now — the same chunks the export draws (one word, or the reference's caption length).
+  const chunks = useMemo(() => (style ? captionChunks(words, style) : []), [words, style]);
+  const activeWord = useMemo(() => {
+    const c = chunks.find((x) => playhead >= x.start && playhead < x.end);
+    return c ? { start: c.start, word: c.words.map((w) => w.replace(/[.,!?;:]$/, '')).join(' ') } : null;
+  }, [chunks, playhead]);
   const selected = segments.find((s) => s.id === selectedId) ?? null;
   // The clip right before the selected one: its last frame can start this shot.
   const previous = selected ? (segments.find((s) => s.index === selected.index - 1) ?? null) : null;
@@ -711,14 +715,23 @@ export function Editor({ runId }: { runId: string }) {
                 </div>
               )}
               {activeWord && (
-                <div className="pointer-events-none absolute inset-x-0 bottom-[16%] grid place-items-center px-4">
+                <div
+                  className={`pointer-events-none absolute inset-x-0 grid place-items-center px-4 ${typeof style.y === 'number' ? '' : 'bottom-[16%]'}`}
+                  // Where the reference's captions sat, when the style was copied from one.
+                  style={typeof style.y === 'number' ? { top: `${style.y * 100}%`, transform: 'translateY(-50%)' } : undefined}
+                >
                   <span
-                    // Keyed per word: a new element each time, so the animation
-                    // replays on every word as it does in the export.
+                    // Keyed per caption: a new element each time, so the animation
+                    // replays on every caption as it does in the export.
                     key={`${activeWord.start}-${style.animation}`}
-                    style={{ ...captionCss(style), ...captionAnimation(style.animation) }}
+                    style={{
+                      ...captionCss(style),
+                      ...captionAnimation(style.animation, style.inMs),
+                      ...(typeof style.height === 'number' ? { fontSize: `${(style.height / CAP_HEIGHT_PER_EM) * 100}cqh` } : {}),
+                      textAlign: 'center',
+                    }}
                   >
-                    {activeWord.word.replace(/[.,!?;:]$/, '')}
+                    {activeWord.word}
                   </span>
                 </div>
               )}

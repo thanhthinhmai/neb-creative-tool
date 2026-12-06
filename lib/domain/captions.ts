@@ -17,6 +17,8 @@ export const CAPTION_TREATMENTS = [
   'black-box',
   'red-box',
   'soft-rounded',
+  // White, regular weight, no outline, a soft shadow: the plain caption of a phone video (copied from references).
+  'soft-shadow',
 ] as const;
 export type CaptionTreatment = (typeof CAPTION_TREATMENTS)[number];
 
@@ -38,6 +40,93 @@ export interface CaptionStyle {
   outline: string;
   background: string;
   opacity: number;
+  /**
+   * Copied from a reference video's own captions (lib/social/captionLook.ts).
+   * All optional: a style without them is the classic one word at a time,
+   * bottom centre.
+   *
+   *   wordsPerCaption  words shown together (1 = one at a time)
+   *   build            the words of a caption appear one by one and stay, till
+   *                    the next caption replaces them all
+   *   y / height       line centre and capital-letter height, fractions of the frame height
+   *   leadS            seconds a caption shows BEFORE its first word is said (negative: after)
+   *   inMs             how long the entrance (pop, fade, slide) takes
+   */
+  wordsPerCaption?: number;
+  build?: boolean;
+  y?: number;
+  height?: number;
+  leadS?: number;
+  inMs?: number;
+}
+
+/** The caption-layout fields above, checked; anything out of range dropped. */
+export function captionLayout(v: Record<string, unknown>): Pick<CaptionStyle, 'wordsPerCaption' | 'build' | 'y' | 'height' | 'leadS' | 'inMs'> {
+  const num = (k: string, lo: number, hi: number) => (typeof v[k] === 'number' && Number.isFinite(v[k]) && (v[k] as number) >= lo && (v[k] as number) <= hi ? (v[k] as number) : undefined);
+  const out: Pick<CaptionStyle, 'wordsPerCaption' | 'build' | 'y' | 'height' | 'leadS' | 'inMs'> = {};
+  const w = num('wordsPerCaption', 1, 8);
+  if (w !== undefined) out.wordsPerCaption = Math.round(w);
+  if (typeof v.build === 'boolean') out.build = v.build;
+  const y = num('y', 0.05, 0.95);
+  if (y !== undefined) out.y = y;
+  const h = num('height', 0.008, 0.12);
+  if (h !== undefined) out.height = h;
+  const lead = num('leadS', -0.5, 0.5);
+  if (lead !== undefined) out.leadS = lead;
+  const ms = num('inMs', 0, 600);
+  if (ms !== undefined) out.inMs = Math.round(ms);
+  return out;
+}
+
+export interface CaptionChunk {
+  start: number;
+  end: number;
+  /** The words shown, in order; in build mode the last one is the one just added. */
+  words: string[];
+}
+
+/** A caption ends early at a pause this long, or after a sentence. */
+const CHUNK_PAUSE_S = 0.6;
+
+/**
+ * What the captions show and when, from the voice's word timings — the export
+ * (lib/render/captions.ts) and the editor's preview both draw these.
+ * One word at a time unless the style says more; in build mode one event per
+ * word, each showing its caption so far.
+ */
+export function captionChunks(words: { word: string; start: number; end: number }[], style: Pick<CaptionStyle, 'wordsPerCaption' | 'build' | 'leadS'>): CaptionChunk[] {
+  const per = Math.max(1, Math.min(8, Math.round(style.wordsPerCaption ?? 1)));
+  const lead = style.leadS ?? 0;
+  const list = words.filter((w) => w.word.trim());
+  if (per === 1 && !lead) return list.map((w) => ({ start: w.start, end: Math.max(w.end, w.start + 0.06), words: [w.word] }));
+  // Group: up to `per` words, broken early at a pause or the end of a sentence.
+  const groups: (typeof list)[] = [];
+  for (const w of list) {
+    const g = groups[groups.length - 1];
+    const prev = g?.[g.length - 1];
+    if (!g || g.length >= per || w.start - prev!.end > CHUNK_PAUSE_S || /[.!?]["')\]]*$/.test(prev!.word)) groups.push([w]);
+    else g.push(w);
+  }
+  const out: CaptionChunk[] = [];
+  groups.forEach((g, gi) => {
+    const next = groups[gi + 1];
+    // Held till the next caption shows (a short pause does not blank the screen), else a beat after its last word.
+    const last = g[g.length - 1];
+    const holdTo = next && next[0].start - last.end <= CHUNK_PAUSE_S ? next[0].start - lead : last.end + 0.15;
+    // leadS > 0: the caption shows that long before its word is said.
+    const shift = (t: number) => Math.max(0, t - lead);
+    if (style.build && g.length > 1) {
+      g.forEach((w, k) => {
+        const end = k + 1 < g.length ? shift(g[k + 1].start) : Math.max(shift(w.start) + 0.06, holdTo);
+        out.push({ start: shift(w.start), end: Math.max(end, shift(w.start) + 0.06), words: g.slice(0, k + 1).map((x) => x.word) });
+      });
+    } else {
+      out.push({ start: shift(g[0].start), end: Math.max(holdTo, shift(g[0].start) + 0.06), words: g.map((x) => x.word) });
+    }
+  });
+  // Never two at once: each ends where the next begins.
+  for (let i = 0; i + 1 < out.length; i++) if (out[i].end > out[i + 1].start) out[i].end = Math.max(out[i].start + 0.04, out[i + 1].start);
+  return out;
 }
 
 export interface CaptionPreset {
@@ -129,6 +218,8 @@ export function treatmentColours(
       return { fill: '#FFFFFF', outline: 'transparent', background: '#FF3830' };
     case 'soft-rounded':
       return { fill: '#111111', outline: 'transparent', background: '#FFFFFFEE' };
+    case 'soft-shadow':
+      return { fill: '#FFFFFF', outline: 'transparent', background: 'transparent' };
   }
 }
 

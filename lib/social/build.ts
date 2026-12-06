@@ -17,6 +17,8 @@ import { run as ffmpeg, frameSize } from '../render/ffmpeg';
 import { localPath, save } from '../storage';
 import { transcribeRunSound } from '../providers/transcribe';
 import { defaultVoiceFor, speakLines } from '../voice/speak';
+import { bedSourceFor } from '../voice/bed';
+import { isNoVoice } from '../domain/voices';
 import type { PlacedLine, VoiceLine } from '../voice/lines';
 import type { ClonePlan, ReferenceAnalysis, ShotSpecT, SocialPhoto } from './schema';
 import { modelChoiceProblem, normalizeImageChoice, normalizeVideoChoice } from '../providers/catalog';
@@ -25,7 +27,8 @@ import type { DetectedShot } from './video';
 import type { ClipPost } from './templateTypes';
 import type { CleanFrames, TextLook, TextTimes } from './onScreenText';
 import { readAutoFixSettings } from '../settings/autoFix';
-import { audioCuts, retimeLines, spansFor, type Span } from './timeline';
+import { EXTRA_SCENE_SECONDS, referenceTrackArgs, retimeLines, spansFor, type Span } from './timeline';
+export { referenceTrackArgs } from './timeline';
 import { stampCreator } from '../library/creator';
 import { talentFor } from './talent';
 
@@ -37,8 +40,6 @@ import { talentFor } from './talent';
  * straight into the Images stage, stopping at the frame review.
  */
 
-/** Optional scenes the planner offered; the user ticks the ones to include. */
-const EXTRA_SCENE_SECONDS = 1.5;
 const CARD_COLOUR = '0x111111';
 
 export interface StoredPlan extends ClonePlan {
@@ -167,27 +168,6 @@ async function soundtrack(
   }
 }
 
-/**
- * ffmpeg arguments for the reference's own sound on our timeline: each kept
- * shot's stretch of the reference, in order, silence for an extra scene, with
- * a 15 ms fade at each cut so the joins do not click. Unchanged timeline (or
- * none given): the reference from its start, padded to our length.
- */
-export function referenceTrackArgs(reference: string, seconds: number, spans: Span[] | null, out: string): string[] {
-  const total = seconds.toFixed(3);
-  const cuts = spans ? audioCuts(spans) : [];
-  const identity = !spans || spans.every((x) => x.refStart !== null && Math.abs(x.refStart - x.start) < 0.01 && Math.abs((x.refEnd ?? 0) - x.end) < 0.01);
-  if (identity) return ['-y', '-i', reference, '-vn', '-af', `apad=whole_dur=${total}`, '-t', total, '-c:a', 'aac', '-b:a', '192k', out];
-  const chains = cuts.map((c, i) => {
-    const d = c.seconds.toFixed(3);
-    const fade = `afade=t=in:d=0.015,afade=t=out:st=${Math.max(0, c.seconds - 0.015).toFixed(3)}:d=0.015`;
-    return c.refStart === null
-      ? `aevalsrc=0|0:s=44100:d=${d}[c${i}]`
-      : `[0:a]atrim=start=${c.refStart.toFixed(3)}:duration=${d},asetpts=PTS-STARTPTS,aresample=44100,aformat=channel_layouts=stereo,apad=whole_dur=${d},atrim=0:${d},${fade}[c${i}]`;
-  });
-  const graph = `${chains.join(';')};${cuts.map((_, i) => `[c${i}]`).join('')}concat=n=${cuts.length}:v=0:a=1,apad=whole_dur=${total},atrim=0:${total}[out]`;
-  return ['-y', '-i', reference, '-filter_complex', graph, '-map', '[out]', '-c:a', 'aac', '-b:a', '192k', out];
-}
 
 /**
  * The run's sound: our lines read by the chosen voice on the reference's
@@ -201,15 +181,19 @@ async function runSound(
   /** Our timeline against the reference's (createSocialRun); null when it is the reference's own (a template). */
   spans: Span[] | null = null,
 ): Promise<{ audioUrl: string; voice: { placed: PlacedLine[]; voiceId: string; words: { word: string; start: number; end: number }[] } | null }> {
-  if (p.audioSource !== 'voice') {
-    return { audioUrl: await soundtrack(seconds, p.audioSource, p.referenceVideoUrl, p.musicUrl, spans), voice: null };
+  // Voice "None": nothing reads our lines — the soundtrack without a voice (silent, or the user's music).
+  if (p.audioSource !== 'voice' || isNoVoice(p.voiceId)) {
+    const source = p.audioSource === 'voice' ? (p.musicUrl ? 'music' : 'none') : p.audioSource;
+    return { audioUrl: await soundtrack(seconds, source, p.referenceVideoUrl, p.musicUrl, spans), voice: null };
   }
   // On our timeline, none dropped: a line from a skipped shot moves to the next
   // kept one, the closing lines stay at the end (lib/social/timeline.ts).
   const lines = spans ? retimeLines(p.voiceLines ?? [], spans, seconds) : (p.voiceLines ?? []).filter((l) => l.start < seconds);
   if (!lines.some((l) => l.text.trim())) throw new Error('The sound is set to a new voiceover, but it has no lines yet — write them, or pick another sound.');
   const voiceId = p.voiceId ?? defaultVoiceFor(p.adKind);
-  const { audioUrl, placed, words } = await speakLines({ lines, voiceId, seconds });
+  // UGC: the reference's music under our voice, where it has a bed and the user chose no music (lib/voice/bed.ts).
+  const bed = bedSourceFor({ audioSource: p.audioSource, musicUrl: p.musicUrl, referenceVideoUrl: p.referenceVideoUrl }, spans);
+  const { audioUrl, placed, words } = await speakLines({ lines, voiceId, seconds, bed });
   return { audioUrl, voice: { placed, voiceId, words } };
 }
 

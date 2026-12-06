@@ -165,6 +165,11 @@
                     "description": "Who stands in for the reference's person.",
                     "example": "Woman in her late twenties."
                   },
+                  "voiceId": {
+                    "type": "string",
+                    "description": "The voice that reads our lines: a catalogue voice id, or \"none\" for no AI voice (the creator's default; the lines are still written, nothing reads them, and a reference voice is not kept — silent or the user's music). Left out: the kind's voice once the lines exist. An unknown value is ignored.",
+                    "example": "none"
+                  },
                   "textMode": {
                     "type": "string",
                     "description": "Default onscreen for social, captions otherwise.",
@@ -288,7 +293,7 @@
         ],
         "operationId": "Social_updateProject",
         "summary": "Edit a Video Ads project's plan and settings",
-        "description": "Applies the edits of the plan page. Every field is optional and applied independently; unknown fields and values outside the allowed sets are ignored silently (audioSource, adKind, textMode). Nothing generates and nothing is charged here. shot: merges a partial ShotSpec into the plan shot whose refIndex matches (needs a stored plan; validated with ShotSpec.partial()). skipped / includedExtras replace the plan's lists (numbers). styleId and voiceId must exist in the catalogues. productFacts, talent and brief are trimmed, cut to 6000 characters, and an empty string stores null. voiceLines edits the text of stored lines by index (each text cut to 400 characters); ignored when the project has no voice lines yet. name is trimmed and cut to 120 characters; an empty name is ignored. updatedAt is always bumped. Refused once the project has a run.",
+        "description": "Applies the edits of the plan page. Every field is optional and applied independently; unknown fields and values outside the allowed sets are ignored silently (audioSource, adKind, textMode). Nothing generates and nothing is charged here. shot: merges a partial ShotSpec into the plan shot whose refIndex matches (needs a stored plan; validated with ShotSpec.partial()). skipped / includedExtras replace the plan's lists (numbers). styleId and voiceId must exist in the catalogues (voiceId may also be \"none\": no AI voice reads the lines; the page then sets the sound to silent or music itself). productFacts, talent and brief are trimmed, cut to 6000 characters, and an empty string stores null. voiceLines edits the text of stored lines by index (each text cut to 400 characters); ignored when the project has no voice lines yet. name is trimmed and cut to 120 characters; an empty name is ignored. updatedAt is always bumped. Refused once the project has a run.",
         "parameters": [
           {
             "name": "id",
@@ -2159,6 +2164,242 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/social/discover": {
+      "post": {
+        "summary": "Find references by views (nothing downloaded)",
+        "description": "Reads a channel or profile's latest videos (YouTube, TikTok, anything yt-dlp lists) and scores each against the channel's median views: a video at 3× or more is an outlier, the one its audience responded to. Or, for one YouTube video, its most-replayed stretch (past the opening). Public lists only: no cookies, no sign-in; a list a site shows only to a signed-in account is refused (422).",
+        "operationId": "SocialDiscover",
+        "tags": [
+          "Video Ads"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "channel": {
+                    "type": "string",
+                    "description": "A channel or profile link (its videos tab)."
+                  },
+                  "max": {
+                    "type": "integer",
+                    "minimum": 5,
+                    "maximum": 100,
+                    "default": 40,
+                    "description": "Videos read from the channel."
+                  },
+                  "video": {
+                    "type": "string",
+                    "description": "A YouTube video link, for its most-replayed stretch (used when channel is absent)."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "With channel: { channel, medianViews, videos[] }, best first. With video: { replayed } (null when the site has no curve).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "channel": {
+                      "type": "string"
+                    },
+                    "medianViews": {
+                      "type": "number",
+                      "nullable": true
+                    },
+                    "videos": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "views": {
+                            "type": "integer",
+                            "nullable": true
+                          },
+                          "durationS": {
+                            "type": "number",
+                            "nullable": true
+                          },
+                          "score": {
+                            "type": "number",
+                            "nullable": true,
+                            "description": "Views ÷ the channel's median."
+                          },
+                          "outlier": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    },
+                    "replayed": {
+                      "type": "object",
+                      "nullable": true,
+                      "properties": {
+                        "startS": {
+                          "type": "number"
+                        },
+                        "endS": {
+                          "type": "number"
+                        },
+                        "value": {
+                          "type": "number"
+                        },
+                        "curve": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "startS": {
+                                "type": "number"
+                              },
+                              "endS": {
+                                "type": "number"
+                              },
+                              "value": {
+                                "type": "number"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No link given."
+          },
+          "422": {
+            "description": "The list could not be read (needs a sign-in, unsupported site, no videos)."
+          }
+        }
+      }
+    },
+    "/api/social/creator-style": {
+      "post": {
+        "summary": "A creator's style from 3–5 of their videos",
+        "description": "Compares 3 to 5 analysed Social clones whose references come from one creator, from what their analyses hold (no AI, nothing re-read): length, shot count and length, the hook, flash/whip cuts, punch-ins and jump cuts, moving camera, words on screen, people, the main shot kind, words said per second, captions. Each is STEADY (the same in every video: the creator's formula) or VARIES. A trait some older analysis did not measure is left out. With templateId, the STEADY lines are written into that template's notes (replacing an earlier creator-style block), which the frame and clip checks read for every clone made from it.",
+        "operationId": "SocialCreatorStyle",
+        "tags": [
+          "Video Ads Templates"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "projectIds"
+                ],
+                "properties": {
+                  "projectIds": {
+                    "type": "array",
+                    "minItems": 3,
+                    "maxItems": 5,
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "description": "Social clone ids, analysed."
+                  },
+                  "templateId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "A template to add the STEADY lines to (its notes)."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The comparison.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "videos": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "projectId": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "traits": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "verdict": {
+                            "type": "string",
+                            "enum": [
+                              "steady",
+                              "varies"
+                            ]
+                          },
+                          "values": {
+                            "type": "array",
+                            "items": {}
+                          },
+                          "summary": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "notes": {
+                      "type": "string",
+                      "description": "The STEADY and VARIES lines, as written into a template."
+                    },
+                    "templateNotes": {
+                      "type": "string",
+                      "description": "The template's notes after the change (only with templateId)."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No brand."
+          },
+          "422": {
+            "description": "Fewer than 3 or more than 5 videos, one not analysed, or the template not found."
           }
         }
       }

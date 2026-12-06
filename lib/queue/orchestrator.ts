@@ -19,6 +19,7 @@ import { estimateRun, llmUsd } from '../domain/pricing';
 import { currentPriceSheet } from '../domain/priceSheet';
 import { settleRun } from '../domain/quote';
 import { CAPTION_PRESETS } from '../domain/captions';
+import { captionStyleForProject, measureProjectCaptions } from '../social/captionLook';
 import { makeKenBurnsClip, KENBURNS_VERSION, type PhotoMove } from '../render/kenburns';
 import { removeLetterbox } from '../render/letterbox';
 import { drawReplicaFrames, fitClipToShot } from '../social/replica';
@@ -856,13 +857,19 @@ export async function generateMedia(
     // The music chosen in the creator plays as a bed under the voice. A clone
     // whose sound IS the music already has it in the run's audio.
     const [clone] = await db
-      .select({ musicUrl: socialProjects.musicUrl, musicVolume: socialProjects.musicVolume, audioSource: socialProjects.audioSource })
+      .select({ id: socialProjects.id, musicUrl: socialProjects.musicUrl, musicVolume: socialProjects.musicVolume, audioSource: socialProjects.audioSource, analysis: socialProjects.analysis })
       .from(socialProjects)
       .where(eq(socialProjects.runId, runId));
     const bed = clone?.musicUrl && clone.audioSource !== 'music' ? clone.musicUrl : null;
+    // Not measured yet (captions chosen after the analysis, or measured in the background still): measure now.
+    if (clone && !(clone.analysis && typeof clone.analysis === 'object' && 'captionLook' in clone.analysis)) {
+      const look = await measureProjectCaptions(clone.id);
+      clone.analysis = { ...((clone.analysis as Record<string, unknown> | null) ?? {}), captionLook: look };
+    }
     await db.insert(projects).values({
       runId,
-      captionStyle: CAPTION_PRESETS[0].style as unknown as Record<string, unknown>,
+      // Captions as the reference showed its own (lib/social/captionLook.ts), else the default preset.
+      captionStyle: (clone ? captionStyleForProject(clone.analysis) : CAPTION_PRESETS[0].style) as unknown as Record<string, unknown>,
       headline: null,
       musicUrl: bed,
       musicVolume: bed ? (clone?.musicVolume ?? DEFAULT_MUSIC_VOLUME) : null,

@@ -291,7 +291,10 @@ grows or slides), name that move (subtle or slow if it is small) in cameraMove
 and set cameraStill false. It can be fooled by a big moving subject (a hand
 filling the frame, a product turning) or animated graphics (a logo end card):
 when the frames show the set itself does not move, keep the camera still. When
-it measures static, judge from the frames; hand-held drift that goes back and forth is still. List every part of the product the shot
+it measures static, judge from the frames; hand-held drift that goes back and forth is still. A shot may also
+come with a MEASURED cut line: the frame after the cut matched as a closer part
+of the frame before, a wider view of it, or the same framing (a jump cut) —
+the same set, person and light; say so in the shot's description. List every part of the product the shot
 shows (front, back lettering, a sleeve patch close-up, cuff trim, collar...).
 Copy any overlaid on-screen text verbatim, emoji and accents included, and
 measure it: where the line's centre sits and how tall a capital letter is, as
@@ -306,7 +309,8 @@ export async function analyzeReference(shots: DetectedShot[]): Promise<Reference
     content.push({
       type: 'text',
       text: `Shot ${s.index}: ${s.startS.toFixed(2)}s–${s.endS.toFixed(2)}s (${(s.endS - s.startS).toFixed(2)}s)${s.camera ? `
-MEASURED camera: ${s.camera.description}` : ''}`,
+MEASURED camera: ${s.camera.description}` : ''}${s.framingIn && s.framingIn.kind !== 'new' ? `
+MEASURED cut from shot ${s.index - 1}: ${s.framingIn.description}` : ''}`,
     });
     content.push(...(await shotFrames(s)));
   }
@@ -394,7 +398,11 @@ our photos, following swap; write swap too.)
      angle counts), that shot's refIndex; null when it is the first shot in
      its place. Each frame is drawn separately, so without this two shots on
      one table come back on two different tables. Write the set the same way
-     in both framePrompts.
+     in both framePrompts. A MEASURED cut line (no AI: the frame after the cut
+     matched as a part of the frame before, or the same framing) is strong
+     evidence the two shots share the set, person and light: unless the frames
+     plainly show another place, set sameSetAs and draw the same person,
+     clothes and light, closer or wider as measured.
    - hasPerson: true only when a face is visible.
    - overlayText: the reference's on-screen text rewritten for our product with
      the same structure and length ("Dodgers Día de los Muertos Jersey" ->
@@ -437,7 +445,8 @@ export async function planClone(args: {
     const a = args.analysis.shots.find((x) => x.index === s.index);
     content.push({
       type: 'text',
-      text: `Shot ${s.index} (${(s.endS - s.startS).toFixed(2)}s): ${JSON.stringify(a ?? {})}`,
+      text: `Shot ${s.index} (${(s.endS - s.startS).toFixed(2)}s): ${JSON.stringify(a ?? {})}${s.framingIn && s.framingIn.kind !== 'new' ? `
+MEASURED cut from shot ${s.index - 1}: ${s.framingIn.description}` : ''}`,
     });
     content.push(...(await shotFrames(s)));
   }

@@ -25,6 +25,8 @@ Template giữ lại toàn bộ kịch bản shot của một video đã làm t�
 
 Menu của thẻ template: sửa tên, loại sản phẩm, ghi chú kiểm tra; xem trước; xoá. Có tab riêng cho template video và template ảnh (từ [Static Ads](06-static-ads.md)).
 
+**Phong cách của một creator**: trong hộp **Edit template**, bấm **"Add a creator's style from 3–5 of their videos →"**, tick 3–5 video clone có video mẫu của cùng một creator, rồi **Compare**. App so các video (độ dài, số shot, hook, kiểu cắt, chữ trên màn hình, người, lời nói, phụ đề): cái nào giống nhau ở mọi video là **Steady** — công thức của creator; cái nào khác nhau là **Varies**. Bấm **Add to QC notes** để đưa các dòng Steady vào ô **QC notes**, rồi **Save**. Bấm lại lần sau sẽ thay khối cũ, không cộng dồn. Video clone phải phân tích xong mới chọn được.
+
 ## Folders
 
 [Folders](/folders) gom video theo chiến dịch, khách hàng hoặc sản phẩm.

@@ -1,4 +1,5 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { measureProjectCaptions } from './captionLook';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -87,6 +88,8 @@ async function plan(id: string) {
     .where(eq(socialProjects.id, id));
   // What the reference says, and our lines in its places.
   await prepareVoice(id);
+  // The reference's own caption look (UGC/VSL captions), in the background: read when the editor is built.
+  void measureProjectCaptions(id);
   await db.update(socialProjects).set({ status: 'ready', error: null, updatedAt: new Date() }).where(eq(socialProjects.id, id));
 }
 

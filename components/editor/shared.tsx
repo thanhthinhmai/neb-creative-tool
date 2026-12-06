@@ -181,14 +181,16 @@ export function ClipThumb(props: {
  * renderer's ASS tags — 120ms pop from 112%, 80ms fade in, 140ms rise — and
  * the element must be keyed per word so the animation restarts on each one.
  */
-export function captionAnimation(animation: CaptionStyle['animation']): CSSProperties {
+export function captionAnimation(animation: CaptionStyle['animation'], inMs?: number): CSSProperties {
+  // The reference's own entrance length when the style was copied from one.
+  const ms = (fallback: number) => `${typeof inMs === 'number' ? inMs : fallback}ms`;
   switch (animation) {
     case 'word-pop':
-      return { animation: 'cap-pop 120ms ease-out', display: 'inline-block' };
+      return { animation: `cap-pop ${ms(120)} ease-out`, display: 'inline-block' };
     case 'fade':
-      return { animation: 'cap-fade 80ms linear', display: 'inline-block' };
+      return { animation: `cap-fade ${ms(80)} linear`, display: 'inline-block' };
     case 'slide-up':
-      return { animation: 'cap-slide 140ms ease-out', display: 'inline-block' };
+      return { animation: `cap-slide ${ms(140)} ease-out`, display: 'inline-block' };
     default:
       return {};
   }
@@ -210,9 +212,12 @@ export function captionCss(style: CaptionStyle, scale = 1): CSSProperties {
     background: boxed ? style.background : 'transparent',
     padding: boxed ? `${Math.round(4 * scale)}px ${Math.round(10 * scale)}px` : 0,
     borderRadius: style.treatment === 'soft-rounded' ? `${Math.round(10 * scale)}px` : 0,
-    WebkitTextStrokeWidth: boxed ? 0 : strokeW,
+    WebkitTextStrokeWidth: boxed || style.treatment === 'soft-shadow' ? 0 : strokeW,
     WebkitTextStrokeColor: style.outline,
     paintOrder: 'stroke fill',
+    ...(style.treatment === 'soft-shadow'
+      ? { fontWeight: 500, textShadow: `0 ${Math.max(1, Math.round(2 * scale))}px ${Math.round(6 * scale)}px rgba(0,0,0,0.55)` }
+      : {}),
   };
 }
 

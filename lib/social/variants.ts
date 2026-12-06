@@ -4,6 +4,7 @@ import { db } from '../db';
 import { characters, projects, runs, segments, socialProjects } from '../db/schema';
 import { isMock, structured } from './analyze';
 import { speakLines } from '../voice/speak';
+import { bedSourceForProject } from '../voice/bed';
 import { wordCount } from '../voice/lines';
 import { enqueueExport } from '../queue/editorOps';
 import { currentPriceSheet } from '../domain/priceSheet';
@@ -256,7 +257,7 @@ export async function createVariants(runId: string, inputs: VariantInput[], crea
     if (line && source.voiceLines?.length && source.voiceLinesVoiceId) {
       const at = source.voiceLines.findIndex((l) => l.text.trim());
       const lines = source.voiceLines.map((l, i) => ({ start: l.start, end: l.end, ref: l.ref, text: i === at ? line : l.text }));
-      const { audioUrl, placed, words } = await speakLines({ lines, voiceId: source.voiceLinesVoiceId, seconds: source.audioSeconds ?? Math.max(...lines.map((l) => l.end)) });
+      const { audioUrl, placed, words } = await speakLines({ lines, voiceId: source.voiceLinesVoiceId, seconds: source.audioSeconds ?? Math.max(...lines.map((l) => l.end)), bed: social ? await bedSourceForProject(social) : null });
       await db
         .update(runs)
         .set({ audioUrl, voiceLines: placed, ...(source.words?.length ? { words } : {}), script: placed.map((l) => l.text).filter(Boolean).join(' '), updatedAt: new Date() })

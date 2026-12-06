@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { eq } from 'drizzle-orm';
 import { db } from '@/lib/db';
-import { runs } from '@/lib/db/schema';
+import { runs, socialProjects } from '@/lib/db/schema';
+import { bedSourceForProject } from '@/lib/voice/bed';
 import { notFound, runInBrand } from '@/lib/api/guard';
 import { getVoice } from '@/lib/domain/voices';
 import { transcribeRunSound } from '@/lib/providers/transcribe';
@@ -27,7 +28,10 @@ async function postHandler(req: Request, ctx: { params: Promise<{ id: string }> 
   );
   const lines = run.voiceLines.map((l, i) => ({ start: l.start, end: l.end, ref: l.ref, text: edits.has(i) ? edits.get(i)! : l.text }));
   try {
-    const { audioUrl, placed, words } = await speakLines({ lines, voiceId, seconds: run.audioSeconds ?? Math.max(...lines.map((l) => l.end)) });
+    // The reference's music stays under the new read, as when the clone was made.
+    const [social] = await db.select().from(socialProjects).where(eq(socialProjects.runId, id));
+    const bed = social ? await bedSourceForProject(social) : null;
+    const { audioUrl, placed, words } = await speakLines({ lines, voiceId, seconds: run.audioSeconds ?? Math.max(...lines.map((l) => l.end)), bed });
     await db.update(runs).set({
         audioUrl,
         voiceLines: placed,

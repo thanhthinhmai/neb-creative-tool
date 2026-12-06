@@ -1,5 +1,6 @@
 import {
   CAP_HEIGHT_PER_EM,
+  captionChunks,
   displayText,
   overlayPlacement,
   type CaptionStyle,
@@ -115,7 +116,10 @@ export function buildAss(args: {
   // outline. Getting this wrong is what makes captions look washed out.
   const boxed = style.treatment.endsWith('-box') || style.treatment === 'soft-rounded';
   const borderStyle = boxed ? 3 : 1;
-  const outline = boxed ? 4 : Math.max(2, Math.round(width / 180));
+  // soft-shadow: regular weight, a faint dark edge and a soft shadow — no hard outline.
+  const soft = style.treatment === 'soft-shadow';
+  const outline = boxed ? 4 : soft ? Math.max(1, Math.round(width / 900)) : Math.max(2, Math.round(width / 180));
+  const shadow = soft ? Math.max(1, Math.round(width / 400)) : 0;
 
   const fontSize = Math.round(height / 20);
   const marginV = Math.round(height * 0.16);
@@ -123,8 +127,10 @@ export function buildAss(args: {
   const primary = assColour(style.fill, style.opacity);
   const outlineColour = boxed
     ? assColour(isTransparent(style.background) ? '#000000' : style.background, style.opacity)
-    : assColour(isTransparent(style.outline) ? '#000000' : style.outline, style.opacity);
-  const back = assColour(isTransparent(style.background) ? '#000000' : style.background, boxed ? style.opacity : 0.5);
+    : soft
+      ? assColour('#000000', 0.45 * style.opacity)
+      : assColour(isTransparent(style.outline) ? '#000000' : style.outline, style.opacity);
+  const back = assColour(isTransparent(style.background) ? '#000000' : style.background, boxed ? style.opacity : soft ? 0.4 * style.opacity : 0.5);
 
   const header = [
     '[Script Info]',
@@ -139,7 +145,7 @@ export function buildAss(args: {
       ' Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline,' +
       ' Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
     `Style: Cap,${style.font},${fontSize},${primary},${primary},${outlineColour},${back},` +
-      `-1,0,0,0,100,100,0,0,${borderStyle},${outline},0,2,60,60,${marginV},1`,
+      `${soft ? 0 : -1},0,0,0,100,100,0,0,${borderStyle},${outline},${shadow},2,60,60,${marginV},1`,
     // Per-shot text: the caption look, larger, lower third (alignment 2).
     `Style: Overlay,${style.font},${Math.round(fontSize * 1.25)},${primary},${primary},${outlineColour},${back},` +
       `-1,0,0,0,100,100,0,0,${borderStyle},${outline},0,2,80,80,${Math.round(height * 0.24)},1`,
@@ -166,34 +172,58 @@ export function buildAss(args: {
   const pop = style.animation === 'word-pop';
   const fade = style.animation === 'fade';
   const slide = style.animation === 'slide-up';
+  // Entrance length: the reference's own when measured (style.inMs), else the classic 120 / 80 / 140 ms.
+  const inMs = (fallback: number) => (typeof style.inMs === 'number' ? Math.max(0, Math.round(style.inMs)) : fallback);
 
-  const events = words
-    .map((w) => {
-      let text = applyCase(w.word, style.case);
-      if (args.stripPunctuation !== false) text = text.replace(/[.,!?;:]+$/, '');
-      text = escapeText(text).trim();
-      if (!text) return null;
+  // Placed where the reference's captions sat (style.y, centre; style.height, capital height), else bottom centre.
+  const placed = typeof style.y === 'number';
+  const ax = cx;
+  const ay = placed ? Math.round(style.y! * height) : cy;
+  const at = placed ? `\\an5\\pos(${ax},${ay})` : '';
+  // Several words at once wrap (\q0) rather than run off the frame (the script's WrapStyle 2 suits one word).
+  const wrap = ((style.wordsPerCaption ?? 1) > 1 ? '\\q0' : '') + (soft ? '\\blur2' : '');
+  const fsTag = typeof style.height === 'number' ? `\\fs${Math.round((style.height * height) / CAP_HEIGHT_PER_EM)}` : '';
+  const clean = (word: string) => {
+    let text = applyCase(word, style.case);
+    if (args.stripPunctuation !== false) text = text.replace(/[.,!?;:]+$/, '');
+    return escapeText(text).trim();
+  };
 
+  const events = captionChunks(words, style)
+    .map((c) => {
+      const shown = c.words.map(clean).filter(Boolean);
+      if (!shown.length) return null;
       // Guard against zero- or negative-length events, which libass drops
       // silently — a word that never appears is worse than a slightly long one.
-      const start = w.start;
-      const end = Math.max(w.end, w.start + 0.06);
+      const start = c.start;
+      const end = Math.max(c.end, c.start + 0.06);
 
+      // Building up word by word: the earlier words sit still, only the new one enters.
+      const building = style.build && shown.length > 1;
       let tags = '';
       if (pop) {
-        // Overshoot then settle, inside the first 120ms of the word.
-        tags = '{\\fscx112\\fscy112\\t(0,120,\\fscx100\\fscy100)}';
+        // Overshoot then settle, inside the entrance.
+        const t = `\\fscx112\\fscy112\\t(0,${inMs(120)},\\fscx100\\fscy100)`;
+        if (building) {
+          const head = shown.slice(0, -1).join(' ');
+          return `Dialogue: 0,${timecode(start)},${timecode(end)},Cap,,0,0,0,,{${wrap}${at}${fsTag}}${head} {${t}}${shown[shown.length - 1]}`;
+        }
+        tags = t;
       } else if (fade) {
-        tags = '{\\fad(80,80)}';
-      } else if (slide) {
+        const ms = inMs(80);
+        if (building) {
+          const head = shown.slice(0, -1).join(' ');
+          return `Dialogue: 0,${timecode(start)},${timecode(end)},Cap,,0,0,0,,{${wrap}${at}${fsTag}}${head} {\\alpha&HFF&\\t(0,${ms},\\alpha&H00&)}${shown[shown.length - 1]}`;
+        }
+        tags = `\\fad(${ms},80)`;
+      } else if (slide && !building) {
         // \move takes ABSOLUTE coordinates of the anchor point, not an offset.
         // It used to be \move(0,20,0,0,…), which put every word's bottom-centre
         // at the top-left corner of the frame — off screen in the export while
         // the canvas preview looked fine.
-        tags = `{\\move(${cx},${cy + 20},${cx},${cy},0,140)}`;
+        return `Dialogue: 0,${timecode(start)},${timecode(end)},Cap,,0,0,0,,{${wrap}${placed ? '\\an5' : ''}${fsTag}\\move(${ax},${ay + 20},${ax},${ay},0,${inMs(140)})}${shown.join(' ')}`;
       }
-
-      return `Dialogue: 0,${timecode(start)},${timecode(end)},Cap,,0,0,0,,${tags}${text}`;
+      return `Dialogue: 0,${timecode(start)},${timecode(end)},Cap,,0,0,0,,{${wrap}${at}${fsTag}${tags}}${shown.join(' ')}`;
     })
     .filter(Boolean);
 

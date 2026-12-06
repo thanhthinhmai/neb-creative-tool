@@ -4,10 +4,11 @@ import { isSong } from '@/lib/voice/lines';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { VOICES } from '@/lib/domain/voices';
+import { NO_VOICE, VOICES, isNoVoice } from '@/lib/domain/voices';
 import { STYLES, anchorName } from '@/lib/domain/styles';
 import { AD_KIND_OPTIONS, type AdKindId } from '../voice/AdKind';
 import { VoiceGrid } from '../voice/VoiceGrid';
+import { FindByViews } from './FindByViews';
 import { VoiceLinesEditor, type EditableLine } from '../voice/VoiceLinesEditor';
 import { ModelPicker, useModelOptions } from '../ModelPicker';
 import { useDocPrefill } from '@/components/flo/useDocPrefill';
@@ -46,6 +47,7 @@ const STEPS = [
   { id: 5, label: 'Look & create' },
 ] as const;
 
+/** voice: the kind's voice once one is wanted ("New words + AI voice", a voice card); the creator starts on None. text: with a voice — captions need one. */
 const KIND_DEFAULTS: Record<AdKindId, { voice: string; text: TextMode; length: string }> = {
   social: { voice: 'ugc-brielle', text: 'onscreen', length: '10–30s' },
   ugc: { voice: 'ugc-brielle', text: 'captions', length: '15–45s' },
@@ -141,8 +143,9 @@ export function CreateWizard() {
   // Does the chosen template suit this product (a warning only; checked when leaving the product step).
   const [fit, setFit] = useState<{ fit: 'good' | 'stretch' | 'poor'; note: string } | null>(null);
   // Choices kept locally until there is a project (the template path never has one before create).
-  const [voiceId, setVoiceId] = useState<string>(KIND_DEFAULTS.ugc.voice);
-  const [textMode, setTextMode] = useState<TextMode>('captions');
+  // Voice "None" by default: no AI voice until one is picked.
+  const [voiceId, setVoiceId] = useState<string>(NO_VOICE);
+  const [textMode, setTextMode] = useState<TextMode>('onscreen');
   const [imageModel, setImageModel] = useState('default');
   const [videoModel, setVideoModel] = useState('default');
 
@@ -210,9 +213,12 @@ export function CreateWizard() {
 
   function pickKind(k: AdKindId) {
     setKind(k);
-    setVoiceId(KIND_DEFAULTS[k].voice);
-    setTextMode(KIND_DEFAULTS[k].text);
-    if (project && !project.runId) void patch({ adKind: k, voiceId: KIND_DEFAULTS[k].voice, textMode: KIND_DEFAULTS[k].text });
+    // None stays None; a picked voice becomes the new kind's voice. Captions only follow a voice.
+    const v = isNoVoice(project?.voiceId ?? voiceId) ? NO_VOICE : KIND_DEFAULTS[k].voice;
+    const t: TextMode = isNoVoice(v) && KIND_DEFAULTS[k].text === 'captions' ? 'onscreen' : KIND_DEFAULTS[k].text;
+    setVoiceId(v);
+    setTextMode(t);
+    if (project && !project.runId) void patch({ adKind: k, voiceId: v, textMode: t });
   }
   // "Remake for another product" from the library (?remake=<video id>).
   useRemakePrefill({ pickKind, setAspect, setLink, setVideoFile, setVoiceId, setTextMode, setTalent, setStep });
@@ -230,6 +236,7 @@ export function CreateWizard() {
     form.append('talent', talent);
     form.append('aspectRatio', aspect);
     form.append('adKind', kind);
+    form.append('voiceId', voiceId);
     form.append('textMode', textMode);
     const res = await fetch('/api/social', { method: 'POST', body: form }).catch(() => null);
     const j = res ? await res.json().catch(() => ({})) : {};
@@ -568,8 +575,9 @@ export function CreateWizard() {
                       </p>
                     )}
                     {!videoFile && !link.trim() && <p className="mt-2 text-[13.5px] text-ink-3">Paste a link or upload a file to go on.</p>}
+                    {!videoFile && <FindByViews onPick={(url) => setLink(url)} />}
                     {/* Many references at once: a file, one row per video (lib/social/batch.ts startImport). */}
-                    <Link href="/create/import" className="mt-2 inline-flex items-center gap-1 text-[14px] font-medium text-accent hover:underline">
+                    <Link href="/create/import" className="mt-2 flex w-fit items-center gap-1 text-[14px] font-medium text-accent hover:underline">
                       Many videos at once — import a CSV or Excel file →
                     </Link>
                   </Block>
@@ -825,7 +833,14 @@ export function CreateWizard() {
                       <Block title="Sound">
                         <Segmented
                           value={project.audioSource}
-                          onChange={(v) => void patch({ audioSource: v, ...(v !== 'voice' && effText === 'captions' ? { textMode: 'onscreen' } : {}) })}
+                          onChange={(v) =>
+                            void patch({
+                              audioSource: v,
+                              ...(v !== 'voice' && effText === 'captions' ? { textMode: 'onscreen' } : {}),
+                              // An AI voice wanted while the voice is None: the kind's voice (changeable below).
+                              ...(v === 'voice' && isNoVoice(effVoice) ? { voiceId: KIND_DEFAULTS[kind].voice } : {}),
+                            })
+                          }
                           options={['voice', 'reference', 'music', 'none']}
                           disabled={{ voice: !project.voiceLines, music: !project.musicUrl }}
                           labels={{ voice: 'New words + AI voice', reference: "Reference's sound", music: 'My music', none: 'Silent' }}
@@ -876,13 +891,31 @@ export function CreateWizard() {
                         onChange={setProject}
                       />
                     )}
-                    {(!project || project.audioSource === 'voice') && (
-                      <Block title="Voice" hint={kind === 'vsl' ? 'Narrators first for a VSL.' : 'Creator voices first for Social and UGC.'}>
+                    {(!project || project.audioSource === 'voice' || Boolean(project.voiceLines)) && (
+                      <Block
+                        title="Voice"
+                        hint={`None: no AI voice reads the lines. ${kind === 'vsl' ? 'Narrators first for a VSL.' : 'Creator voices first for Social and UGC.'}`}
+                      >
                         <VoiceGrid
                           value={effVoice}
                           disabled={locked}
+                          allowNone
                           creatorsFirst={kind !== 'vsl'}
-                          onChange={(id) => (project ? void patch({ voiceId: id }) : setVoiceId(id))}
+                          onChange={(id) => {
+                            if (!project) {
+                              setVoiceId(id);
+                              if (isNoVoice(id) && textMode === 'captions') setTextMode('onscreen');
+                              return;
+                            }
+                            // None: nothing is read (silent, or your music); a voice: our lines are read by it.
+                            const none = isNoVoice(id);
+                            void patch({
+                              voiceId: id,
+                              ...(none && project.audioSource === 'voice' ? { audioSource: project.musicUrl ? 'music' : 'none' } : {}),
+                              ...(none && effText === 'captions' ? { textMode: 'onscreen' } : {}),
+                              ...(!none && project.voiceLines && project.audioSource !== 'voice' ? { audioSource: 'voice' } : {}),
+                            });
+                          }}
                         />
                       </Block>
                     )}
@@ -934,11 +967,12 @@ export function CreateWizard() {
                         onChange={(v) => (project ? void patch({ textMode: v }) : setTextMode(v as TextMode))}
                         options={['onscreen', 'captions', 'none']}
                         labels={{ onscreen: "The reference's on-screen text", captions: 'Captions following the voice', none: 'None' }}
-                        disabled={{ captions: Boolean(project && project.audioSource !== 'voice') }}
+                        disabled={{ captions: isNoVoice(effVoice) || Boolean(project && project.audioSource !== 'voice') }}
                       />
-                      {project && project.audioSource !== 'voice' && (
+                      {(isNoVoice(effVoice) || (project && project.audioSource !== 'voice')) && (
                         <p className="mt-2 text-[13.5px] text-ink-3">
-                          Captions follow the AI voice word by word — pick &quot;New words + AI voice&quot; to have them.
+                          Captions follow the AI voice word by word —{' '}
+                          {isNoVoice(effVoice) ? 'pick a voice above to have them.' : <>pick &quot;New words + AI voice&quot; to have them.</>}
                         </p>
                       )}
                     </Block>
@@ -1101,7 +1135,9 @@ export function CreateWizard() {
                   !project && source === 'reference'
                     ? 'Set after the analysis'
                     : (!project || project.audioSource === 'voice'
-                    ? `New words · ${voice?.name ?? ''}`
+                    ? isNoVoice(effVoice)
+                      ? 'No voice'
+                      : `New words · ${voice?.name ?? ''}`
                     : project.audioSource === 'reference'
                       ? "Reference's"
                       : project.audioSource === 'music'

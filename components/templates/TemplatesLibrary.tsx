@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { CreatorStyle, withStyleBlock } from './CreatorStyle';
 import {
   Badge,
   Button,
@@ -437,6 +438,7 @@ function EditTemplate(props: { kind: Tab; item: VideoTemplate | ImageTemplate; o
             <Textarea rows={4} value={qcNotes} onChange={(e) => setQcNotes(e.target.value)} />
           </Field>
         )}
+        {props.kind === 'video' && <CreatorStyle onNotes={(block) => setQcNotes((n) => withStyleBlock(n, block))} />}
         {error && <Notice tone="danger">{error}</Notice>}
       </div>
     </Modal>
