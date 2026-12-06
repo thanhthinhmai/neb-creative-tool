@@ -6,6 +6,7 @@ import { currentBrand } from '@/lib/db/brand';
 import { socialProjects } from '@/lib/db/schema';
 import { save } from '@/lib/storage';
 import { getStyle } from '@/lib/domain/styles';
+import { getVoice, isNoVoice } from '@/lib/domain/voices';
 import { track } from '@/lib/social/background';
 import { analyzeProject, saveProductPhoto } from '@/lib/social/project';
 import { validateVideoLink } from '@/lib/social/download';
@@ -60,6 +61,9 @@ async function postHandler(req: Request) {
   const productFacts = String(form.get('productFacts') ?? '').trim() || null;
   const talent = String(form.get('talent') ?? '').trim() || null;
   const textMode = String(form.get('textMode') ?? '');
+  // The voice picked before the analysis ("none" = no AI voice, the default); left out = the kind's voice once our lines exist.
+  const voiceChoice = String(form.get('voiceId') ?? '').trim();
+  const voiceId = getVoice(voiceChoice) || isNoVoice(voiceChoice) ? voiceChoice : null;
 
   // A link (downloaded in the background) or an uploaded file — one of the two.
   const hasFile = video instanceof File && video.size > 0;
@@ -114,6 +118,7 @@ async function postHandler(req: Request) {
       adKind: AD_KINDS.includes(adKind as AdKind) ? (adKind as AdKind) : 'social',
       productFacts,
       talent,
+      voiceId,
       // A UGC or VSL reads captions following the voice; a Social clone keeps the reference's on-screen text.
       textMode: ['onscreen', 'captions', 'none'].includes(textMode) ? (textMode as 'onscreen' | 'captions' | 'none') : adKind === 'social' ? 'onscreen' : 'captions',
       referenceVideoUrl: videoUrl,

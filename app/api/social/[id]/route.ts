@@ -7,7 +7,7 @@ import { ShotSpec } from '@/lib/social/schema';
 import { startEndFrames, type StoredPlan } from '@/lib/social/build';
 import { socialPipeline } from '@/lib/social/pipeline';
 import { currentPriceSheet } from '@/lib/domain/priceSheet';
-import { getVoice } from '@/lib/domain/voices';
+import { getVoice, isNoVoice } from '@/lib/domain/voices';
 import { AD_KINDS } from '@/lib/voice/adapt';
 import { getSetting } from '@/lib/settings/general';
 import { recoverInterrupted, stillPreparing } from '@/lib/social/background';
@@ -67,7 +67,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     if (typeof body?.[k] === 'string') patch[k] = body[k].trim().slice(0, 6000) || null;
   }
   if (typeof body?.voiceId === 'string') {
-    if (!getVoice(body.voiceId)) return NextResponse.json({ error: 'unknown voice' }, { status: 400 });
+    if (!getVoice(body.voiceId) && !isNoVoice(body.voiceId)) return NextResponse.json({ error: 'unknown voice' }, { status: 400 });
     patch.voiceId = body.voiceId;
   }
   // Our spoken lines, edited: [{ index, text }] against the stored lines.

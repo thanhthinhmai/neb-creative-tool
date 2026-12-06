@@ -116,12 +116,14 @@ function OptionCard({ m }: { m: ModelOption }) {
  * The same choice as a dropdown: the chosen model shown as its card, the
  * others in a panel under it, drawn as in the list. Only the environment's
  * default and the plans connected on Accounts are offered — models behind an
- * API key are left out of this picker.
+ * API key are left out of this picker, except the video keys added for it
+ * (Gemini API · Veo, Google Flow API) once a key is there.
  */
+const KEY_MODELS_SHOWN = /^(gemini|flowapi):/;
 function ModelDropdown(props: { title: string; name: string; options: ModelOption[]; value: string; onChange: (id: string) => void }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
-  const options = props.options.filter((m) => m.source !== 'api');
+  const options = props.options.filter((m) => m.source !== 'api' || (m.available && KEY_MODELS_SHOWN.test(m.id)));
   const chosen = options.find((m) => m.id === props.value) ?? options[0];
 
   // Closes on a click outside it, or on Escape.

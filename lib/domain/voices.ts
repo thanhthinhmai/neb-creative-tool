@@ -142,6 +142,10 @@ export function isVoiceWired(v: Voice): boolean {
   return !v.providerVoiceId.startsWith('TODO_');
 }
 
+/** "None": no AI voice reads our lines (the creator's default). Stored as the project's voiceId. */
+export const NO_VOICE = 'none';
+export const isNoVoice = (id: string | null | undefined): boolean => id === NO_VOICE;
+
 const VOICE_BY_ID = new Map(VOICES.map((v) => [v.id, v]));
 export function getVoice(id: string): Voice | undefined {
   return VOICE_BY_ID.get(id);

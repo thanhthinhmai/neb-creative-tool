@@ -5,25 +5,33 @@ import { readSettings, writeSettings } from './pacing';
  * Read on every use, so the app and the worker pick a change up without a restart.
  *
  *   flowSlots   clips at once on ONE Flow account, by Flow's own calls (lib/browser/flow.ts).
- *               Up to 5 (the owner's limit, 2026-11-17); 2 by default.
+ *               2 by default; any number the owner types (no cap since 2026-12-05 — above 5 Google may flag it).
  *   runVideos   clips a run starts at once in its first pass (lib/queue/orchestrator.ts);
  *               each vendor still holds its own limit (flowSlots, one window for ChatGPT/Grok).
  *   workerJobs  jobs the worker runs at once — remakes from the auto-fix, the QC agent and the
  *               editor (scripts/worker.ts); two jobs of one shot never run together.
+ *   apiClips    clips at once on ONE API service (Grok, Gemini, Google Flow API, fal), all its keys
+ *               together (lib/providers/apiSlots.ts). API keys are not paced otherwise.
+ *
+ * No real cap (MAX_AT_ONCE): the owner types any number; `safe` is where the page warns.
  *
  * The value set on the page wins; else the environment (FLOW_SLOTS, VIDEO_CONCURRENCY,
  * WORKER_JOBS in .env.local); else the default.
  */
 
-export type AtOnceKey = 'flowSlots' | 'runVideos' | 'workerJobs';
+export type AtOnceKey = 'flowSlots' | 'runVideos' | 'workerJobs' | 'apiClips';
 
-export const AT_ONCE: Record<AtOnceKey, { env: string; fallback: number; min: number; max: number; label: string; about: string }> = {
+/** Any number up to this: a guard against a typo, not a limit. */
+export const MAX_AT_ONCE = 999;
+
+export const AT_ONCE: Record<AtOnceKey, { env: string; fallback: number; min: number; max: number; safe: number; label: string; about: string }> = {
   flowSlots: {
     env: 'FLOW_SLOTS',
     // 2 by default (the owner's call, 2026-11-18): raise it on the page once an account has run clean.
     fallback: 2,
     min: 1,
-    max: 5,
+    max: MAX_AT_ONCE,
+    safe: 5,
     label: 'Clips at once per Flow account',
     about: 'How many clips one Google Flow account makes at the same time. More finishes sooner; Google may flag a busy account.',
   },
@@ -31,7 +39,8 @@ export const AT_ONCE: Record<AtOnceKey, { env: string; fallback: number; min: nu
     env: 'VIDEO_CONCURRENCY',
     fallback: 6,
     min: 1,
-    max: 12,
+    max: MAX_AT_ONCE,
+    safe: 12,
     label: 'Clips a run starts at once',
     about: 'When a video is first made, how many of its clips are sent at the same time (each account still keeps its own limit).',
   },
@@ -39,9 +48,19 @@ export const AT_ONCE: Record<AtOnceKey, { env: string; fallback: number; min: nu
     env: 'WORKER_JOBS',
     fallback: 4,
     min: 1,
-    max: 8,
+    max: MAX_AT_ONCE,
+    safe: 8,
     label: 'Remakes at once',
     about: 'How many remakes (auto-fix, QC agent, Regenerate) the worker runs at the same time. Two remakes of one shot never run together.',
+  },
+  apiClips: {
+    env: 'API_CLIPS',
+    fallback: 8,
+    min: 1,
+    max: MAX_AT_ONCE,
+    safe: 20,
+    label: 'Clips at once per API service',
+    about: 'How many clips one API service (Grok, Gemini, Google Flow API, fal) makes at the same time, all its keys together. A rate-limited call waits and is sent again.',
   },
 };
 

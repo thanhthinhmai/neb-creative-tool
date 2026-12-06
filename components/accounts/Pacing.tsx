@@ -48,6 +48,8 @@ interface AtOnceRow {
   env: string;
   min: number;
   max: number;
+  /** Above it the page warns (no cap: any number can be saved). */
+  safe?: number;
   fallback: number;
   value: number;
   source: 'here' | 'env' | 'default';
@@ -376,6 +378,9 @@ function AtOnceEditor({ row }: { row: AtOnceRow }) {
       <Td className="min-w-[200px] py-2.5">
         <div className="font-medium text-ink">{row.label}</div>
         <div className="text-[13px] text-ink-3">{row.about}</div>
+        {row.safe !== undefined && v > row.safe && (
+          <div className="mt-1 text-[13px] text-warn">Above {row.safe}: more refusals, rate limits or flagged accounts are likely.</div>
+        )}
       </Td>
       <Td numeric>
         <Input
@@ -390,7 +395,7 @@ function AtOnceEditor({ row }: { row: AtOnceRow }) {
         />
       </Td>
       <Td className="text-[13px] text-ink-3 whitespace-nowrap">
-        {row.min}–{row.max} · {from}
+        {row.safe !== undefined ? `any · safe ≤ ${row.safe}` : `${row.min}–${row.max}`} · {from}
       </Td>
       <Td className="text-right">
         <span className="inline-flex items-center justify-end gap-1.5">
@@ -415,7 +420,7 @@ export function AtOnceSection() {
     <Card>
       <CardHeader
         title="At the same time"
-        description="How many clips and remakes run together. The account limits below still apply: a Flow account never takes more clips than its own number, and waits its seconds between jobs."
+        description="How many clips and remakes run together: type any number. The account limits below still apply: a Flow account never takes more clips than its own number, and waits its seconds between jobs; an API service never more than its own."
       />
       {!loaded ? (
         <p className="text-body text-ink-3">Reading…</p>
@@ -427,7 +432,7 @@ export function AtOnceSection() {
             <tr>
               <Th>Setting</Th>
               <Th numeric>At once</Th>
-              <Th>Range · where it comes from</Th>
+              <Th>Suggested · where it comes from</Th>
               <Th className="relative">
                 <span className="sr-only">Save</span>
               </Th>

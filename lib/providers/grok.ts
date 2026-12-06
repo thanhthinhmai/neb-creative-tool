@@ -1,6 +1,7 @@
 import { readAsDataUri } from '../storage';
 import { activeSignal, Cancelled, requestSignal, throwIfCancelled } from './cancel';
 import type { VideoProvider, VideoRequest, VideoResult } from './index';
+import { withApiSlot } from './apiSlots';
 import { allKeys, apiKey, defaultGrokBase, defaultOpenAiBase, keyBaseUrl, keyedFetch } from '../keys';
 
 /**
@@ -122,7 +123,8 @@ export class GrokVideoProvider implements VideoProvider {
   async generate(req: VideoRequest): Promise<VideoResult> {
     throwIfCancelled();
     try {
-      return await this.make(req);
+      // Settings › Pacing › Clips at once per API service.
+      return await withApiSlot('grok', () => this.make(req));
     } catch (err) {
       // An aborted request is the user's stop, not a vendor failure.
       if (activeSignal()?.aborted) throw new Cancelled();

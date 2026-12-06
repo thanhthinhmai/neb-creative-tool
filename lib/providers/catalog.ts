@@ -4,6 +4,8 @@ import { FLOW_IMAGE_MODEL, FLOW_VIDEO_MODEL } from '../browser/flow';
 import { GROK_BROWSER_RESOLUTION } from '../browser/grok';
 import { FAL_IMAGE_EDIT_MODEL, FAL_VIDEO_MODEL } from './fal';
 import { GROK_VIDEO_MODEL, grokVideoConfigured } from './grok';
+import { FLOW_API_VIDEO_MODELS, flowApiConfigured } from './flowKey';
+import { GEMINI_VEO_MODELS, geminiConfigured } from './gemini';
 import { OPENAI_IMAGE_MODEL, openaiImageConfigured } from './openai';
 import { apiKey } from '../keys';
 import { getSetting } from '../settings/general';
@@ -106,6 +108,8 @@ function defaultVideo(): { label: string; detail: string } {
   const env = envVideo();
   if (env === 'flow') return { label: `${FLOW_VIDEO_MODEL} (Google Flow)`, detail: 'VIDEO_PROVIDER=flow · your Google AI plan' };
   if (env === 'grok') return { label: `Grok · ${GROK_VIDEO_MODEL}`, detail: 'VIDEO_PROVIDER=grok' };
+  if (env === 'gemini') return { label: `Gemini API · ${GEMINI_VEO_MODELS[0]}`, detail: 'VIDEO_PROVIDER=gemini · Veo by key' };
+  if (env === 'flowapi') return { label: `Google Flow API · ${FLOW_API_VIDEO_MODELS[0]}`, detail: 'VIDEO_PROVIDER=flowapi · a Flow API service, by key' };
   if (env === 'grokweb') return { label: 'Grok · browser', detail: 'VIDEO_PROVIDER=grokweb · your Grok plan' };
   if (env === 'fal') return { label: `fal · ${FAL_VIDEO_MODEL}`, detail: 'VIDEO_PROVIDER=fal' };
   return { label: 'Mock clips', detail: `VIDEO_PROVIDER=${env} · placeholders, no vendor` };
@@ -173,6 +177,22 @@ export async function videoModelOptions(): Promise<ModelOption[]> {
       available: grokweb.available,
       hint: grokweb.hint,
     },
+    ...GEMINI_VEO_MODELS.map((m) => ({
+      id: `gemini:${m}`,
+      label: `Gemini API · ${m}`,
+      detail: 'Veo by your Gemini API key · start + end frame · 4/6/8s clips · billed per second by Google',
+      source: 'api' as const,
+      available: geminiConfigured(),
+      hint: 'Not configured — add a key under Accounts › API keys › Gemini API (Veo)',
+    })),
+    ...FLOW_API_VIDEO_MODELS.map((m) => ({
+      id: `flowapi:${m}`,
+      label: `Google Flow API · ${m}`,
+      detail: 'a Flow API service, by key · start + end frame · billed by that service',
+      source: 'api' as const,
+      available: flowApiConfigured(),
+      hint: 'Not configured — add a key under Accounts › API keys › Google Flow API',
+    })),
     {
       id: 'grok',
       label: `Grok · ${GROK_VIDEO_MODEL}`,

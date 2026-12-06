@@ -1,4 +1,5 @@
 import { retryRateLimited } from './retry';
+import { withApiSlot } from './apiSlots';
 import { activeSignal, Cancelled, throwIfCancelled } from './cancel';
 import type { ImageProvider, ImageRequest, ImageResult, VideoProvider, VideoRequest, VideoResult } from './index';
 import { readAsDataUri } from '../storage';
@@ -284,6 +285,11 @@ export class FalVideoProvider implements VideoProvider {
   readonly supportedLengths = [4, 5, 8] as const;
 
   async generate(req: VideoRequest): Promise<VideoResult> {
+    // Settings › Pacing › Clips at once per API service.
+    return withApiSlot('fal', () => this.make(req));
+  }
+
+  private async make(req: VideoRequest): Promise<VideoResult> {
     const duration = Math.min(VIDEO_MAX_S, Math.max(VIDEO_MIN_S, Math.round(req.lengthS)));
 
     const input: Record<string, unknown> = {

@@ -22,7 +22,7 @@ import { AT_ONCE, AT_ONCE_KEYS, atOnceSource, saveAtOnce, type AtOnceKey } from 
  *   GET    { kinds: [{ kind, name, pace, defaults, warmup, warmupDefault, priority }],
  *            usage: { accountId: { hour, day, nextAt, warmup: {day, factor} | null, limits } } }
  *   POST   { kind, gapS?, perHour?, perDay?, warmup? }   save a kind's pace (0 = no limit) and/or warm-up on/off
- *   POST   { atOnce: { flowSlots?, runVideos?, workerJobs? } }   jobs at the same time (null = back to .env.local)
+ *   POST   { atOnce: { flowSlots?, runVideos?, workerJobs?, apiClips? } }   jobs at the same time (null = back to .env.local)
  *   PATCH  { kind, mode?, order? }                      the order accounts are tried: 'auto' | 'manual', and the
  *                                                        whole manual order (account ids) — always all of it
  */

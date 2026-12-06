@@ -1,13 +1,14 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { VOICES, isVoiceWired } from '@/lib/domain/voices';
+import { NO_VOICE, VOICES, isVoiceWired } from '@/lib/domain/voices';
 
 /**
  * The voice cards of the VSL wizard, each with its sample: creator voices
  * (ugc-*) first for Social and UGC, narrators first for a VSL.
+ * With allowNone, a "None" card comes first (no AI voice reads the lines).
  */
-export function VoiceGrid(props: { value: string | null; onChange: (id: string) => void; creatorsFirst: boolean; disabled?: boolean }) {
+export function VoiceGrid(props: { value: string | null; onChange: (id: string) => void; creatorsFirst: boolean; disabled?: boolean; allowNone?: boolean }) {
   const audio = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState<string | null>(null);
   const wired = VOICES.filter(isVoiceWired);
@@ -34,6 +35,19 @@ export function VoiceGrid(props: { value: string | null; onChange: (id: string) 
     <>
       <audio ref={audio} onEnded={() => setPlaying(null)} className="hidden" />
       <div className="grid max-h-[268px] grid-cols-3 gap-2 overflow-y-auto pr-1 sm:grid-cols-5">
+        {props.allowNone && (
+          <div
+            onClick={() => !props.disabled && props.onChange(NO_VOICE)}
+            title="No AI voice"
+            className={`min-w-0 cursor-pointer rounded-control border px-2 py-2.5 text-center transition ${
+              props.value === NO_VOICE ? 'border-accent bg-accent-soft/40 ring-2 ring-focus' : 'border-line hover:border-line-strong'
+            } ${props.disabled ? 'cursor-not-allowed opacity-60' : ''}`}
+          >
+            <span className="mx-auto mb-1 grid size-7 place-items-center rounded-full bg-subtle text-[13px] text-ink-2">∅</span>
+            <span className="block truncate text-[13px] font-medium text-ink">None</span>
+            <span className="block truncate text-[12px] text-ink-3">no AI voice</span>
+          </div>
+        )}
         {list.map((v) => (
           <div
             key={v.id}

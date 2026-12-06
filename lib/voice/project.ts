@@ -6,6 +6,7 @@ import type { DetectedShot } from '../social/video';
 import { adaptVoiceLines, type AdKind } from './adapt';
 import { hasSpeech, isSong, linesFromWords } from './lines';
 import { defaultVoiceFor } from './speak';
+import { isNoVoice } from '../domain/voices';
 
 /**
  * The voice of a project made from a reference video: what the reference
@@ -45,7 +46,9 @@ export async function rewriteVoice(id: string): Promise<void> {
       voiceLines: lines,
       // The reference's own voice names its own product: once our lines exist
       // they are what the clone says, unless the user already chose a sound.
-      ...(p.voiceLines == null && p.audioSource === 'reference' ? { audioSource: 'voice' as const } : {}),
+      // Voice "None": the lines are kept (a voice can be picked later) but nothing reads them, and
+      // the reference's own voice (naming its product) is not kept either: silent, or the user's music.
+      ...(p.voiceLines == null && p.audioSource === 'reference' ? { audioSource: isNoVoice(p.voiceId) ? ('none' as const) : ('voice' as const) } : {}),
       voiceId: p.voiceId ?? defaultVoiceFor(p.adKind),
       updatedAt: new Date(),
     })

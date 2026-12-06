@@ -1073,7 +1073,7 @@
       },
       "post": {
         "summary": "Save a kind's pace and/or warm-up, or the jobs at the same time",
-        "description": "Pacing is per kind of account (browser:flow, browser:chatgpt, browser:grok, codex, claude; API keys are never paced): least seconds between two jobs and most jobs per hour and per day, 0 = no limit. Warm-up slows a new account: day 1 at 30% of the caps, day 2 at 50%, day 3 at 70% (gap doubled), full pace from day 4. Kept in account-settings.json (the stores folder next to the browser profiles). When any of gapS, perHour, perDay is present the pace is saved: present values are rounded, non-positive or non-numeric ones become 0 (no limit), missing ones keep their current value. warmup is saved only when it is a boolean. Answers the same state as GET. Owner only. Or, with atOnce instead of kind: how many jobs run at the same time — flowSlots (clips at once on one Flow account, 1–5), runVideos (clips a run starts at once in its first pass, 1–12), workerJobs (remakes the worker runs at once, 1–8); values are rounded and clamped to their range, null goes back to .env.local (FLOW_SLOTS, VIDEO_CONCURRENCY, WORKER_JOBS) or the default (2, 6, 4). Read on every use: the worker applies a change from its next job.",
+        "description": "Pacing is per kind of account (browser:flow, browser:chatgpt, browser:grok, codex, claude; API keys are never paced): least seconds between two jobs and most jobs per hour and per day, 0 = no limit. Warm-up slows a new account: day 1 at 30% of the caps, day 2 at 50%, day 3 at 70% (gap doubled), full pace from day 4. Kept in account-settings.json (the stores folder next to the browser profiles). When any of gapS, perHour, perDay is present the pace is saved: present values are rounded, non-positive or non-numeric ones become 0 (no limit), missing ones keep their current value. warmup is saved only when it is a boolean. Answers the same state as GET. Owner only. Or, with atOnce instead of kind: how many jobs run at the same time — flowSlots (clips at once on one Flow account), runVideos (clips a run starts at once in its first pass), workerJobs (remakes the worker runs at once), apiClips (clips at once on one API service — Grok, Gemini, Google Flow API, fal — all its keys together); any whole number from 1 to 999 (no real cap; each row's safe value is where the page warns), values are rounded and clamped, null goes back to .env.local (FLOW_SLOTS, VIDEO_CONCURRENCY, WORKER_JOBS, API_CLIPS) or the default (2, 6, 4, 8). Read on every use: the worker applies a change from its next job.",
         "operationId": "AccountHealth_savePace",
         "tags": [
           "Account Health"
@@ -3480,7 +3480,7 @@
         },
         "atOnce": {
           "type": "array",
-          "description": "Jobs at the same time: flowSlots, runVideos, workerJobs",
+          "description": "Jobs at the same time: flowSlots, runVideos, workerJobs, apiClips",
           "items": {
             "$ref": "#/components/schemas/AccountHealthAtOnceDto"
           }
@@ -5354,6 +5354,12 @@
         },
         "max": {
           "type": "number",
+          "description": "A typo guard (999), not a limit",
+          "example": 999
+        },
+        "safe": {
+          "type": "number",
+          "description": "Above it the page warns: more refusals, rate limits or flagged accounts are likely",
           "example": 5
         },
         "fallback": {

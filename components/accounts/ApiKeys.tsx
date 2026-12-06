@@ -24,7 +24,7 @@ export interface KeyProvider {
   placeholder: string;
   link: string;
   /** Keys of this service can belong to a proxy with its own server: whose service it is, and an example address. */
-  baseUrl?: { vendor: string; example: string } | null;
+  baseUrl?: { vendor: string; example: string; required?: boolean } | null;
   keys: KeyRow[];
 }
 
@@ -109,14 +109,16 @@ export function KeyForm({ provider, onSaved, onCancel }: { provider: KeyProvider
           <Input
             value={baseUrl}
             onChange={(e) => setBaseUrl(e.target.value)}
-            placeholder={`Base URL (optional) — e.g. ${provider.baseUrl.example}`}
+            placeholder={`Base URL${provider.baseUrl.required ? '' : ' (optional)'} — e.g. ${provider.baseUrl.example}`}
             aria-label="Base URL"
             className="font-mono"
             spellCheck={false}
             autoComplete="off"
           />
           <p className="text-[13px] text-ink-3">
-            Empty for a key from {provider.baseUrl.vendor} itself. For a key bought from a proxy (9router, nexusmmo…), its API address: the key is tested and used there.
+            {provider.baseUrl.required
+              ? `The API address of ${provider.baseUrl.vendor} the key was bought from (on its dashboard): the key is tested and used there.`
+              : `Empty for a key from ${provider.baseUrl.vendor} itself. For a key bought from a proxy (9router, nexusmmo…), its API address: the key is tested and used there.`}
             {many && ' Applies to every key in the list.'}
           </p>
         </div>
@@ -182,11 +184,16 @@ export function KeyForm({ provider, onSaved, onCancel }: { provider: KeyProvider
           />
           <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Name (optional) — e.g. the account's email" maxLength={60} aria-label="Name" />
           <p className="text-[13px] text-ink-3">
-            Get one at{' '}
-            <a href={provider.link} target="_blank" rel="noreferrer" className="break-all text-ink-2 underline underline-offset-2">
-              {provider.link.replace(/^https:\/\//, '')}
-            </a>
-            . Kept on this computer only, tested before it is added.
+            {provider.link ? (
+              <>
+                Get one at{' '}
+                <a href={provider.link} target="_blank" rel="noreferrer" className="break-all text-ink-2 underline underline-offset-2">
+                  {provider.link.replace(/^https:\/\//, '')}
+                </a>
+                .{' '}
+              </>
+            ) : null}
+            Kept on this computer only, tested before it is added.
           </p>
           {error && <Notice tone="danger">{error}</Notice>}
           <div className="flex flex-wrap justify-end gap-2 pt-1">

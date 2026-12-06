@@ -15,6 +15,7 @@ import { transcribe } from '../providers/transcribe';
 import { adaptVoiceLines } from '../voice/adapt';
 import { hasSpeech, isSong, linesFromWords } from '../voice/lines';
 import { defaultVoiceFor } from '../voice/speak';
+import { isNoVoice } from '../domain/voices';
 import { withoutWarp, type TemplateShot } from './templateTypes';
 
 /**
@@ -347,7 +348,8 @@ async function voiceFromTemplate(
         referenceTranscript: transcript,
         voiceLines: lines,
         voiceId: template.voiceId ?? defaultVoiceFor(template.adKind),
-        ...(template.audioSource === 'reference' || template.audioSource === 'voice' ? { audioSource: 'voice' as const } : {}),
+        // Voice "None": our lines are kept but not read, and the reference's voice (the example product) is not played.
+        ...(template.audioSource === 'reference' || template.audioSource === 'voice' ? { audioSource: isNoVoice(template.voiceId) ? ('none' as const) : ('voice' as const) } : {}),
         updatedAt: new Date(),
       })
       .where(eq(socialProjects.id, projectId));

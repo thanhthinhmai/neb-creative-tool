@@ -3,6 +3,8 @@ import { FalImageProvider, FalVideoProvider, FAL_REPLICA_IMAGE_MODEL } from './f
 import { OpenAIImageProvider } from './openai';
 import { throwIfCancelled } from './cancel';
 import { GrokVideoProvider } from './grok';
+import { FlowKeyVideoProvider } from './flowKey';
+import { GeminiVideoProvider } from './gemini';
 import { ElevenLabsTTSProvider } from './elevenlabs';
 import { ChatGPTImageProvider, FlowImageProvider, FlowVideoProvider, GrokBrowserVideoProvider } from './browser';
 import { CodexImageProvider } from './codex';
@@ -267,7 +269,7 @@ export function providers(): Providers {
 
   const unknown = (service: string, value: string) =>
     new Error(
-      `Unknown ${service} provider "${value}". Supported: mock, fal (image/video), openai (image), flow (image/video), chatgpt (image), codex (image), grok (video), grokweb (video), elevenlabs (tts). ` +
+      `Unknown ${service} provider "${value}". Supported: mock, fal (image/video), openai (image), flow (image/video), chatgpt (image), codex (image), grok (video), flowapi (video), gemini (video), grokweb (video), elevenlabs (tts). ` +
         `Real adapters are never faked — implement one in lib/providers/ and register it here.`,
     );
 
@@ -289,6 +291,8 @@ export function providers(): Providers {
   if (want.video === 'mock') video = new MockVideoProvider();
   else if (want.video === 'fal') video = new FalVideoProvider();
   else if (want.video === 'grok') video = new GrokVideoProvider();
+  else if (want.video === 'flowapi') video = new FlowKeyVideoProvider();
+  else if (want.video === 'gemini') video = new GeminiVideoProvider();
   else if (want.video === 'flow') video = new FlowVideoProvider();
   else if (want.video === 'grokweb') video = new GrokBrowserVideoProvider();
   else throw unknown('video', want.video);
@@ -331,6 +335,8 @@ export function videoProviderFor(choice?: string | null): VideoProvider {
   const { vendor, model } = parseChoice(normalizeVideoChoice(choice));
   if (vendor === 'flow') return once(`video:flow:${model}`, () => new FlowVideoProvider(model ?? undefined));
   if (vendor === 'grok') return once('video:grok', () => new GrokVideoProvider());
+  if (vendor === 'gemini') return once(`video:gemini:${model}`, () => new GeminiVideoProvider(model ?? undefined));
+  if (vendor === 'flowapi') return once(`video:flowapi:${model}`, () => new FlowKeyVideoProvider(model ?? undefined));
   if (vendor === 'grokweb') return once('video:grokweb', () => new GrokBrowserVideoProvider());
   if (vendor === 'fal') return once('video:fal', () => new FalVideoProvider());
   // A choice this process does not know (a worker older than the option) must not quietly use another model.

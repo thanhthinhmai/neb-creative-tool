@@ -65,6 +65,24 @@ export const API_KEY_PROVIDERS = {
     /** A key can belong to an OpenAI-style proxy that serves Grok (9router…): it keeps that server's address. */
     baseUrl: { vendor: 'xAI', example: 'https://api.example.com/v1' },
   },
+  gemini: {
+    env: 'GEMINI_API_KEY',
+    name: 'Gemini API (Veo)',
+    use: 'Veo 3.1 video clips through the Gemini API, start + end frame (pick "Gemini API · Veo" as a run’s video model). Billed per second by Google.',
+    placeholder: 'AIza…',
+    link: 'https://aistudio.google.com/apikey',
+    /** A key can belong to a proxy that serves Veo OpenAI-style (9router, nexusmmo…): it keeps that server's address. */
+    baseUrl: { vendor: 'Google AI Studio', example: 'https://api.nexusmmo.store/v1' },
+  },
+  flowapi: {
+    env: 'FLOW_API_KEY',
+    name: 'Google Flow API',
+    use: 'Google Flow (Veo / Omni) video clips through a Flow API service, no browser (pick "Google Flow API" as a run’s video model). Billed by that service.',
+    placeholder: 'sk-…',
+    link: '',
+    /** No default server: the service's own address (FLOW_API_BASE_URL fills it in when set). */
+    baseUrl: { vendor: 'the Flow API service', example: 'https://api.example.com/v1', required: true },
+  },
   etsy: {
     env: 'ETSY_API_KEY',
     name: 'Etsy API',
@@ -134,6 +152,21 @@ export function apiRoot(url: string): string {
 
 /** The server for OpenAI keys added without a Base URL of their own. */
 export const defaultOpenAiBase = () => apiRoot(process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1');
+
+/** Google's own Gemini API (keys added without a Base URL; GEMINI_BASE_URL overrides). */
+export const defaultGeminiBase = () => (process.env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com').trim().replace(/\/+$/, '').replace(/\/v1(beta)?$/, '');
+
+/** Does this server speak Google's own Gemini API (not an OpenAI-style proxy)? */
+export const isGoogleGemini = (server: string): boolean => {
+  try {
+    return /(^|\.)googleapis\.com$/i.test(new URL(server).hostname);
+  } catch {
+    return false;
+  }
+};
+
+/** The server for Flow API keys added without a Base URL of their own: FLOW_API_BASE_URL, else none (the key needs one). */
+export const defaultFlowApiBase = (): string | null => (process.env.FLOW_API_BASE_URL ? apiRoot(process.env.FLOW_API_BASE_URL) : null);
 
 /** The server for Grok keys added without a Base URL of their own: xAI. */
 export const defaultGrokBase = () => apiRoot(process.env.GROK_VIDEO_BASE_URL || 'https://api.x.ai/v1');
@@ -462,6 +495,24 @@ export async function testKey(provider: ApiKeyProvider, key: string, baseUrl: st
       case 'etsy':
         status = await call('https://openapi.etsy.com/v3/application/openapi-ping', { 'x-api-key': key });
         break;
+      case 'gemini': {
+        const server = baseUrl ?? defaultGeminiBase();
+        // Google's own API: the models list, free. A proxy: its OpenAI-style /models.
+        status = isGoogleGemini(server)
+          ? await call(`${server.replace(/\/v1(beta)?$/, '')}/v1beta/models?pageSize=1`, { 'x-goog-api-key': key })
+          : await call(`${server}/models`, { Authorization: `Bearer ${key}` });
+        // Google answers a wrong key with 400 API_KEY_INVALID.
+        if (status === 400 && isGoogleGemini(server)) wrongKey = true;
+        break;
+      }
+      case 'flowapi': {
+        const server = baseUrl ?? defaultFlowApiBase();
+        if (!server) return { ok: false, detail: 'A Flow API key needs its service’s Base URL (e.g. https://api.example.com/v1).' };
+        status = await call(`${server}/models`, { Authorization: `Bearer ${key}` });
+        // Not every service lists models: a 404 there says nothing about the key.
+        if (status === 404) return { ok: null, detail: 'Saved. The service has no /models check — the first clip will tell.' };
+        break;
+      }
       default:
         return { ok: null, detail: 'Saved. fal has no free check — the first fal clip will tell.' };
     }
@@ -471,7 +522,9 @@ export async function testKey(provider: ApiKeyProvider, key: string, baseUrl: st
   if (lacks) return { ok: null, detail: `Saved. The key works but lacks ${lacks}; calls that need it will fail.` };
   if (status === 401 || status === 403 || wrongKey) {
     if (!takesBaseUrl(provider)) return { ok: false, detail: `The service refused this key (${status}).` };
-    const server = baseUrl ?? (provider === 'anthropic' ? defaultAnthropicBase() : provider === 'grok' ? defaultGrokBase() : defaultOpenAiBase());
+    const server =
+      baseUrl ??
+      (provider === 'anthropic' ? defaultAnthropicBase() : provider === 'grok' ? defaultGrokBase() : provider === 'flowapi' ? defaultFlowApiBase()! : provider === 'gemini' ? defaultGeminiBase() : defaultOpenAiBase());
     const hint = baseUrl ? '' : ' A key from a proxy (9router, nexusmmo…) needs that proxy’s Base URL.';
     return { ok: false, detail: `${new URL(server).host} refused this key (${status}).${hint}` };
   }
