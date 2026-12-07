@@ -71,7 +71,7 @@ const RAYS_TAKES: { shot: number; file: string; accepted: boolean; why: string }
 ];
 
 const STRICT_CLIP = new Set(['motion_mismatch', 'camera_mismatch', 'ending_wrong', 'frame_jump', 'extra_hands', 'hand_deformed', 'face_changed', 'object_appeared']);
-const STRICT_FRAME = new Set(['wrong_side', 'design_wrong', 'character_wrong', 'proportions', 'material_wrong']);
+const STRICT_FRAME = new Set(['wrong_side', 'character_wrong', 'proportions', 'material_wrong']);
 const isRed = (issues: { severity: string; kind: string }[], strict: Set<string>) =>
   issues.some((i) => i.severity === 'severe') || issues.some((i) => strict.has(i.kind));
 

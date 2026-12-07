@@ -497,7 +497,7 @@
         },
         "strict": {
           "type": "boolean",
-          "description": "Minor findings about motion, timing, camera, ending, hands or the person (clips) and side, design, person, proportions, material (frames) count as red too. Default true."
+          "description": "Minor findings about motion, timing, camera, ending, hands or the person (clips) and side, person, proportions, material (frames) count as red too (a minor design finding stays a note). Default true."
         },
         "freeFixes": {
           "type": "boolean",

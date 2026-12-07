@@ -90,9 +90,15 @@ const REFUSED = /prominent people|policy|violat|not allowed|refus/i;
  * Minor findings that count as red in strict mode. Product shimmer and fabric
  * stay minor (Veo's shimmer inside a small patch is not a fault — calibrated
  * on the accepted Valenzuela run); "other" is reported only.
+ *
+ * A minor design_wrong ("the sleeve number looks like an 8, half hidden — worth a
+ * look") is not red: in 5 eval-qc runs (2026-11-14 to 12-07) it made 3.6 of 23
+ * accepted frames red for a redraw, and the one bad frame it caught was caught for
+ * another fault than the user's. A severe design_wrong (garbled name, wrong
+ * number, a patch on the wrong part) is red as before.
  */
 const STRICT_CLIP_KINDS = new Set(['motion_mismatch', 'camera_mismatch', 'ending_wrong', 'frame_jump', 'extra_hands', 'hand_deformed', 'face_changed', 'object_appeared']);
-const STRICT_FRAME_KINDS = new Set(['wrong_side', 'design_wrong', 'character_wrong', 'proportions', 'material_wrong']);
+const STRICT_FRAME_KINDS = new Set(['wrong_side', 'character_wrong', 'proportions', 'material_wrong']);
 
 /** A job that failed before reaching the vendor: every account busy or resting (lib/queue/editorOps.ts runJob marks it). */
 /**
