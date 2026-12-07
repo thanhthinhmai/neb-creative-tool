@@ -4,6 +4,7 @@ import path from 'node:path';
 import Anthropic from '@anthropic-ai/sdk';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import { z } from 'zod';
+import sharp from 'sharp';
 import { localPath, readAsDataUri } from '../storage';
 import { run as ffmpeg } from '../render/ffmpeg';
 import {
@@ -69,6 +70,32 @@ export async function imageBlock(url: string): Promise<Anthropic.ImageBlockParam
     type: 'image',
     source: { type: 'base64', media_type: mime as 'image/jpeg' | 'image/png' | 'image/webp', data },
   };
+}
+
+/**
+ * Longest side Claude sees of a picture sent whole: Opus 5.5 reads up to 2576 px, and
+ * imageBlock shrinks a file over 1.5 MB to 1568 px first.
+ */
+const SEEN_WHOLE = Number(process.env.QC_SEEN_WHOLE_PX ?? 2576);
+
+/**
+ * Whether zoomed quarters of a photo show Claude pixels the whole photo does not: only
+ * when the photo is bigger than Claude sees it. Our catalogue photos are 800 px at the
+ * median, 2000 at most; for them the quarters were the same pixels blown up, and the
+ * frame check found as many or more lettering faults without them (2026-12-06, 18 shots
+ * × 2 runs: 13/20 without, 10/20 with, 39% fewer input tokens).
+ */
+export async function quartersAddDetail(url: string): Promise<boolean> {
+  const file = localPath(url);
+  if (!file) return false;
+  try {
+    const [{ width = 0, height = 0 }, info] = await Promise.all([sharp(file).metadata(), stat(file)]);
+    const side = Math.max(width, height);
+    const seen = info.size > 1_500_000 ? Math.min(1568, SEEN_WHOLE) : SEEN_WHOLE;
+    return side > seen;
+  } catch {
+    return false;
+  }
 }
 
 /**

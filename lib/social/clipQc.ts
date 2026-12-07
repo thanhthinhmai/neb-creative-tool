@@ -10,7 +10,7 @@ import { getStyle } from '../domain/styles';
 import { probeDuration, run as ffmpeg } from '../render/ffmpeg';
 import { localPath } from '../storage';
 import { namesFrom } from '../providers/promptSafety';
-import { imageBlock, isMock, photoQuarters, qcModel, structured } from './analyze';
+import { imageBlock, isMock, photoQuarters, qcModel, quartersAddDetail, structured } from './analyze';
 import { referenceFrame } from './build';
 import { disputeIssues, localChanges, measureClip, measureIssues } from './clipMeasure';
 import { FRAME_QC_KINDS, QC_KINDS, type Box, type ClipQc, type FrameQc, type FrameQcIssue, type PromptSuggestion, type QcIssue, type QcMark } from './clipQcTypes';
@@ -649,7 +649,7 @@ product photos for the product. List every defect:
                    buttons or logos that the product does not have or lacks
   material_wrong   lettering stitched vs flat-printed unlike the product photos
                    or the instruction; or the FABRIC unlike the photos — compare
-                   the zoomed quarters: smooth matte vs sheen, plain weave vs
+                   the product photos: smooth matte vs sheen, plain weave vs
                    mesh with visible holes / perforation / piqué. A smooth jersey
                    drawn as perforated mesh is severe (it was missed in every shot
                    of a clone).
@@ -707,10 +707,10 @@ When the reference shows a part of the product that our product has somewhere
 else (a sleeve patch that is a chest patch on ours), drawing our patch on the
 reference's sleeve is design_wrong (severe) — say where it belongs.
 
-LETTERING, ELEMENT BY ELEMENT. Product photos are often small catalogue shots,
-so each one also comes cut into four zoomed quarters (PRODUCT PHOTO DETAIL).
+LETTERING, ELEMENT BY ELEMENT. Look closely at the product photos; a very large
+photo also comes cut into four zoomed quarters (PRODUCT PHOTO DETAIL).
 For every name, number and script visible in our frame, find the same element
-in the zoomed quarters (front number vs front number, back number vs back
+in the product photos (front number vs front number, back number vs back
 number — they can differ) and compare its font style: plain vs ornate
 (decorative cuts, inner shading, dots), outline colours and thickness, italic
 or straight, letter shapes. A plain number where the photo's is ornate, or the
@@ -718,7 +718,7 @@ reverse, is design_wrong and severe — a wrong-font front "34" was missed when
 only the whole small photo was looked at. Never call for a font, outline or
 detail the photos do not show (a "standard block" number when the photo's
 number is ornate made a suggestion that would have broken a right frame); when
-an element is unreadable even in the quarters, leave it out. Our lettering is
+an element is unreadable in the photos, leave it out. Our lettering is
 right when it matches the photo's, even if it also resembles the reference
 product's.
 
@@ -849,8 +849,10 @@ export async function checkFrames(args: {
     }
     content.push({ type: 'text', text: 'PRODUCT PHOTOS:' });
     for (const p of args.photos.slice(0, 4)) content.push(await imageBlock(p));
-    // Small catalogue photos hide font details: each also as zoomed quarters.
+    // A photo bigger than Claude sees whole also comes as zoomed quarters; smaller ones
+    // gain nothing from them (quartersAddDetail).
     for (const [i, p] of args.photos.slice(0, 2).entries()) {
+      if (!(await quartersAddDetail(p))) continue;
       const quarters = await photoQuarters(p).catch(() => []);
       if (quarters.length) content.push({ type: 'text', text: `PRODUCT PHOTO ${i + 1} DETAIL (zoomed quarters: top-left, top-right, bottom-left, bottom-right):` }, ...quarters);
     }
