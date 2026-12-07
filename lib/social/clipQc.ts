@@ -20,6 +20,7 @@ import { missesText, placeOf, regionMisses } from './qcMisses';
 import { arenaOf } from './arena';
 import { setFramesFor } from './setFrames';
 import { edgeDifference } from './sameImage';
+import { forkCacheOn } from '../claudeCode/forkCache';
 
 /**
  * The automatic checks of a Social shot — the in-app half of the social-qc
@@ -796,6 +797,53 @@ async function pairMeasure(start: string, end: string, refStart: string, refEnd:
 }
 
 /** Check a shot's drawn frames. Never throws: a check that fails says so in `error`. */
+/** Most product photos a run's shared block holds. */
+const RUN_PHOTOS_MAX = 6;
+const runPhotoCache = new Map<string, { at: number; urls: string[] }>();
+
+/** Every product photo a run's shots use, in a fixed order (first use by shot), for the fork cache. */
+async function runPhotos(runId: string): Promise<string[]> {
+  const hit = runPhotoCache.get(runId);
+  if (hit && Date.now() - hit.at < 5 * 60_000) return hit.urls;
+  const rows = await db.select({ index: segments.index, refUrls: segments.refUrls }).from(segments).where(eq(segments.runId, runId));
+  rows.sort((a, b) => a.index - b.index);
+  const urls = [...new Set(rows.flatMap((r) => r.refUrls ?? []))];
+  runPhotoCache.set(runId, { at: Date.now(), urls });
+  return urls;
+}
+
+/**
+ * The frame check split for the plan's fork cache (lib/claudeCode/forkCache.ts): every product
+ * photo of the run, numbered, is the part all its shots share (one base per run); the shot's own
+ * blocks name which of them were picked for it, where its photos stood. Undefined (sent whole)
+ * when the run has too many photos or the shot's are not among them.
+ */
+async function framesFork(
+  runId: string,
+  photos: string[],
+  content: Anthropic.Beta.BetaContentBlockParam[],
+  photoAt: number,
+  photoBlocks: Anthropic.Beta.BetaContentBlockParam[],
+): Promise<{ shared: Anthropic.Beta.BetaContentBlockParam[]; own: Anthropic.Beta.BetaContentBlockParam[] } | undefined> {
+  const all = await runPhotos(runId).catch(() => [] as string[]);
+  const mine = photos.slice(0, 4).map((p) => all.indexOf(p));
+  if (!mine.length || all.length > RUN_PHOTOS_MAX || mine.some((i) => i < 0)) return undefined;
+  const shared: Anthropic.Beta.BetaContentBlockParam[] = [
+    { type: 'text', text: `ALL PRODUCT PHOTOS of our product (${all.length}), numbered. Each request below says which of them were picked for its shot; the others show the same product from other sides or closer.` },
+  ];
+  for (const [i, p] of all.entries()) shared.push({ type: 'text', text: `PRODUCT PHOTO ${i + 1}:` }, await imageBlock(p));
+  // The zoomed quarters of a very large photo stay with the shot (rare: quartersAddDetail).
+  const quarters = photoBlocks.slice(1 + photos.slice(0, 4).length);
+  const names = mine.map((i) => `PRODUCT PHOTO ${i + 1}`).join(' and ');
+  const own = [
+    ...content.slice(0, photoAt),
+    { type: 'text' as const, text: `PRODUCT PHOTOS: for this shot, ${names} (in the message before) — compare our product with ${mine.length > 1 ? 'these' : 'this one'} first.` },
+    ...quarters,
+    ...content.slice(photoAt + photoBlocks.length),
+  ];
+  return { shared, own };
+}
+
 export async function checkFrames(args: {
   frameUrl: string;
   sceneUrl: string;
@@ -847,15 +895,18 @@ export async function checkFrames(args: {
         if (crop) content.push({ type: 'text', text: `USER-MARKED AREA ${k + 1} of OUR ${m.region.frame.toUpperCase()} FRAME (${placeOf(m.region.box)}) — the user says: "${m.note}". Look at it first; if the frame drawn now still has it, report it as severe:` }, crop);
       }
     }
-    content.push({ type: 'text', text: 'PRODUCT PHOTOS:' });
-    for (const p of args.photos.slice(0, 4)) content.push(await imageBlock(p));
+    // The product photos, the same for every shot of a run: the fork cache sends them once (fork below).
+    const photoAt = content.length;
+    const photoBlocks: Anthropic.Beta.BetaContentBlockParam[] = [{ type: 'text', text: 'PRODUCT PHOTOS:' }];
+    for (const p of args.photos.slice(0, 4)) photoBlocks.push(await imageBlock(p));
     // A photo bigger than Claude sees whole also comes as zoomed quarters; smaller ones
     // gain nothing from them (quartersAddDetail).
     for (const [i, p] of args.photos.slice(0, 2).entries()) {
       if (!(await quartersAddDetail(p))) continue;
       const quarters = await photoQuarters(p).catch(() => []);
-      if (quarters.length) content.push({ type: 'text', text: `PRODUCT PHOTO ${i + 1} DETAIL (zoomed quarters: top-left, top-right, bottom-left, bottom-right):` }, ...quarters);
+      if (quarters.length) photoBlocks.push({ type: 'text', text: `PRODUCT PHOTO ${i + 1} DETAIL (zoomed quarters: top-left, top-right, bottom-left, bottom-right):` }, ...quarters);
     }
+    content.push(...photoBlocks);
     content.push({
       type: 'text',
       text:
@@ -872,7 +923,14 @@ export async function checkFrames(args: {
         await imageBlock(args.talentUrl),
       );
     }
-    const out = await structured<z.infer<typeof FrameQcModel>>({ task: 'qc-frame', system: FRAME_QC_SYSTEM, content, format: FrameQcModel, model: qcModel() });
+    const out = await structured<z.infer<typeof FrameQcModel>>({
+      task: 'qc-frame',
+      system: FRAME_QC_SYSTEM,
+      content,
+      fork: forkCacheOn() && args.shot ? await framesFork(args.shot.runId, args.photos, content, photoAt, photoBlocks) : undefined,
+      format: FrameQcModel,
+      model: qcModel(),
+    });
     const okBox = (b: { x0: number; y0: number; x1: number; y1: number } | null) =>
       b && b.x1 > b.x0 && b.y1 > b.y0 && [b.x0, b.y0, b.x1, b.y1].every((v) => v >= 0 && v <= 1) ? b : null;
     const fromModel = out.issues.filter((i) => (i.frame === 'start' && i.kind !== 'pair_mismatch') || args.endFrameUrl);

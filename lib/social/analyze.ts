@@ -249,6 +249,8 @@ export async function structured<T>(args: {
   model?: string;
   /** What the call is for: sets its effort (EFFORT) and names it in the call log. */
   task: string;
+  /** The content split for the plan's fork cache (lib/claudeCode/forkCache.ts): what many calls share, and this call's own. */
+  fork?: { shared: Anthropic.Beta.BetaContentBlockParam[]; own: Anthropic.Beta.BetaContentBlockParam[] };
 }): Promise<T> {
   const model = args.model ?? claudeModel();
   const effort = EFFORT[args.task] ?? 'high';
@@ -259,6 +261,7 @@ export async function structured<T>(args: {
       model,
       system: args.system,
       content: args.content,
+      fork: args.fork,
       format: lenientFormat(args.format) as { schema: Record<string, unknown>; parse: (c: string) => T },
     });
     return parsed;

@@ -8,6 +8,7 @@ import { claudeFamily, claudeOrder, noteClaudeLimit, noteClaudeRateLimit } from 
 import { logSwitch } from '../accounts/events';
 import { getSetting } from '../settings/general';
 import { countImages, logClaudeCall } from './callLog';
+import { BASE_TURN, baseSession, dropSession, forgetBase, forkCacheOn, forkTurn } from './forkCache';
 
 /**
  * Claude on the user's Claude plan (Pro/Max) instead of an API key — the
@@ -164,8 +165,54 @@ async function once<T>(
      * word — the planner's style library.
      */
     cache?: boolean;
+    /**
+     * The same request split for the prompt cache (lib/claudeCode/forkCache.ts): `shared` is
+     * what many calls repeat word for word (a run's product photos), `own` what this call
+     * adds. Used when the fork cache is on; otherwise `content` goes as it is.
+     */
+    fork?: { shared: Block[]; own: Block[] };
   },
   slot = 1,
+): Promise<ClaudeCodeResult<T>> {
+  if (args.fork && forkCacheOn()) {
+    const effort = args.effort ?? 'high';
+    const key = { slot, model: args.model, effort, system: args.system, schema: args.format.schema, shared: args.fork.shared };
+    try {
+      const shared = args.fork.shared;
+      const sid = await baseSession(key, () => firstSession({ ...args, effort, content: shared, task: `${args.task ?? 'other'}-base` }, slot));
+      return await run<T>({ ...args, content: forkTurn(args.fork.own) }, slot, sid);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      forgetBase(key);
+      // A limit or a lost sign-in moves to the next account as before; anything else (a
+      // session that could not be resumed) is asked once more, whole.
+      if (args.signal?.aborted || LIMIT.test(message) || AUTH.test(message) || TRANSIENT.test(message)) throw err;
+      console.warn(`[claude-plan] fork cache: ${message.slice(0, 160)} — asking without it`);
+    }
+  }
+  return run<T>(args, slot, null);
+}
+
+/**
+ * The base session of a fork-cached request: its shared blocks and a placeholder answer
+ * held to the same schema (a different output format would change the cached prefix).
+ * Returns the session id, saved by Claude Code under the slot's config folder.
+ */
+async function firstSession<T>(args: Parameters<typeof once<T>>[0], slot: number): Promise<string> {
+  let sid = '';
+  await run<T>({ ...args, content: [...(args.content as Block[]), { type: 'text', text: BASE_TURN }] }, slot, null, (id) => (sid = id), true);
+  if (!sid) throw new Error('the base session has no id');
+  return sid;
+}
+
+async function run<T>(
+  args: Parameters<typeof once<T>>[0],
+  slot: number,
+  /** A base session to fork (the fork cache), or null for a one-off call. */
+  resume: string | null,
+  onSession?: (id: string) => void,
+  /** Keep the session on disk (a fork cache base). */
+  keep = false,
 ): Promise<ClaudeCodeResult<T>> {
   async function* prompt(): AsyncIterable<SDKUserMessage> {
     yield {
@@ -174,6 +221,8 @@ async function once<T>(
       message: { role: 'user', content: args.content as Anthropic.MessageParam['content'] },
     };
   }
+  const cached = resume !== null || keep;
+  let sessionId: string | null = null;
 
   const abort = new AbortController();
   const onAbort = () => abort.abort();
@@ -191,17 +240,28 @@ async function once<T>(
         systemPrompt: args.system,
         tools: [],
         settingSources: [],
-        persistSession: false,
+        // A fork-cache base is kept on disk to be forked; each fork is removed when done.
+        persistSession: cached,
+        ...(resume ? { resume, forkSession: true } : {}),
         maxTurns: 3,
         effort,
         outputFormat: { type: 'json_schema', schema: args.format.schema },
         abortController: abort,
         // Without the key Claude Code uses the plan; with it, it would bill the key.
         // The slot's proxy, if any (throws ProxyDown rather than run without it).
-        env: { ...(await claudeEnv(slot)), ...(args.cache ? {} : { DISABLE_PROMPT_CACHING: '1' }) },
+        // The fork cache writes for 5 minutes (1.25×, not the hour's 2×): forks follow within seconds.
+        env: {
+          ...(await claudeEnv(slot)),
+          ...(cached ? { FORCE_PROMPT_CACHING_5M: '1' } : args.cache ? {} : { DISABLE_PROMPT_CACHING: '1' }),
+        },
         pathToClaudeCodeExecutable: claudeExe(),
       },
     })) {
+      // The last one seen: a fork is given its own id, never the base's.
+      if ('session_id' in m && m.session_id) {
+        sessionId = m.session_id;
+        onSession?.(m.session_id);
+      }
       // The plan's 5-hour and weekly windows, as this call left them (Accounts card, banner).
       if (m.type === 'rate_limit_event') void noteClaudeRateLimit(m.rate_limit_info, slot);
       if (m.type !== 'result') continue;
@@ -234,6 +294,7 @@ async function once<T>(
     throw err;
   } finally {
     args.signal?.removeEventListener('abort', onAbort);
+    if (resume && sessionId && sessionId !== resume) void dropSession(slot, sessionId);
     const u = seen.usage;
     // Claude Code's side calls on other models (a small Haiku call each time).
     const side = Object.entries(seen.modelUsage ?? {})
