@@ -13,7 +13,7 @@ import { namesFrom } from '../providers/promptSafety';
 import { imageBlock, isMock, photoQuarters, qcModel, quartersAddDetail, structured } from './analyze';
 import { referenceFrame } from './build';
 import { disputeIssues, localChanges, measureClip, measureIssues } from './clipMeasure';
-import { FRAME_QC_KINDS, QC_KINDS, type Box, type ClipQc, type FrameQc, type FrameQcIssue, type PromptSuggestion, type QcIssue, type QcMark } from './clipQcTypes';
+import { FRAME_QC_KINDS, QC_KINDS, type Box, type ClipQc, type FrameQc, type FrameQcIssue, type MustKind, type PromptSuggestion, type QcIssue, type QcKind, type QcMark, type ShotMust } from './clipQcTypes';
 import { clipFaceIssues, faceCheckOn, frameFaceIssues } from './faceMeasure';
 import { clipGradeIssues, gradeCheckOn } from './gradeMeasure';
 import { missesText, placeOf, regionMisses } from './qcMisses';
@@ -62,6 +62,58 @@ const QcModel = z.object({
     .nullable()
     .describe('Only when a defect comes from the wording of MOTION; null otherwise.'),
 });
+
+/**
+ * The shot's contract (segments.must, written with the plan): graded item by item, an
+ * unmet item becomes an issue here in code — product and talent severe, motion and
+ * ending minor — so the verdict holds the line the plan set (lib/social/clipQcTypes.ts ShotMust).
+ */
+const MUST_RULES = `THIS SHOT MUST, when given: what this shot was planned to show, agreed
+before it was made. Grade every item in must: met, unmet, not_shown (the
+side or moment it names is not in what you were given), or item_wrong (the
+item itself contradicts the product photos, the product facts or the
+reference — the plan got it wrong), and say where you looked. An unmet item counts however brief or small it is; an item met only
+at the end (a name that reads other letters first) is unmet. List an unmet
+item in must only, not again in issues.`;
+
+const MustResultModel = z
+  .array(
+    z.object({
+      item: z.number().int().describe('The item number in THIS SHOT MUST.'),
+      status: z.enum(['met', 'unmet', 'not_shown', 'item_wrong']),
+      frame: z.enum(['start', 'end']).nullable().describe('Frame check: the frame graded. Clip check: null.'),
+      where: z.string().describe('Where you looked or saw it broken: the moment, close-up row or frame, and what it shows.'),
+    }),
+  )
+  .describe('One entry per THIS SHOT MUST item; empty when none is given.');
+
+/** The shot's contract from its segment, optionally only some kinds; [] when none. */
+export async function mustFor(shot: { runId: string; index: number } | null | undefined, kinds?: readonly MustKind[]): Promise<ShotMust[]> {
+  if (!shot) return [];
+  const [s] = await db.select({ must: segments.must }).from(segments).where(and(eq(segments.runId, shot.runId), eq(segments.index, shot.index)));
+  return (s?.must ?? []).filter((m) => m?.text?.trim() && (!kinds || kinds.includes(m.kind)));
+}
+
+function mustText(items: ShotMust[]): string {
+  return `THIS SHOT MUST (agreed when it was planned — grade every item):\n${items.map((m, k) => `${k + 1}. [${m.kind}] ${m.text.trim()}`).join('\n')}`;
+}
+
+/** Unmet contract items, with what each is: severe for product and talent. */
+function unmetMust(items: ShotMust[], results: z.infer<typeof MustResultModel> | undefined): { must: ShotMust; severity: 'severe' | 'minor'; frame: 'start' | 'end' | null; note: string; wrong?: boolean }[] {
+  return (results ?? []).flatMap((r) => {
+    const must = items[r.item - 1];
+    // A wrong item is the plan's mistake, not the clip's: shown, never remade for.
+    if (must && r.status === 'item_wrong') return [{ must, severity: 'minor' as const, frame: r.frame, note: `The plan's must looks wrong: ${must.text.trim()} — ${r.where.trim()}`, wrong: true }];
+    if (!must || r.status !== 'unmet') return [];
+    const severity = must.kind === 'product' || must.kind === 'talent' ? ('severe' as const) : ('minor' as const);
+    return [{ must, severity, frame: r.frame, note: `Must: ${must.text.trim()} — ${r.where.trim()}` }];
+  });
+}
+
+// Asked for only when the shot has a contract: shots without one keep the schema they had.
+const QcMustModel = QcModel.extend({ must: MustResultModel });
+
+const MUST_CLIP_KIND: Record<MustKind, QcKind> = { product: 'product_changed', talent: 'face_changed', motion: 'motion_mismatch', ending: 'ending_wrong' };
 
 const QC_SYSTEM = `
 You check one AI-generated video clip of a product ad before it is used. The
@@ -173,6 +225,8 @@ reference moves), never from speed.
 
 Return an empty list when the clip is clean. Do not invent problems; when
 unsure whether something is a defect, leave it out.
+
+${MUST_RULES}
 
 SUGGESTION. When a defect comes from the wording of MOTION (it asks for the
 hand to rest where it covers the patch, it never says the camera holds still,
@@ -545,6 +599,8 @@ export async function checkClip(args: {
       const closeUps = await closeUpBlocks(file, args.frameUrl, Math.min(seconds, length), args.shot ?? null, dir, args.marks);
       // With an end frame: the clip's last frames, where a switch into it shows.
       const last = args.endFrameUrl ? await lastMoments(file, length || seconds, dir).catch(() => null) : null;
+      // The shot's contract from its plan (script ads have none).
+      const must = args.ad ? [] : await mustFor(args.shot).catch(() => [] as ShotMust[]);
       const content: Anthropic.Beta.BetaContentBlockParam[] = [
         { type: 'text', text: 'START FRAME:' },
         await imageBlock(args.frameUrl),
@@ -560,6 +616,7 @@ export async function checkClip(args: {
         jpeg(ours),
         { type: 'text', text: `Asked of the clip: ${args.motion}\nCamera fixed: ${args.cameraFixed ? 'yes' : 'no'}` },
         ...(args.ad ? await adNotes(args.shot?.runId ?? '', args.ad.styleId, args.shot?.index ?? null) : await qcNotesFor(args.shot, 'clip').then((n) => notesText(n)).then((t) => (t ? [{ type: 'text' as const, text: t }] : []))),
+        ...(must.length ? [{ type: 'text' as const, text: mustText(must) }] : []),
         ...closeUps,
         ...(last
           ? [
@@ -568,7 +625,7 @@ export async function checkClip(args: {
             ]
           : []),
       );
-      const out = await structured<z.infer<typeof QcModel>>({ task: 'qc-clip', system: args.ad ? AD_QC_SYSTEM : QC_SYSTEM, content, format: QcModel, model: qcModel() });
+      const out = await structured<z.infer<typeof QcMustModel>>({ task: 'qc-clip', system: args.ad ? AD_QC_SYSTEM : QC_SYSTEM, content, format: must.length ? QcMustModel : QcModel, model: qcModel() });
       if (out.suggestion?.motion?.trim()) suggestion = { picture: null, motion: out.suggestion.motion.trim(), why: out.suggestion.why };
       const seen: QcIssue[] = out.issues.map((i) => ({
         kind: i.kind,
@@ -576,6 +633,7 @@ export async function checkClip(args: {
         note: i.note,
         atS: i.atS != null && i.atS >= 0 ? Math.round(Math.min(i.atS, seconds) * 100) / 100 : i.moment ? Math.round(((i.moment - 0.5) / MOMENTS) * seconds * 100) / 100 : null,
       }));
+      for (const u of unmetMust(must, out.must)) seen.push({ kind: u.wrong ? 'other' : MUST_CLIP_KIND[u.must.kind], severity: u.severity, note: u.note, atS: null });
       // A motion finding the measured motion contradicts is marked, not dropped (clipMeasure.ts disputeIssues).
       issues.push(...disputeIssues(seen, measure));
     } catch (err) {
@@ -622,6 +680,7 @@ const FrameQcModel = z.object({
     .array(z.object({ label: z.string().describe('What it is, in a few words ("back number 34", "chest patch", "label wordmark").'), box: BoxModel }))
     .describe('Up to 4 names, numbers, logos, patches or label texts of OUR product visible in OUR START frame, each with a tight box (fractions 0..1). Empty when none is visible.'),
 });
+const FrameQcMustModel = FrameQcModel.extend({ must: MustResultModel });
 
 const FRAME_QC_SYSTEM = `
 You check AI-drawn frames for a product video before any video is made from
@@ -763,6 +822,9 @@ MARKS. Also list where our START frame shows the product's names, numbers,
 logos, patches or label text (at most 4, the largest first), each with a tight
 box. The clip check crops these areas at full size to see lettering change, so
 list them even when the frame is right.
+
+${MUST_RULES} Only the product and talent items are given to you; give
+each the frame (start or end) you graded it on.
 `.trim();
 
 /**
@@ -923,12 +985,15 @@ export async function checkFrames(args: {
         await imageBlock(args.talentUrl),
       );
     }
-    const out = await structured<z.infer<typeof FrameQcModel>>({
+    // The shot's contract: a frame shows the product and the person, not the motion.
+    const must = await mustFor(args.shot, ['product', 'talent']).catch(() => [] as ShotMust[]);
+    if (must.length) content.push({ type: 'text', text: mustText(must) });
+    const out = await structured<z.infer<typeof FrameQcMustModel>>({
       task: 'qc-frame',
       system: FRAME_QC_SYSTEM,
       content,
       fork: forkCacheOn() && args.shot ? await framesFork(args.shot.runId, args.photos, content, photoAt, photoBlocks) : undefined,
-      format: FrameQcModel,
+      format: must.length ? FrameQcMustModel : FrameQcModel,
       model: qcModel(),
     });
     const okBox = (b: { x0: number; y0: number; x1: number; y1: number } | null) =>
@@ -944,6 +1009,11 @@ export async function checkFrames(args: {
         note: i.note,
         ...(i.kind === 'framing' ? { direction: i.direction, box: okBox(i.box), referenceBox: okBox(i.referenceBox) } : {}),
       }))];
+    // An unmet contract item, on the frame it was graded on (an end frame only when there is one).
+    for (const u of unmetMust(must, out.must)) {
+      const frame = u.frame === 'end' && args.endFrameUrl ? 'end' : 'start';
+      issues.push({ kind: u.wrong ? 'other' : u.must.kind === 'talent' ? 'character_wrong' : 'design_wrong', severity: u.severity, frame, note: u.note });
+    }
     const verdict = issues.some((i) => i.severity === 'severe') ? 'fail' : issues.length ? 'warn' : 'pass';
     const s = out.suggestion;
     const suggestion =

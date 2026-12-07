@@ -2575,7 +2575,7 @@
         },
         "plan": {
           "type": "object",
-          "description": "The clone plan (ClonePlan: photos[], product, checklist[], character, shots[] of ShotSpec with refIndex, note, advice, suggestions; extraScenes[]) plus the UI's skipped[] and includedExtras[]. Null until planned.",
+          "description": "The clone plan (ClonePlan: photos[], product, checklist[], character, shots[] of ShotSpec with refIndex, note, advice, must (what the shot must show to pass), suggestions; extraScenes[]) plus the UI's skipped[] and includedExtras[]. Null until planned.",
           "additionalProperties": true,
           "nullable": true
         },

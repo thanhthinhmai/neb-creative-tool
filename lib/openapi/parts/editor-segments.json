@@ -1326,6 +1326,18 @@
           "description": "The drawn end frame also goes to the video model (start + end). False: the end frame is only drawn to check the shot against the reference's last moment. Copied shots set it from the analysis (the product turns, a hand enters or leaves).",
           "example": false
         },
+        "must": {
+          "type": "array",
+          "nullable": true,
+          "description": "What this shot must show to pass, written with the plan; the frame and clip checks grade it item by item. An unmet product or talent item is a severe finding, a motion or ending item a minor one. Null: planned before it existed, or nothing stated.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": { "type": "string", "enum": ["product", "talent", "motion", "ending"] },
+              "text": { "type": "string", "example": "the back reads DÍAZ over 2 in navy, no outline" }
+            }
+          }
+        },
         "endFramePrompt": {
           "type": "string",
           "description": "How the end frame is drawn when it differs from the start.",

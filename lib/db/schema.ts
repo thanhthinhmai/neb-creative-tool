@@ -12,7 +12,7 @@ import {
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import type { OverlayStyle } from '../domain/captions';
-import type { ClipQc, ClipVersion, FrameQc, FrameVersion, QcRounds } from '../social/clipQcTypes';
+import type { ClipQc, ClipVersion, FrameQc, FrameVersion, QcRounds, ShotMust } from '../social/clipQcTypes';
 import type { ClipPost, TemplateShot } from '../social/templateTypes';
 import type { EditHistoryEntry, EditState } from '../videoEdit/types';
 
@@ -291,6 +291,11 @@ export const segments = pgTable(
      * from the analysis (useEndFrame: the product turns, a hand enters or leaves).
      */
     endFrameToVideo: boolean('end_frame_to_video').notNull().default(true),
+    /**
+     * What this shot must show to pass (lib/social/clipQcTypes.ts ShotMust), from the plan;
+     * the frame and clip checks grade it item by item. Null: planned before it existed, or nothing stated.
+     */
+    must: jsonb('must').$type<ShotMust[]>(),
     /** On-screen text for this shot (Social). Burned in at render, shown on the canvas. */
     overlayText: text('overlay_text'),
     /** Where and how big the overlay sits, copied from the reference shot. Null = bottom, medium. */

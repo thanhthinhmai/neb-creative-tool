@@ -9,6 +9,7 @@ import { localPath, readAsDataUri } from '../storage';
 import { run as ffmpeg } from '../render/ffmpeg';
 import {
   ClonePlanModel,
+  MustModel,
   ReferenceAnalysis,
   type ClonePlan,
   type SocialPhoto,
@@ -354,6 +355,30 @@ MEASURED cut from shot ${s.index - 1}: ${s.framingIn.description}` : ''}`,
 
 // ── 2. The same video, for our product ───────────────────────────────────────
 
+/**
+ * The shot's contract, written with the plan and graded item by item by the frame and
+ * clip checks (lib/social/clipQc.ts mustFor). Shared by the clone plan and the template adapt.
+ */
+const MUST_GUIDE = `   - must: 3-6 statements a checker can verify by looking at this shot's
+     frames and clip, agreed now so every check grades the same things. Pick
+     what this shot is most likely to get wrong and what a viewer would see:
+       product  every name, number, logo or patch the shot shows, spelled out,
+                with its side and colour ("back reads 'DÍAZ' over '2' in navy
+                with no outline"); a part that must be there (short sleeves,
+                collar); none of the reference product's text or design
+       talent   when a face shows, exactly: "the person is our talent from
+                the talent portrait, not the reference's" — our person is
+                chosen after this plan, so never describe hair, face, age or
+                looks (written from the reference, they were wrong every time)
+       motion   the moves in the reference's order and amount ("one quick
+                turn front to back, no second turn"), the camera, the hands
+                ("no hand enters")
+       ending   where it lands ("holds on the back for the last second")
+     Concrete, one fact each, nothing the reference does not do. product is
+     the product alone: the set, backdrop and the person's other clothes are
+     not items (product and talent items that fail are remade). Empty for
+     text cards.`;
+
 const PLAN_SYSTEM = `
 You turn a reference social video ad into the SAME video for a different
 product: identical shots, framing, set, hands, props, lighting, motion and
@@ -443,6 +468,7 @@ our photos, following swap; write swap too.)
    - advice: empty, unless the shot cannot be copied as it is with our photos
      or product; then say what to do about it (which photo to take, or what
      stands in for a part our product does not have).
+${MUST_GUIDE}
 `.trim();
 
 export async function planClone(args: {
@@ -503,6 +529,7 @@ export function normalisePlan(
         refIndex: ref.index,
         note: 'Not planned by the model; defaulted.',
         advice: '',
+        must: [],
       };
       const photoIndex = validPhoto(s.photoIndex);
       const detailPhotoIndex = validPhoto(s.detailPhotoIndex);
@@ -597,6 +624,7 @@ function mockPlan(args: { shots: DetectedShot[]; photos: SocialPhoto[] }): Clone
         refIndex: s.index,
         note: 'mock mapping',
         advice: s.index === 1 ? 'mock: no back photo' : '',
+        must: [],
       })),
     },
     args.shots,
@@ -658,6 +686,7 @@ export const AdaptedTemplate = z.object({
       motion: z.string(),
       overlayText: z.string().nullable(),
       photos: z.array(z.number().int()).describe('Indexes of the 1–2 NEW PRODUCT PHOTOS that show this shot\'s view (and endView) best, best first.'),
+      must: MustModel,
       framing: z.string().nullable().describe('The framing rewritten for where the new product has this part, or null to keep the recipe framing.'),
       endFraming: z.string().nullable().describe('The same for the end frame, or null.'),
     }),
@@ -733,6 +762,10 @@ of the product is in frame). A shot with an endView of another side gets one
 photo of each side, the start side first. Best first; leave out photos of
 other sides.
 
+must: written for the NEW product (names and numbers as its photos show
+them), from the shot's view, endView and motion and its lessons' "Check" lines.
+${MUST_GUIDE}
+
 Return one entry per recipe shot, same indexes, same order.
 `.trim();
 
@@ -754,6 +787,7 @@ export async function adaptTemplate(args: {
     motion: s.motion,
     overlayText: s.overlayText,
     photos: firstTwo,
+    must: [] as { kind: 'product' | 'talent' | 'motion' | 'ending'; text: string }[],
     framing: null,
     endFraming: null,
   });

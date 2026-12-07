@@ -16,7 +16,7 @@ import { envFile, resourcesDir } from '../paths';
 import { localPath } from '../storage';
 import { arenaOf, gensUsed, markArena } from './arena';
 import { exportReference, recheckFrames } from './clipQc';
-import type { ClipQc, FrameQc } from './clipQcTypes';
+import type { ClipQc, FrameQc, ShotVerdict } from './clipQcTypes';
 import { checkExport } from './exportQc';
 
 const exec = promisify(execFile);
@@ -125,6 +125,7 @@ async function status(runId: string): Promise<string> {
         `  picture: ${s.frameSubject || s.framePrompt}`,
         s.endFrameUrl || s.endFramePrompt ? `  end picture: ${s.endFramePrompt ?? '(same as picture)'}${s.endFrameUrl ? '' : ' (no end frame drawn)'}` : '',
         `  motion: ${s.animationSubject || s.animationPrompt}`,
+        s.must?.length ? `  must (the plan's contract — a shot that breaks one is not right): ${s.must.map((m, k) => `${k + 1}. [${m.kind}] ${m.text}`).join(' ')}` : '',
         `  camera fixed: ${s.cameraFixed ? 'yes' : 'no'} · clip edit: ${s.post ? JSON.stringify(s.post) : 'none'} · on-screen text: ${s.overlayText ?? 'none'}`,
         `  frame check: ${issuesText(s.frameQc)}`,
         s.frameQc?.suggestion?.picture ? `  frame check suggests picture: ${s.frameQc.suggestion.picture}` : '',
@@ -211,6 +212,16 @@ ${await status(runId)}`;
   }
 }
 
+/**
+ * Judging apart from spending. Why: in the QC arena logs (docs/qc-arena/*\/agent.log,
+ * 2026-11-14/15) the agent named real faults and then kept them as "fine":
+ * a wrong logo colour "a viewer won't notice in 0.57 s", a mid-move dissolve that
+ * "reads as a whip zoom", a turn the reference does not make "but ours is
+ * consistent". The same leniency Anthropic reports of evaluators that grade
+ * their own work (anthropic.com/engineering/harness-design-long-running-apps).
+ */
+export const QC_JUDGING = `Judging: judge first, then decide what to spend. For each shot name every fault you see against the reference and the photos; only then decide whether a fault is worth a generation. A fault you leave is still a fault: note it as one and give the shot the verdict kept_with_fault in finish — never call it fine, good or acceptable. These are faults however short or blurred the moment is: wrong, garbled or missing lettering, numbers, logos or patches; a detail in the wrong colour or on the wrong side; a missing or extra part (sleeves, collar, tags); a person unlike the talent portrait (sex, age); the reference's product, text or clothes coming back. A motion unlike the reference's (another order of moves, a missing or extra beat, a turn the reference does not make, a dissolve or morph mid-move) is a fault even when it looks good on its own: do not rename it as a style. To overrule a red automatic check, look first at the full-size crop or the dense sheet, then name in your note the check you overruled and what you saw.`;
+
 export const QC_AGENT_SYSTEM = `You are the quality checker and fixer of one short product video, working alone: nobody will answer questions or look at it before you say it is finished. The video copies a reference video shot by shot with our product (from the product photos) in place of the reference's.
 
 Your job: deliver the most faithful video you can — every shot looking and moving like the reference's shot, with OUR product exactly as in its photos — within the generation limit per shot. Then export it, check the export, and call finish.
@@ -224,8 +235,10 @@ How to work:
    - free: edit_clip — use another stretch of the vendor's longer clip (from_s/to_s, e.g. to cut a hand that appears at the start or a wander at the end), push_in for a camera too still, fade_out_s, interpolate; restore_take — put back an earlier take that was better;
    - one generation: regenerate_clip (optionally with new motion words; the video model "grok" when Flow refuses the shot repeatedly), redraw_frame (at the clip stage this also makes a new clip from the new frame).
    After a generation, wait, then look again: a new take can fix one thing and break another. Compare takes and keep the best.
-6. Generations are limited per shot (status shows used/limit). Spend them where the defect is visible to a viewer; do not burn them on what the viewer cannot see. When a shot is out of generations, keep its best take.
-7. When every clip is as good as you can get it: export, look_export (the whole video at 10 frames a second and the measured export check), fix anything new (cuts, black or frozen frames, length), then finish with a short honest note of what is still off.
+6. Generations are limited per shot (status shows used/limit). Spend them where the defect is visible to a viewer (the product and talent faults under Judging always count as visible); do not burn them on what the viewer cannot see. When a shot is out of generations, keep its best take.
+7. When every clip is as good as you can get it: export, look_export (the whole video at 10 frames a second and the measured export check), fix anything new (cuts, black or frozen frames, length), then finish with every shot's verdict.
+
+${QC_JUDGING}
 
 Rules: never stop to ask — decide. A tool that fails with a connection or database error is a passing outage: wait (call wait, or try again a minute later); never finish because tools failed. Do not change the timing of shots. Report findings tersely in your own notes as you go (one line per shot), then act.`;
 
@@ -236,16 +249,17 @@ export const QC_AGENT_WITH_AUTOFIX = "The app's auto-fix with autopilot runs on 
  * Told to the agent in the autopilot's review (lib/social/qcReview.ts): the auto-fix
  * has finished, the agent looks once and fixes, the app exports after it.
  */
-export const QC_AGENT_REVIEW = (gens: number) => `THIS RUN: the app's auto-fix and autopilot have already made every clip, checked it and regenerated what their checks marked red; shots that ran out of tries kept their best take. You are the last look before the app exports and delivers it. Review every clip once against the reference (look_shots 'clip', and 'dense' where something may glitch), judge from the pictures — the automatic checks are hints and are sometimes wrong both ways (a measured "drift" during a zoom is often harmless). A finding marked "disputed" is a motion or camera fault the picture check reported where the measured motion follows the reference: the auto-fix left it for you — look at that shot ('dense') and fix it only when you see the fault yourself. Fix only what a viewer would notice, cheapest first: edit_clip (another stretch of the vendor clip) and restore_take are free; you have ${gens} generation${gens === 1 ? '' : 's'} of your own per shot (regenerate_clip with new motion words, redraw_frame) — the tools refuse more. Where nothing is worth fixing, change nothing. You do not export: when every shot is as good as you can get it, call finish with a short honest note per shot of what you changed and what is still off; the app exports and checks the video after you. Be brief: a run that already looks right needs one look per shot and finish.`;
+export const QC_AGENT_REVIEW = (gens: number) => `THIS RUN: the app's auto-fix and autopilot have already made every clip, checked it and regenerated what their checks marked red; shots that ran out of tries kept their best take. You are the last look before the app exports and delivers it. Review every clip once against the reference (look_shots 'clip', and 'dense' where something may glitch), judge from the pictures — the automatic checks are hints and are sometimes wrong both ways (a measured "drift" during a zoom is often harmless). A finding marked "disputed" is a motion or camera fault the picture check reported where the measured motion follows the reference: the auto-fix left it for you — look at that shot ('dense') and fix it only when you see the fault yourself. Judge every shot first (the Judging rules above), then fix what a viewer would notice, cheapest first: edit_clip (another stretch of the vendor clip) and restore_take are free; you have ${gens} generation${gens === 1 ? '' : 's'} of your own per shot (regenerate_clip with new motion words, redraw_frame) — the tools refuse more. Where nothing is worth fixing, change nothing — but still name its faults. You do not export: when every shot is as good as you can get it, call finish with every shot's verdict, faults and changes; the app exports and checks the video after you. Be brief: a run that already looks right needs one look per shot and finish.`;
 
 /**
  * Told to the agent in the autopilot's frame review (lib/social/qcReview.ts): the frames
  * passed the app's checks, the agent looks once and redraws, the app approves after it.
  */
-export const QC_AGENT_FRAME_REVIEW = (gens: number) => `THIS RUN IS AT ITS FRAME REVIEW: the frames are drawn and passed the app's automatic frame checks; no clip is made yet. Nobody else looks at them: when you finish, the app approves them and every clip is made from these frames — a wrong frame makes every clip from it wrong, and a clip costs far more than a frame. Review every shot's frames once against the reference frame and the product photos (look_shots 'frames', crop for lettering, numbers, patches, trims): the product's shape and parts (sleeves, collar, hem), every design detail and which side it is on, the framing and size against the reference, the hands, what a start frame and its end frame must share (the same camera, framing, backdrop, light and product, differing only by the reference's own change — a pair that differs more makes the clip hard-cut to the end mid-shot). The automatic checks are hints, sometimes wrong both ways. Redraw only what is really wrong or would make a bad clip, with new words in picture / end_picture that state what must change (the same words repeat the defect); zoom_out for a product drawn too large; restore_take where an earlier frame version was better (free). You have ${gens} redraw${gens === 1 ? '' : 's'} per shot — the tool refuses more. After a redraw, wait and look at it. You do not approve: when every frame is as good as you can get it, call finish with a short honest note per shot of what you changed and what is still off. Be brief: frames that already look right need one look and finish.`;
+export const QC_AGENT_FRAME_REVIEW = (gens: number) => `THIS RUN IS AT ITS FRAME REVIEW: the frames are drawn and passed the app's automatic frame checks; no clip is made yet. Nobody else looks at them: when you finish, the app approves them and every clip is made from these frames — a wrong frame makes every clip from it wrong, and a clip costs far more than a frame. Review every shot's frames once against the reference frame and the product photos (look_shots 'frames', crop for lettering, numbers, patches, trims): the product's shape and parts (sleeves, collar, hem), every design detail and which side it is on, the framing and size against the reference, the hands, what a start frame and its end frame must share (the same camera, framing, backdrop, light and product, differing only by the reference's own change — a pair that differs more makes the clip hard-cut to the end mid-shot). The automatic checks are hints, sometimes wrong both ways. Judge every shot first (the Judging rules above), then redraw what is really wrong or would make a bad clip, with new words in picture / end_picture that state what must change (the same words repeat the defect); zoom_out for a product drawn too large; restore_take where an earlier frame version was better (free). You have ${gens} redraw${gens === 1 ? '' : 's'} per shot — the tool refuses more. After a redraw, wait and look at it. You do not approve: when every frame is as good as you can get it, call finish with every shot's verdict, faults and changes. Be brief: frames that already look right need one look and finish.`;
 
-export function qcAgentKit(runId: string, opts: { autoFix?: boolean; review?: { gens: number; stage?: 'frame' | 'clip' } } = {}): AgentKit & { finished: () => string | null; gens: () => Record<string, number> } {
+export function qcAgentKit(runId: string, opts: { autoFix?: boolean; review?: { gens: number; stage?: 'frame' | 'clip' } } = {}): AgentKit & { finished: () => string | null; verdicts: () => ShotVerdict[] | null; gens: () => Record<string, number> } {
   let finishedNote: string | null = null;
+  let verdicts: ShotVerdict[] | null = null;
   // The review's own generations, per shot number: limited to opts.review.gens.
   const spent: Record<string, number> = {};
   const spend = (shot: number) => {
@@ -525,11 +539,38 @@ export function qcAgentKit(runId: string, opts: { autoFix?: boolean; review?: { 
     },
 
     finish: {
-      description: 'Say the video is finished (exported and checked) or that you stop. A short honest note: what is still off, per shot.',
-      shape: { note: z.string() },
+      description:
+        "Say the video is finished or that you stop, with every shot's verdict. right = you looked and found no fault; kept_with_fault = a fault you name is still there (not worth a generation, out of generations, or the best take has it); failed = the shot is not usable; not_checked = you could not look at it. A fault you saw is never 'right'.",
+      shape: {
+        shots: z
+          .array(
+            z.object({
+              shot: z.number().int().describe('Shot number, from 1.'),
+              verdict: z.enum(['right', 'kept_with_fault', 'failed', 'not_checked']),
+              faults: z.string().describe("Every fault still there, tersely; '' only when the verdict is right."),
+              changed: z.string().describe("What you changed in this shot ('' when nothing)."),
+            }),
+          )
+          .describe('One entry per shot of the run.'),
+        note: z.string().optional().describe('Anything beyond the shots, e.g. a provider outage or why you stopped.'),
+      },
       label: () => 'Finishing…',
       run: async (input) => {
-        finishedNote = String(input.note ?? '').slice(0, 2000);
+        const list = (Array.isArray(input.shots) ? input.shots : []) as ShotVerdict[];
+        const { segs } = await load(runId);
+        const missing = segs.map((_, k) => k + 1).filter((n) => !list.some((v) => Number(v.shot) === n));
+        if (missing.length) throw new Error(`Give a verdict for every shot: missing shot ${missing.join(', ')}.`);
+        const wrong = list.filter((v) => v.verdict === 'right' && v.faults.trim());
+        if (wrong.length) throw new Error(`Shot ${wrong.map((v) => v.shot).join(', ')}: a shot with a fault still there is kept_with_fault (or failed), not right. Change the verdict, or empty faults if the fault is gone.`);
+        const bare = list.filter((v) => v.verdict !== 'right' && !v.faults.trim());
+        if (bare.length) throw new Error(`Shot ${bare.map((v) => v.shot).join(', ')}: name the fault (or why it was not checked).`);
+        verdicts = [...list].sort((a, b) => a.shot - b.shot);
+        finishedNote = [
+          ...verdicts.map((v) => `S${v.shot} ${v.verdict.replace(/_/g, ' ')}${v.faults.trim() ? `: ${v.faults.trim()}` : ''}${v.changed.trim() ? ` (changed: ${v.changed.trim()})` : ''}`),
+          ...(input.note ? [String(input.note)] : []),
+        ]
+          .join('\n')
+          .slice(0, 2000);
         const arena = await arenaOf(runId);
         if (arena) await markArena(runId, { ...arena, finishedAt: new Date().toISOString(), finishNote: finishedNote });
         return 'Recorded. Stop here.';
@@ -556,6 +597,7 @@ export function qcAgentKit(runId: string, opts: { autoFix?: boolean; review?: { 
     tools,
     maxIterations: frameReview ? 100 : opts.review ? 150 : 400,
     finished: () => finishedNote,
+    verdicts: () => verdicts,
     gens: () => ({ ...spent }),
   };
 }

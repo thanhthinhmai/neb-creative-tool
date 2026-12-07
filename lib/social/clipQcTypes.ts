@@ -325,6 +325,34 @@ export interface AgentReview {
   note?: string | null;
   /** Generations it spent, per shot number. */
   gens?: Record<string, number>;
+  /** Its verdict per shot (finish): a fault it saw and left is kept_with_fault, never right. */
+  shots?: ShotVerdict[] | null;
+}
+
+/**
+ * What a shot must show to pass, written when it is planned (the clone plan or the
+ * template adapt) and graded item by item by the frame and clip checks — the "sprint
+ * contract" of anthropic.com/engineering/harness-design-long-running-apps.
+ *   product  a name, number, logo, patch, colour or part, and which side it is on
+ *   talent   the person is our talent (the talent portrait), not the reference's
+ *   motion   the moves and their order, the camera, hands
+ *   ending   where and how the shot lands
+ * Unmet: product and talent are severe (the auto-fix remakes), motion and ending minor.
+ */
+export const MUST_KINDS = ['product', 'talent', 'motion', 'ending'] as const;
+export type MustKind = (typeof MUST_KINDS)[number];
+export interface ShotMust {
+  kind: MustKind;
+  text: string;
+}
+
+export interface ShotVerdict {
+  shot: number;
+  verdict: 'right' | 'kept_with_fault' | 'failed' | 'not_checked';
+  /** Every fault still there; '' only when right. */
+  faults: string;
+  /** What the agent changed in the shot; '' when nothing. */
+  changed: string;
 }
 
 export interface QcArena {

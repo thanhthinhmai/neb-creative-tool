@@ -22,6 +22,7 @@ import { bedSourceFor } from '../voice/bed';
 import { isNoVoice } from '../domain/voices';
 import type { PlacedLine, VoiceLine } from '../voice/lines';
 import type { ClonePlan, ReferenceAnalysis, ShotSpecT, SocialPhoto } from './schema';
+import type { ShotMust } from './clipQcTypes';
 import { modelChoiceProblem, normalizeImageChoice, normalizeVideoChoice } from '../providers/catalog';
 import { templateFrameInstruction } from './templateFrame';
 import type { DetectedShot } from './video';
@@ -431,6 +432,8 @@ export async function createSocialRun(
       // The reference's on-screen text only when the words on screen are it (not captions, not none).
       overlayText: project.textMode === 'onscreen' ? spec.overlayText || null : null,
       overlayStyle: project.textMode === 'onscreen' && spec.overlayText ? overlayStyleFor(spec, info) : null,
+      // What the checks grade this shot against (the plan's contract); copied shots only.
+      must: spec.method === 'replicate' && 'must' in spec && Array.isArray(spec.must) && spec.must.length ? (spec.must as ShotMust[]) : null,
     };
 
     // The reference's flash or whip at this shot's cuts (lib/social/transitions.ts), only where
@@ -746,6 +749,7 @@ export async function createRunFromTemplate(
       sceneEndUrl,
       needsEndFrame: Boolean(sceneEndUrl),
       endFrameToVideo: Boolean(shot.sceneEndUrl || shot.sceneEndAt != null),
+      must: (a as { must?: ShotMust[] }).must?.length ? (a as { must?: ShotMust[] }).must! : null,
       endFramePrompt: sceneEndUrl ? templateFrameInstruction(a.endView ?? shot.endView ?? a.view, adaptedFraming(a, 'endFraming') ?? shot.endFraming ?? adaptedFraming(a, 'framing') ?? shot.framing, opts.sets?.[shot.index]) : null,
       frameSubject: templateFrameInstruction(a.view, adaptedFraming(a, 'framing') ?? shot.framing, opts.sets?.[shot.index]),
       framePrompt: templateFrameInstruction(a.view, adaptedFraming(a, 'framing') ?? shot.framing, opts.sets?.[shot.index]),

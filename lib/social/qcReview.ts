@@ -86,6 +86,7 @@ async function review(runId: string, gens: number, startedAt: string, stage: Rev
     finishedAt: new Date().toISOString(),
     note: note ?? `the QC agent stopped without finishing${error ? ` (${error.slice(0, 200)})` : ''}`,
     gens: kit.gens(),
+    shots: kit.verdicts(),
   };
   console.log(`[qc review] ${run.name}: ${what} — ${note ? `finished — ${note.slice(0, 300)}` : 'stopped without finishing'}`);
   if (stage === 'frame') {

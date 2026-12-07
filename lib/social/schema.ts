@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MUST_KINDS } from './clipQcTypes';
 
 /**
  * What the Social flow asks Claude for, and stores. Two documents:
@@ -92,6 +93,18 @@ export type ReferenceAnalysis = z.infer<typeof ReferenceAnalysis>;
 export const SHOT_METHODS = ['replicate', 'photo', 'ai', 'text'] as const;
 export const PHOTO_MOVES = ['push-in', 'pull-out', 'pan-left', 'pan-right', 'pan-up', 'pan-down'] as const;
 
+/** What a shot must show to pass (lib/social/clipQcTypes.ts ShotMust): graded item by item by the frame and clip checks. */
+export const MustModel = z
+  .array(
+    z.object({
+      kind: z.enum(MUST_KINDS),
+      text: z.string().describe('One statement a checker can verify by looking, with names and numbers spelled out.'),
+    }),
+  )
+  .describe(
+    'replicate shots: 3–6 things a checker must see for this shot to pass. product = a name, number, logo, patch, colour or part and which side it is on; talent = when a face shows, that the person is our talent from the talent portrait; motion = the moves in order, the camera, hands; ending = where the shot lands. Empty for text cards.',
+  );
+
 export const ShotSpec = z.object({
   method: z
     .enum(SHOT_METHODS)
@@ -154,6 +167,7 @@ export const PlannedShotModel = ShotSpec.extend({
   advice: z
     .string()
     .describe('Empty, unless this shot cannot be copied as it is with our photos or product: then what to do about it.'),
+  must: MustModel,
 });
 
 export const ClonePlanModel = z.object({
