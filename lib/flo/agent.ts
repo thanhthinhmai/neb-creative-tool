@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { FLO_TOOLS, TOOL_DEFINITIONS, type ToolContext } from './tools';
 import { SKILLS } from './skills';
+import { logClaudeCall } from '../claudeCode/callLog';
 
 /**
  * Flo's agent loop.
@@ -264,6 +265,7 @@ export async function* runFlo(args: {
         yield { type: 'text', delta: note };
         break;
       }
+      const stepStarted = Date.now();
       const stream = client().messages.stream(
         {
           model,
@@ -291,6 +293,22 @@ export async function* runFlo(args: {
       }
 
       const message = await stream.finalMessage();
+      // One line per step in the call log (lib/claudeCode/callLog.ts), as the plan path logs its turn.
+      void logClaudeCall({
+        at: stepStarted,
+        task: kit ? `agent-${kit.server}` : 'flo',
+        via: 'api',
+        model,
+        effort: null,
+        slot: null,
+        ms: Date.now() - stepStarted,
+        ok: message.stop_reason !== 'refusal',
+        input: message.usage.input_tokens,
+        output: message.usage.output_tokens,
+        cacheRead: message.usage.cache_read_input_tokens ?? 0,
+        cacheWrite: message.usage.cache_creation_input_tokens ?? 0,
+        images: 0,
+      });
       messages.push({ role: 'assistant', content: message.content });
 
       if (message.stop_reason === 'refusal') {

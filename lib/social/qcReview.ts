@@ -65,7 +65,7 @@ async function review(runId: string, gens: number, startedAt: string, stage: Rev
   let error: string | null = null;
   for (let session = 1; session <= SESSIONS && !kit.finished(); session++) {
     try {
-      for await (const ev of runFloOnPlan({ ctx: { brandId: run.brandId, brandName: 'QC review', conversationId: `qc-review-${stage}-${runId}` }, system: kit.system, prompt, model: claudeModel(), kit })) {
+      for await (const ev of runFloOnPlan({ ctx: { brandId: run.brandId, brandName: 'QC review', conversationId: `qc-review-${stage}-${runId}` }, system: kit.system, prompt, model: claudeModel(), kit, task: `qc-agent-${stage}` })) {
         if (ev.type === 'activity') console.log(`[qc review] ${run.name}: ${ev.label}`);
       }
       error = null;

@@ -4,6 +4,7 @@ import { markNeedsLogin, noteFailure, noteStart, noteSuccess, orderOrWait, restN
 import { applyPriority } from '../accounts/priority';
 import { claudeEnv, claudeExe, claudeId, claudeSlots, forgetClaudeStatus } from '../claudeCode/auth';
 import { ensureFresh } from '../claudeCode/fresh';
+import { logClaudeCall } from '../claudeCode/callLog';
 import { NOT_SIGNED_IN } from '../claudeCode/structured';
 import { claudeFamily, claudeOrder, noteClaudeLimit, noteClaudeRateLimit } from '../claudeCode/usage';
 import { logSwitch } from '../accounts/events';
@@ -102,6 +103,8 @@ export async function* runFloOnPlan(args: {
   model: string;
   signal?: AbortSignal;
   kit?: AgentKit;
+  /** What the turn is for, in the call log (lib/claudeCode/callLog.ts); else "agent-<kit server>", or "flo". */
+  task?: string;
 }): AsyncGenerator<FloEvent> {
   const family = claudeFamily(args.model);
   const ranked = applyPriority('claude', await claudeOrder(), claudeId);
@@ -157,6 +160,10 @@ async function* onSlot(args: Parameters<typeof runFloOnPlan>[0], slot: number): 
   args.signal?.addEventListener('abort', onAbort, { once: true });
   const activity: { label: string }[] = [];
   let text = '';
+  // What the call log records, from the result message: the whole turn, every step and tool round.
+  const started = Date.now();
+  let seen: { usage?: { input_tokens: number; output_tokens: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null }; modelUsage?: Record<string, { inputTokens: number; outputTokens: number; cacheReadInputTokens: number; cacheCreationInputTokens: number }>; usd?: number } = {};
+  let failure: string | undefined = 'ended without a result';
   try {
     for await (const m of query({
       prompt: prompt(),
@@ -209,6 +216,8 @@ async function* onSlot(args: Parameters<typeof runFloOnPlan>[0], slot: number): 
         }
       }
       if (m.type !== 'result') continue;
+      seen = { usage: m.usage, modelUsage: m.modelUsage, usd: m.total_cost_usd };
+      if (m.subtype === 'success' || m.subtype === 'error_max_turns') failure = undefined;
       if (m.subtype === 'success') {
         // Signed out, Claude Code answers "Not logged in · Please run /login" as a successful result with nothing streamed.
         const said = String((m as { result?: unknown }).result ?? '');
@@ -225,7 +234,33 @@ async function* onSlot(args: Parameters<typeof runFloOnPlan>[0], slot: number): 
       throw new Error(`Claude · plan (${m.subtype}): ${('errors' in m && m.errors?.join('; ')) || 'no result'}`);
     }
     throw new Error('Claude Code ended without a result.');
+  } catch (err) {
+    failure = (err instanceof Error ? err.message : String(err)).slice(0, 200);
+    throw err;
   } finally {
     args.signal?.removeEventListener('abort', onAbort);
+    const u = seen.usage;
+    // Claude Code's side calls on other models (a small Haiku call each time).
+    const side = Object.entries(seen.modelUsage ?? {})
+      .filter(([model]) => model !== args.model)
+      .reduce((a, [, x]) => a + x.inputTokens + x.outputTokens + x.cacheReadInputTokens + x.cacheCreationInputTokens, 0);
+    void logClaudeCall({
+      at: started,
+      task: args.task ?? (args.kit ? `agent-${args.kit.server}` : 'flo'),
+      via: 'plan',
+      model: args.model,
+      effort: null,
+      slot,
+      ms: Date.now() - started,
+      ok: !failure,
+      ...(failure ? { error: failure } : {}),
+      input: u?.input_tokens ?? 0,
+      output: u?.output_tokens ?? 0,
+      cacheRead: u?.cache_read_input_tokens ?? 0,
+      cacheWrite: u?.cache_creation_input_tokens ?? 0,
+      side,
+      usd: seen.usd ?? null,
+      images: 0,
+    });
   }
 }
