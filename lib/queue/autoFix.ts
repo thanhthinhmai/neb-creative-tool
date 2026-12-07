@@ -187,6 +187,9 @@ function redIssues<T extends { severity: string; kind: string }>(issues: T[], st
 const clipRed = (qc: ClipQc | null | undefined, strict: boolean, holdDisputed: boolean) =>
   qc ? redIssues(holdDisputed ? qc.issues.filter((i) => !i.disputed) : qc.issues, strict, STRICT_CLIP_KINDS) : [];
 const frameRed = (qc: FrameQc | null | undefined, strict: boolean) => (qc ? redIssues(qc.issues, strict, STRICT_FRAME_KINDS) : []);
+/** A shot's red frame findings. A start/end mismatch no longer matters once the end frame is not sent to the video model. */
+const frameRedOf = (seg: Pick<Seg, 'frameQc' | 'endFrameToVideo'>, strict: boolean) =>
+  frameRed(seg.frameQc, strict).filter((i) => i.kind !== 'pair_mismatch' || seg.endFrameToVideo);
 
 function frameFaults(segs: Seg[], strict: boolean): Fault[] {
   const out: Fault[] = [];
@@ -199,7 +202,7 @@ function frameFaults(segs: Seg[], strict: boolean): Fault[] {
       out.push({ seg, stage: 'frame', signal: REFUSED.test(seg.error ?? '') ? 'refused' : 'failed', reason: seg.error ?? 'the frame failed' });
       continue;
     }
-    const red = frameRed(seg.frameQc, strict);
+    const red = frameRedOf(seg, strict);
     const first = red[0];
     if (!first) continue;
     out.push({
@@ -245,7 +248,15 @@ function approachFor(fault: Fault, history: AutoFixAttempt[], s: AutoFixSettings
   const used = new Set(same.map((h) => h.approach));
   const seg = fault.seg;
   const rewrites = same.filter((h) => h.approach === 'rewrite' || h.approach === 'rewrite_frame' || h.approach === 'rewrite_motion').length;
+  // Only an end frame the video model gets can be dropped; the drawn frame stays for checking.
+  const canDrop = Boolean(seg.endFrameUrl && seg.endFrameToVideo);
   if (fault.stage === 'frame') {
+    // Start and end are not one shot (the clip would jump-cut to the end): drawn again once, the
+    // end from the start (replica.ts endFromStart); still apart, the clip is made from the start alone.
+    if (fault.signal === 'pair_mismatch') {
+      if (!same.length) return 'same';
+      return canDrop && !used.has('drop_end_frame') ? 'drop_end_frame' : null;
+    }
     // Zoom out needs the reference frame and the drawn one (editorOps); a shot drawn from words
     // alone has neither, and its failed job is never recorded — it looped every 5 minutes on the
     // Navy batch (2e44536b shot 4, 2026-11-22) until redrawn from the check's own rewrite.
@@ -267,7 +278,7 @@ function approachFor(fault: Fault, history: AutoFixAttempt[], s: AutoFixSettings
   if (fault.signal === 'refused' && fallback && !fallbackDead && provider !== fallback && same.length + 1 >= limit) return 'switch_provider';
   // The owner's choice (fallbackOnFault): a wrong clip is remade with the fallback model at
   // once (e.g. Grok first, Flow for the shots it got wrong); later tries stay on it (providerOf).
-  if (s.fallbackOnFault && fallback && !fallbackDead && provider !== fallback && !fault.needsFrame && !frameRed(seg.frameQc, s.strict).length) return 'switch_provider';
+  if (s.fallbackOnFault && fallback && !fallbackDead && provider !== fallback && !fault.needsFrame && !frameRedOf(seg, s.strict).length) return 'switch_provider';
   // Refused ("prominent people"): the same words would be refused again. New words first,
   // without names, teams or lettering (the jersey in the frame stays as drawn).
   if (fault.signal === 'refused' && !used.has('rewrite_motion')) return 'rewrite_motion';
@@ -275,7 +286,10 @@ function approachFor(fault: Fault, history: AutoFixAttempt[], s: AutoFixSettings
   // The frame itself is still red (kept as a best take): every clip made from it inherits the
   // fault (the arena's shot 2: clip after clip "product changed" from a sleeveless frame).
   // Redraw it, with new words, before another clip.
-  if (frameRed(seg.frameQc, s.strict).length && !used.has('rewrite_frame')) return 'rewrite_frame';
+  if (frameRedOf(seg, s.strict).length && !used.has('rewrite_frame')) return 'rewrite_frame';
+  // A picture jump inside the shot is almost always the video model hard-cutting to a separately
+  // drawn end frame (Texas Longhorns, 2026-12-02/03): the end frame goes first, before new words.
+  if (fault.signal === 'frame_jump' && canDrop && !used.has('drop_end_frame')) return 'drop_end_frame';
   const motion = seg.qc?.suggestion?.motion && !seg.qc.suggestion.appliedAt ? 'suggestion' : null;
   // The same words once at most per shot: the fault's name changes from take to take
   // (drift, then a jump, then a wrong number), and counting per name gave the Rays
@@ -287,8 +301,6 @@ function approachFor(fault: Fault, history: AutoFixAttempt[], s: AutoFixSettings
   if (!same.length) return motion ?? fresh;
   if (motion && !used.has('suggestion')) return 'suggestion';
   if (same.length + 1 < limit) return rewrites < 2 ? 'rewrite_motion' : fresh;
-  // Only an end frame the video model gets can be dropped; the drawn frame stays for checking.
-  const canDrop = Boolean(seg.endFrameUrl && seg.endFrameToVideo);
   const ladder = [rewrites < 2 ? 'rewrite_motion' : null, canDrop ? 'drop_end_frame' : null, 'redraw_frame'].filter(Boolean) as string[];
   return ladder.find((a) => !used.has(a)) ?? null;
 }
@@ -878,6 +890,8 @@ async function sweep(runId: string, dry: boolean, depth = 0): Promise<{ stage: S
   const stoppedFaults: Fault[] = [];
   const plan: AutoFixPlan[] = [];
   let queued = 0;
+  // End frames dropped at the frame stage: nothing to queue, the shot just stops being red.
+  let dropped = 0;
   const waiting: string[] = [];
   let waitUntil = Infinity;
   for (const fault of faults) {
@@ -946,6 +960,14 @@ async function sweep(runId: string, dry: boolean, depth = 0): Promise<{ stage: S
       flowSpent += flow;
       continue;
     }
+    if (fault.stage === 'frame' && approach === 'drop_end_frame') {
+      await db.update(segments).set({ endFrameToVideo: false }).where(eq(segments.id, fault.seg.id));
+      console.log(`[auto-fix] ${shot}: start and end frames do not match after a redraw — the clip will be made from the start frame only`);
+      row.credits = 0;
+      row.flowCredits = 0;
+      dropped++;
+      continue;
+    }
     try {
       spent += await queueFix(fault, approach, attempt, provider, s.fallbackVideo.trim());
       flowSpent += flow;
@@ -957,6 +979,8 @@ async function sweep(runId: string, dry: boolean, depth = 0): Promise<{ stage: S
   }
 
   if (dry) return { stage, plan, waiting: false };
+  // Nothing in flight and a shot stopped being red: carry on (approve) from a fresh look.
+  if (dropped && !queued && depth < 3) return sweep(runId, false, depth + 1);
 
   // Autopilot: a shot out of tries keeps its best take, and the run goes on.
   if (autopilot && s.bestTake && stoppedFaults.length) {

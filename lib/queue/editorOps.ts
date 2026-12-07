@@ -11,7 +11,7 @@ import { flowGenerationCredits } from '../providers/flowCredits';
 import { getSetting } from '../settings/general';
 import { getStyle } from '../domain/styles';
 import { composeFramePrompt, composeAnimationPrompt, withReferenceGuide } from '../domain/compose';
-import { estimateRegen, estimateNewClip, estimateFrameRedraw, type RegenMode } from '../domain/pricing';
+import { COPIED_END_FRAME_CALLS, estimateRegen, estimateNewClip, estimateFrameRedraw, type RegenMode } from '../domain/pricing';
 import { currentPriceSheet } from '../domain/priceSheet';
 import { rewritePrompts } from '../planner/rewrite';
 import { EXPORT_RATIOS, renderRun } from '../render/render';
@@ -66,13 +66,13 @@ import { removeVeoWatermark } from '../render/veoWatermark';
  * with no choice uses the default in force (Settings › General).
  */
 export function flowCreditsOf(
-  seg: { genLength: number; needsEndFrame: boolean },
+  seg: { genLength: number; needsEndFrame: boolean; sceneUrl?: string | null },
   run: { imageProvider: string | null; videoProvider: string | null },
   opts: { videoProvider?: string | null; frameOnly?: boolean; mode: RegenMode },
 ): number {
   const videoChoice = normalizeVideoChoice(opts.videoProvider ?? run.videoProvider) ?? normalizeVideoChoice(getSetting('VIDEO_PROVIDER'));
   const imageChoice = normalizeImageChoice(run.imageProvider) ?? normalizeImageChoice(getSetting('IMAGE_PROVIDER'));
-  const frames = opts.frameOnly || opts.mode === 'frame_and_video' ? (seg.needsEndFrame ? 2 : 1) : 0;
+  const frames = opts.frameOnly || opts.mode === 'frame_and_video' ? (seg.needsEndFrame ? (seg.sceneUrl ? 1 + COPIED_END_FRAME_CALLS : 2) : 1) : 0;
   return flowGenerationCredits({ videoChoice, imageChoice, genLength: seg.genLength, video: !opts.frameOnly, frames });
 }
 

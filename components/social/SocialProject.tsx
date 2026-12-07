@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { PHOTO_MOVES, SHOT_METHODS, TEXT_POSITIONS, TEXT_SIZES } from '@/lib/social/schema';
 import { motionWarnings } from '@/lib/domain/motion';
 import { displayText } from '@/lib/domain/captions';
+import { COPIED_END_FRAME_CALLS } from '@/lib/domain/pricing';
 import { AD_KIND_OPTIONS, AdKindPicker, type AdKindId } from '../voice/AdKind';
 import { VoiceSelect } from '../voice/VoiceSelect';
 import { VoiceLinesEditor, type EditableLine } from '../voice/VoiceLinesEditor';
@@ -245,7 +246,7 @@ export function SocialProject({ id }: { id: string }) {
     const byCopy = meta.pipeline === 'copy';
     // The copy route draws end frames too, with the dearer edit model; the
     // prompt route draws one frame per shot from words.
-    const copyFrames = byCopy ? copies.reduce((n, s) => n + ((s.useEndFrame || meta.startEndFrames) && analysis?.detected.find((d) => 'refIndex' in s && d.index === s.refIndex)?.lastFrameUrl ? 2 : 1), 0) : copies.length;
+    const copyFrames = byCopy ? copies.reduce((n, s) => n + ((s.useEndFrame || meta.startEndFrames) && analysis?.detected.find((d) => 'refIndex' in s && d.index === s.refIndex)?.lastFrameUrl ? 1 + COPIED_END_FRAME_CALLS : 1), 0) : copies.length;
     const frames = copyFrames + ai.length;
     const secondsOf = (s: Planned) => {
       const ref = analysis?.detected.find((d) => d.index === s.refIndex);
@@ -908,7 +909,7 @@ function ShotRow(props: {
             {byCopy && (
               <label
                 className="flex items-center gap-2 text-caption text-ink-2"
-                title="The end frame is always drawn, to check the shot against the reference's last moment. Ticked: the video model also gets it and lands the clip on it — for shots where the product turns or a hand enters or leaves. Leave it off for a plain camera push-in (the model can jump-cut to a separate end frame)."
+                title="Ticked: an end frame is drawn from this shot's start frame, changed only the way the reference changes (the product turns, a hand enters or leaves), and the video model lands the clip on it. Leave it off for a plain camera push-in: the camera move goes in the motion text (an end frame there can make the model jump-cut to it)."
               >
                 <input
                   type="checkbox"

@@ -23,9 +23,11 @@ import type { Box } from './clipQcTypes';
  * description of a set is always looser than the set.
  *
  * The last frame is redrawn the same way, from the reference's last frame and
- * the same photos — NOT with the new first frame as a reference: handed that,
- * the model copied its view, and a jersey that turns to show its back ended
- * on its front again. The same photos are what keep it the same jersey. The
+ * the same photos (handed only our new first frame, the model copied its view
+ * and a turning jersey ended on its front again), then edited to match our
+ * first frame's backdrop, light and size (matchEndToStart, since 2026-12-07):
+ * drawn on its own it came back closer or on another backdrop, and the clip
+ * jump-cut to it. The
  * video model then moves from one frame to the other. Its clip (4s at the least) is then retimed to the shot's
  * exact length: trimming it would cut the motion off half way, before the
  * garment had turned.
@@ -391,13 +393,113 @@ export async function drawReplicaFrames(args: {
       if (attempt >= 2) throw new Error('The image model returned the reference frame unchanged (our product was never drawn in). Redraw again, or change the picture text.');
     }
   };
-  // The start against the set frames of the shots around it; then the end against
-  // our own start, so the pair is one place: drawn side by side they came back on two
-  // tones of the same backdrop, and the clip morphed between them.
+  // The start against the set frames of the shots around it.
   const frameUrl = await drawChecked(shot.sceneUrl, shot.framePrompt, shot.setUrls ?? []);
-  const endFrameUrl =
-    shot.needsEndFrame && shot.sceneEndUrl ? await drawChecked(shot.sceneEndUrl, shot.endFramePrompt || shot.framePrompt, [frameUrl]) : null;
-  return { frameUrl, endFrameUrl };
+  if (!(shot.needsEndFrame && shot.sceneEndUrl)) return { frameUrl, endFrameUrl: null };
+  const sceneEnd = shot.sceneEndUrl;
+  // The end against the reference's last frame, with our start as the set frame: this keeps our
+  // product's design on the side that turns into view (the Navy back's small patches).
+  const drawn = await drawChecked(sceneEnd, shot.endFramePrompt || shot.framePrompt, [frameUrl]);
+  if (!matchEndToStart()) return { frameUrl, endFrameUrl: drawn };
+  // Then matched to our start, so the pair is one place and the clip does not jump to it.
+  const matched = await matchEnd({ drawnEnd: drawn, frameUrl, sceneUrl: shot.sceneUrl, sceneEndUrl: sceneEnd, photos: allPhotos, image, aspectRatio, beforeCall: args.beforeCall }).catch((err) => {
+    console.warn(`[replica] matching the end frame to the start failed, keeping it as drawn: ${err instanceof Error ? err.message : err}`);
+    return null;
+  });
+  return { frameUrl, endFrameUrl: matched ?? drawn };
+}
+
+/**
+ * On (owner's go, 2026-12-07): the end frame is drawn a second time as an edit of our START
+ * frame (image 1), with the end drawn from the reference (image 2) as the guide to the product's
+ * side, design and hands — the same backdrop, props, light, tone, hanger and size as the start,
+ * moved only as the reference's own pair moves. Drawn on its own from the reference's last
+ * frame, the end came back closer, on another tone of backdrop or another hanger, and the video
+ * model drifted and then hard-cut to it mid-shot (Texas Longhorns, 2026-12-02/03).
+ * Tested 2026-12-07 on Rays s6, 49ers s4, Navy s4, Book Nook s2 (docs/end-from-start, Codex):
+ *   - the end straight from our start + photos: pair matched, but the Navy back lost its
+ *     collar and sleeve patches (once blank);
+ *   - the drawn end as image 1, "match it to image 2": the model hardly changed it;
+ *   - this order: every patch kept, edge change vs our start 6.0 / 18.3 (was 11.1 / 36.4,
+ *     the reference's 8.4 / 17.5), the vest's size and sheen back to the start's.
+ * Two calls per end frame (COPIED_END_FRAME_CALLS). Off = the end as drawn from the reference.
+ *
+ * OFF after the clip test the same day (Rays s6, Flow Veo 3.1 Fast, 8 s, same start and motion):
+ * with the matched end, Veo ignored it until the last frame — once a made-up back ("ICANE 15")
+ * and a second turn, once "PLAYER 00" for the whole clip and then a hard cut to the end frame on
+ * the last frame; with the end as drawn from the reference it turned once and landed on it.
+ * The frame measure said the matched pair was closer; the clips said otherwise. Kept as a switch.
+ */
+export function matchEndToStart(): boolean {
+  return false;
+}
+
+/**
+ * Below this the matched end is our start frame handed back (sameImage.ts scale). Far under
+ * UNCHANGED_BELOW: a right end frame keeps most of the start (a hand coming into a corner can
+ * read 2–5), so only a near-copy is caught here; an end that misses the change is the frame
+ * check's to report (pair_mismatch).
+ */
+const PAIR_UNCHANGED_BELOW = 1.5;
+
+export function matchEndInstruction(args: { refPair: boolean; photos: number }): string {
+  const photoFirst = args.refPair ? 5 : 3;
+  const photoIds = args.photos > 1 ? `Images ${photoFirst} and ${photoFirst + 1} show` : `Image ${photoFirst} shows`;
+  return [
+    'Image 1 is a real photograph: the FIRST moment of one continuous video shot. Draw the LAST moment of that same shot — ' +
+      'the same photograph a few seconds later, as if the camera kept rolling.',
+    'Image 2 shows how our product must look at that last moment: which side faces the camera, how far it has turned, and every ' +
+      'name, number, patch, logo, trim and colour on that side exactly where image 2 has them (small patches at the collar and on the ' +
+      'sleeves included); also where the hands and arm are (a hand let go or coming in). But image 2 was photographed separately: ' +
+      'its size, framing, backdrop, light, hanger and fabric sheen are wrong. Take from image 2 only the product\'s side and design and the hands.',
+    'Everything else stays exactly as in image 1: the backdrop, wall, surface and props and where each sits; the light, its direction ' +
+      'and the colour tone; the hanger and the rail; the person, their face, hair, skin and clothes; the fabric\'s look and sheen; and ' +
+      'the product\'s size, shape, length and drape.',
+    args.refPair
+      ? 'Images 3 and 4 are the first and last moment of the reference shot this one copies. The camera framing and the product\'s ' +
+        'size and place are image 1\'s, changed only as much as image 4 differs from image 3 (if the reference camera holds still, they ' +
+        'are exactly image 1\'s). Take nothing else from images 3 and 4: not their product, set, person or face.'
+      : 'The camera position, lens, framing and crop, and the product\'s size and place in the frame, are image 1\'s.',
+    args.photos ? `${photoIds} our product's design: the product must still match it.` : '',
+    'It must look like a real photograph of a real full-size product. No on-screen text, captions or watermarks.',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+/**
+ * The drawn end frame edited to match our start frame (matchEndToStart). Throws when the model
+ * hands back our start unchanged twice; the caller then keeps the end as drawn.
+ */
+export async function matchEnd(args: {
+  drawnEnd: string;
+  frameUrl: string;
+  sceneUrl: string;
+  sceneEndUrl: string;
+  photos: string[];
+  image: ImageProvider;
+  aspectRatio: '9:16' | '1:1' | '16:9';
+  beforeCall?: () => Promise<void>;
+}): Promise<string> {
+  const budget = args.image.maxRefs ?? 4;
+  // The drawn end and our start always; the reference pair (how the camera moves) next; a photo when there is room (Flow takes 3).
+  const refPair = budget >= 4;
+  const photos = args.photos.slice(0, Math.max(0, Math.min(1, budget - (refPair ? 4 : 2))));
+  const prompt = matchEndInstruction({ refPair, photos: photos.length });
+  const refs = [args.frameUrl, args.drawnEnd, ...(refPair ? [args.sceneUrl, args.sceneEndUrl] : []), ...photos];
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    await args.beforeCall?.();
+    const out = await args.image.generate({ prompt, aspectRatio: args.aspectRatio, referenceUrls: refs });
+    throwIfCancelled();
+    const url = await removeLetterbox(await persistRemote(out.imageUrl, 'jpg'));
+    const fromStart = await imageDifference(args.frameUrl, url);
+    if (fromStart != null && fromStart < PAIR_UNCHANGED_BELOW) {
+      console.warn(`[replica] matched end frame came back as our start frame unchanged (difference ${fromStart.toFixed(1)})`);
+      continue;
+    }
+    return url;
+  }
+  throw new Error('the image model handed back the start frame unchanged twice');
 }
 
 /**

@@ -43,6 +43,41 @@ export async function imageDifference(aUrl: string, bUrl: string): Promise<numbe
 }
 
 /**
+ * How two pictures differ at their edges (a ring 3 cells wide, mostly backdrop) and in
+ * overall brightness, on the same grey grid. For a start/end pair: the product in the middle
+ * may turn, but the backdrop round it and the light should not change (pair_mismatch).
+ */
+export async function edgeDifference(aUrl: string, bUrl: string): Promise<{ edge: number; brightness: number } | null> {
+  const a = localPath(aUrl);
+  const b = localPath(bUrl);
+  if (!a || !b) return null;
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'edge-'));
+  try {
+    const [x, y] = await Promise.all([grey(a, dir, 'a'), grey(b, dir, 'b')]);
+    if (x.length !== W * H || y.length !== W * H) return null;
+    const R = 3;
+    let edge = 0;
+    let n = 0;
+    let shift = 0;
+    for (let r = 0; r < H; r++) {
+      for (let c = 0; c < W; c++) {
+        const i = r * W + c;
+        shift += y[i] - x[i];
+        if (r < R || r >= H - R || c < R || c >= W - R) {
+          edge += Math.abs(x[i] - y[i]);
+          n++;
+        }
+      }
+    }
+    return { edge: edge / n, brightness: shift / (W * H) };
+  } catch {
+    return null;
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/**
  * Below this the redraw MAY be the reference frame handed back — never proof of it.
  * 2026-11-21: Nano Banana edits keep the scene so closely (only the garment
  * changes) that correct redraws read 2.1–5.0 (a fade-to-black end frame 2.1, a

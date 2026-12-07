@@ -19,6 +19,7 @@ import { clipGradeIssues, gradeCheckOn } from './gradeMeasure';
 import { missesText, placeOf, regionMisses } from './qcMisses';
 import { arenaOf } from './arena';
 import { setFramesFor } from './setFrames';
+import { edgeDifference } from './sameImage';
 
 /**
  * The automatic checks of a Social shot — the in-app half of the social-qc
@@ -130,6 +131,21 @@ font, outline, patch design. Lettering that reads differently, garbles or
 loses a part is product_changed — these crops show what the small tiles
 cannot, so judge lettering from them.
 
+TURNS AND THE END FRAME. When the product turns, the side that comes into view
+is not in the START FRAME: compare it with the END FRAME (when given) and the
+PRODUCT PHOTOS. From the first moment that side is readable, every name and
+number on it must read as in the END FRAME and the photos, at every moment
+after — a side that reads other letters for part of the clip (a placeholder
+"PLAYER 00", a made-up name or number) and only the right ones at the end is
+product_changed, severe, even though the clip ends right. Read the lettering
+of that side in every moment where it shows, not only in the last.
+
+LAST MOMENTS, when given: the clip's final frames, six across. The clip must
+arrive at its last frame through the motion it was doing. A switch or
+crossfade in these frames — lettering, side, pose or framing changing within a
+frame or two, ghosted double letters, one picture fading into another — is
+frame_jump, severe, with the time of the frame where it shows.
+
 SUDDEN CHANGES, when given: a detector marked up to three moments where one
 area of OUR CLIP changes far more than the rest of the picture for a frame or
 two — the kind of glitch that falls between the 12 moments. Each row is the
@@ -176,6 +192,28 @@ async function strip(file: string, fromS: number, seconds: number, dir: string, 
     '-frames:v', '1', '-q:v', '4', out,
   ]);
   return readFile(out);
+}
+
+/** Seconds before a clip's end that LAST MOMENTS shows. */
+const LAST_MOMENTS_AT = [0.65, 0.45, 0.3, 0.18, 0.09, 0.03];
+
+/**
+ * The clip's last frames, 6 across: where a video model switches or crossfades into the end
+ * frame (a Rays turn read "PLAYER 00" for the whole clip and "DÍAZ 2" only on its last frame,
+ * 2026-12-07) — after the 12 moments, which stop short of the end.
+ */
+async function lastMoments(file: string, length: number, dir: string): Promise<{ data: Buffer; times: number[] } | null> {
+  const times = LAST_MOMENTS_AT.map((d) => Math.max(0, length - d));
+  if (length < 1) return null;
+  const files: string[] = [];
+  for (const [k, t] of times.entries()) {
+    const f = path.join(dir, `last${k}.jpg`);
+    await ffmpeg(['-ss', t.toFixed(3), '-i', file, '-frames:v', '1', '-vf', 'scale=256:-2', '-q:v', '4', '-y', f]);
+    files.push(f);
+  }
+  const out = path.join(dir, 'last.jpg');
+  await ffmpeg([...files.flatMap((f) => ['-i', f]), '-filter_complex', `${files.map((_, k) => `[${k}:v]`).join('')}hstack=inputs=${files.length}`, '-frames:v', '1', '-q:v', '4', '-y', out]);
+  return { data: await readFile(out), times };
 }
 
 const jpeg = (data: Buffer): Anthropic.ImageBlockParam => ({
@@ -504,6 +542,8 @@ export async function checkClip(args: {
       const ref = args.referenceUrl ? localPath(args.referenceUrl) : null;
       const theirs = ref ? await strip(ref, refStartS, seconds, dir, 'ref').catch(() => null) : null;
       const closeUps = await closeUpBlocks(file, args.frameUrl, Math.min(seconds, length), args.shot ?? null, dir, args.marks);
+      // With an end frame: the clip's last frames, where a switch into it shows.
+      const last = args.endFrameUrl ? await lastMoments(file, length || seconds, dir).catch(() => null) : null;
       const content: Anthropic.Beta.BetaContentBlockParam[] = [
         { type: 'text', text: 'START FRAME:' },
         await imageBlock(args.frameUrl),
@@ -520,6 +560,12 @@ export async function checkClip(args: {
         { type: 'text', text: `Asked of the clip: ${args.motion}\nCamera fixed: ${args.cameraFixed ? 'yes' : 'no'}` },
         ...(args.ad ? await adNotes(args.shot?.runId ?? '', args.ad.styleId, args.shot?.index ?? null) : await qcNotesFor(args.shot, 'clip').then((n) => notesText(n)).then((t) => (t ? [{ type: 'text' as const, text: t }] : []))),
         ...closeUps,
+        ...(last
+          ? [
+              { type: 'text' as const, text: `LAST MOMENTS of OUR CLIP (left to right at ${last.times.map((t) => t.toFixed(2) + 's').join(', ')}; the last is the clip's final frame):` },
+              jpeg(last.data),
+            ]
+          : []),
       );
       const out = await structured<z.infer<typeof QcModel>>({ task: 'qc-clip', system: args.ad ? AD_QC_SYSTEM : QC_SYSTEM, content, format: QcModel, model: qcModel() });
       if (out.suggestion?.motion?.trim()) suggestion = { picture: null, motion: out.suggestion.motion.trim(), why: out.suggestion.why };
@@ -622,7 +668,22 @@ product photos for the product. List every defect:
                    a Longhorns jersey). That is severe; say where it is. OUR
                    product's team logo in the set is right, not added text.
   not_photographic looks illustrated or rendered, not a real photo
-  other
+  pair_mismatch    (end frame only, frame "end") our START and END frames are
+                   the first and last moment of ONE continuous clip: the video
+                   model moves from one to the other, and where they disagree
+                   it hard-cuts to the end mid-shot. Compare OUR start with OUR
+                   end, against how the REFERENCE start changes into the
+                   REFERENCE end. Report it when, between our two frames:
+                   the backdrop, surface, props, light or colour tone differ
+                   (another tone of the same fur, another hanger, a prop gone);
+                   the camera is closer, wider or at another angle by clearly
+                   more than the reference's own pair moves (an end ~25% closer
+                   while the reference holds its framing is severe); the product
+                   changes size, shape, colour or design beyond the turn the
+                   reference makes; the person changes; or the end does NOT show
+                   the change the reference's end shows (the product did not
+                   turn, the hand did not come in) — the end is then useless.
+                   Severe when the clip would visibly jump or miss the change.
 
 Severe = a viewer would notice it, or the video made from it would be wrong:
 any wrong side, wrong number or name, a missing or misplaced patch, clearly
@@ -703,6 +764,37 @@ box. The clip check crops these areas at full size to see lettering change, so
 list them even when the frame is right.
 `.trim();
 
+/**
+ * Our start/end pair against the reference's, measured (sameImage.ts edgeDifference): the
+ * backdrop at the frame's edges and the overall light should change no more between our two
+ * frames than between the reference's. Notes only (minor): the frame check's model judges
+ * whether the clip would jump (pair_mismatch), and gets these numbers.
+ */
+export const PAIR_LIMITS = {
+  /** Our edges change this much more than the reference's (grey 0–255), and at least twice as much. */
+  edgeOver: 12,
+  /** Our overall brightness moves this much more than the reference's. */
+  brightnessOver: 12,
+};
+
+async function pairMeasure(start: string, end: string, refStart: string, refEnd: string): Promise<{ notes: FrameQcIssue[]; text: string } | null> {
+  const [ours, ref] = await Promise.all([edgeDifference(start, end), edgeDifference(refStart, refEnd)]);
+  if (!ours || !ref) return null;
+  const f = (v: number) => v.toFixed(1);
+  const notes: FrameQcIssue[] = [];
+  if (ours.edge >= ref.edge + PAIR_LIMITS.edgeOver && ours.edge >= 2 * ref.edge) {
+    notes.push({ kind: 'pair_mismatch', severity: 'minor', frame: 'end', note: `Measured: the backdrop at the edges changes ${f(ours.edge)} between our start and end frames, ${f(ref.edge)} in the reference — another set, tone or framing; the clip may jump to the end.` });
+  }
+  const light = Math.abs(ours.brightness - ref.brightness);
+  if (light >= PAIR_LIMITS.brightnessOver) {
+    notes.push({ kind: 'pair_mismatch', severity: 'minor', frame: 'end', note: `Measured: our end frame is ${ours.brightness > ref.brightness ? 'brighter' : 'darker'} than our start by ${f(light)} more than the reference's end is — the light changes between the pair.` });
+  }
+  return {
+    notes,
+    text: `edges change ours ${f(ours.edge)} vs reference ${f(ref.edge)}; brightness shift ours ${f(ours.brightness)} vs reference ${f(ref.brightness)}.`,
+  };
+}
+
 /** Check a shot's drawn frames. Never throws: a check that fails says so in `error`. */
 export async function checkFrames(args: {
   frameUrl: string;
@@ -724,7 +816,10 @@ export async function checkFrames(args: {
   const checkedAt = new Date().toISOString();
   // The person framed as in the reference frame (face size and place), measured: notes only.
   const faceNotes = faceCheckOn() ? await frameFaceIssues(args.sceneUrl, args.frameUrl).catch(() => []) : [];
-  if (!ENABLED || isMock()) return { verdict: faceNotes.length ? 'warn' : 'pass', issues: faceNotes, checkedAt };
+  // The pair measured: does our backdrop or light change between start and end more than the reference's does?
+  const pair = args.endFrameUrl && args.sceneEndUrl ? await pairMeasure(args.frameUrl, args.endFrameUrl, args.sceneUrl, args.sceneEndUrl).catch(() => null) : null;
+  const pairNotes = pair?.notes ?? [];
+  if (!ENABLED || isMock()) return { verdict: faceNotes.length || pairNotes.length ? 'warn' : 'pass', issues: [...faceNotes, ...pairNotes], checkedAt };
   try {
     const content: Anthropic.Beta.BetaContentBlockParam[] = [
       { type: 'text', text: 'REFERENCE FRAME:' },
@@ -764,7 +859,8 @@ export async function checkFrames(args: {
       text:
         `PICTURE (the start frame was drawn from this):\n${args.instruction}` +
         (args.endInstruction ? `\n\nEND FRAME PICTURE:\n${args.endInstruction}` : '') +
-        (args.motion ? `\n\nMOTION:\n${args.motion}` : ''),
+        (args.motion ? `\n\nMOTION:\n${args.motion}` : '') +
+        (pair ? `\n\nPAIR MEASURED (grey difference 0–255): ${pair.text}` : ''),
     });
     const notes = notesText(await qcNotesFor(args.shot, 'frame'));
     if (notes) content.push({ type: 'text', text: notes });
@@ -777,8 +873,10 @@ export async function checkFrames(args: {
     const out = await structured<z.infer<typeof FrameQcModel>>({ task: 'qc-frame', system: FRAME_QC_SYSTEM, content, format: FrameQcModel, model: qcModel() });
     const okBox = (b: { x0: number; y0: number; x1: number; y1: number } | null) =>
       b && b.x1 > b.x0 && b.y1 > b.y0 && [b.x0, b.y0, b.x1, b.y1].every((v) => v >= 0 && v <= 1) ? b : null;
-    const issues: FrameQcIssue[] = [...faceNotes, ...out.issues
-      .filter((i) => i.frame === 'start' || args.endFrameUrl)
+    const fromModel = out.issues.filter((i) => (i.frame === 'start' && i.kind !== 'pair_mismatch') || args.endFrameUrl);
+    // A measured note says what the model already reported as a pair mismatch: kept once, the model's.
+    const measured = fromModel.some((i) => i.kind === 'pair_mismatch') ? [] : pairNotes;
+    const issues: FrameQcIssue[] = [...faceNotes, ...measured, ...fromModel
       .map((i) => ({
         kind: i.kind,
         severity: i.severity,
@@ -794,7 +892,7 @@ export async function checkFrames(args: {
         : null;
     return { verdict, issues, suggestion, marks: cleanMarks(out.marks), checkedAt };
   } catch (err) {
-    return { verdict: 'warn', issues: [], checkedAt, error: err instanceof Error ? err.message : String(err) };
+    return { verdict: 'warn', issues: pairNotes, checkedAt, error: err instanceof Error ? err.message : String(err) };
   }
 }
 

@@ -12,6 +12,7 @@ import { framingOfFrames } from './analyze';
 import { freeLengthFor, socialPipeline } from './pipeline';
 import type { OverlayStyle } from '../domain/captions';
 import { currentPriceSheet, type ModelChoices } from '../domain/priceSheet';
+import { COPIED_END_FRAME_CALLS } from '../domain/pricing';
 import { usableGenLengths, RUN_STAGES, type GenLength } from '../domain/types';
 import { run as ffmpeg, frameSize } from '../render/ffmpeg';
 import { localPath, save } from '../storage';
@@ -251,10 +252,10 @@ export function estimateClone(plan: StoredPlan, detected: DetectedShot[], models
   const aiShots = list.filter((s) => generated(s.spec.method));
   const aiSeconds = aiShots.reduce((n, s) => n + genLengthFor(s.seconds, s.spec.method), 0);
   const copying = socialPipeline() === 'copy';
-  const frameCount = aiShots.reduce((n, s) => n + (copying && s.spec.method === 'replicate' && s.spec.useEndFrame ? 2 : 1), 0);
+  const frameCount = aiShots.reduce((n, s) => n + (copying && s.spec.method === 'replicate' && s.spec.useEndFrame ? 1 + COPIED_END_FRAME_CALLS : 1), 0);
   const characterKey = plan.character && list.some((s) => s.spec.method === 'ai' && s.spec.hasPerson);
   const talentKey = copying && list.some((s) => s.spec.method === 'replicate' && s.spec.hasPerson);
-  const copyFrames = copying ? aiShots.reduce((n, s) => n + (s.spec.method === 'replicate' ? (s.spec.useEndFrame ? 2 : 1) : 0), 0) : 0;
+  const copyFrames = copying ? aiShots.reduce((n, s) => n + (s.spec.method === 'replicate' ? (s.spec.useEndFrame ? 1 + COPIED_END_FRAME_CALLS : 1) : 0), 0) : 0;
   const framesUsd = copyFrames * (prices.replicaImageUsd ?? prices.imageUsd) + (frameCount - copyFrames + (characterKey ? 1 : 0) + (talentKey ? 1 : 0)) * prices.imageUsd;
   const videosUsd = aiSeconds * prices.videoUsdPerSec;
   return {

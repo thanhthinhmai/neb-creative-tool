@@ -15,6 +15,7 @@ import { predictWordTimings } from '../domain/prosody';
 import { save, localPath } from '../storage';
 import { mockMediaIsReal, makeImage, makeClip } from '../render/placeholder';
 import { getSetting } from '../settings/general';
+import { withNoCutGuard } from '../domain/motion';
 
 /**
  * Every external media vendor sits behind one of these three interfaces.
@@ -331,7 +332,38 @@ export function imageProviderFor(choice?: string | null): ImageProvider {
  * The video provider for one run: its own choice in the wizard
  * (runs.videoProvider, e.g. "flow:Veo 3.1 - Lite"), or the environment's.
  */
+const noCutWrapped = new WeakMap<VideoProvider, VideoProvider>();
+
+/**
+ * Every clip asked for as one continuous take (lib/domain/motion.ts NO_CUT_GUARD), here so the
+ * prompts already stored on runs get it too. OFF unless NO_CUT_GUARD=1: tested 2026-12-07 on Rays s6
+ * (Flow Veo 3.1 Fast, the same start and end frames and motion): without it 3 of 3 clips turned once
+ * and landed clean; with it the one clip made a made-up back ("MEADORS 22") and crossfaded to the end
+ * frame on its last frames. It did not save the matched-end pair either (2 of 2 still switched at the end). Mocks are left alone: their output hashes the prompt.
+ */
+function noCut(base: VideoProvider): VideoProvider {
+  if (base.name.startsWith('mock') || process.env.NO_CUT_GUARD !== '1') return base;
+  let wrapped = noCutWrapped.get(base);
+  if (!wrapped) {
+    wrapped = {
+      get name() {
+        return base.name;
+      },
+      get supportedLengths() {
+        return base.supportedLengths;
+      },
+      generate: (req) => base.generate({ ...req, prompt: withNoCutGuard(req.prompt, Boolean(req.endFrameUrl)) }),
+    };
+    noCutWrapped.set(base, wrapped);
+  }
+  return wrapped;
+}
+
 export function videoProviderFor(choice?: string | null): VideoProvider {
+  return noCut(videoProviderOf(choice));
+}
+
+function videoProviderOf(choice?: string | null): VideoProvider {
   const { vendor, model } = parseChoice(normalizeVideoChoice(choice));
   if (vendor === 'flow') return once(`video:flow:${model}`, () => new FlowVideoProvider(model ?? undefined));
   if (vendor === 'grok') return once('video:grok', () => new GrokVideoProvider());

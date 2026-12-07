@@ -118,3 +118,25 @@ const WARNINGS: { re: RegExp; say: string }[] = [
 export function motionWarnings(subject: string): string[] {
   return WARNINGS.filter((w) => w.re.test(subject)).map((w) => w.say);
 }
+
+/**
+ * Said to the video model on every clip (lib/providers/index.ts videoProviderFor). In-shot jumps
+ * seen on the clones: Veo hard-cutting to the end frame, and the product's lettering switching to
+ * other letters mid-clip ("PLAYER 00" for most of a Rays turn, then "DÍAZ 2" on the last frame;
+ * a made-up "ICANE 15" back, 2026-12-07).
+ */
+export const NO_CUT_GUARD =
+  'One continuous shot from the first frame to the last, filmed in a single take: no cut, no jump, no flash, no fade and no ' +
+  'change of camera angle. The product stays the very same product all the way through: every name, number, logo and patch ' +
+  'on each of its sides keeps its exact letters, digits and look, and never turns into other letters or numbers.';
+
+/** The extra line for a clip that also gets an end frame. */
+export const NO_CUT_END_GUARD =
+  'The clip reaches its final frame through that one continuous motion, arriving there smoothly — never a sudden switch to it at the end.';
+
+/** The prompt with the no-cut guard added once (a prompt that has it already is left as is). */
+export function withNoCutGuard(prompt: string, endFrame: boolean): string {
+  if (prompt.includes(NO_CUT_GUARD.slice(0, 40))) return prompt;
+  const base = prompt.trim().replace(/\.*$/, '.');
+  return [base, NO_CUT_GUARD, endFrame ? NO_CUT_END_GUARD : ''].filter(Boolean).join(' ');
+}

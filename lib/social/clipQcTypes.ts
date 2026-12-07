@@ -95,6 +95,9 @@ export const FRAME_QC_KINDS = [
   // Script ads: the person is not the character drawn before; the picture is not what the prompt asked.
   'character_wrong',
   'prompt_mismatch',
+  // The start and end frames are not one continuous shot (another backdrop, light or size, or
+  // the end misses the reference's change): the clip would jump-cut to the end frame.
+  'pair_mismatch',
   'other',
 ] as const;
 export type FrameQcKind = (typeof FRAME_QC_KINDS)[number];
@@ -110,6 +113,7 @@ export const FRAME_QC_LABEL: Record<FrameQcKind, string> = {
   not_photographic: 'Looks illustrated, not a photo',
   character_wrong: 'Not the same person as the character',
   prompt_mismatch: 'Picture unlike what was asked',
+  pair_mismatch: 'Start and end frames do not match (the clip would jump)',
   other: 'Other',
 };
 

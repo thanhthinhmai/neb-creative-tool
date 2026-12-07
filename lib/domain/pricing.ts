@@ -222,9 +222,15 @@ export interface FrameKind {
   needsEndFrame?: boolean;
 }
 
+/**
+ * Image calls for a copied shot's end frame: drawn from the reference's last frame, then
+ * matched to the start frame (lib/social/replica.ts matchEndToStart, 2026-12-07). 1 while that is off.
+ */
+export const COPIED_END_FRAME_CALLS = 1;
+
 function framesUsd(prices: PriceSheet, kind: FrameKind = {}): number {
   if (!kind.copied) return prices.imageUsd;
-  return (prices.replicaImageUsd ?? prices.imageUsd) * (kind.needsEndFrame ? 2 : 1);
+  return (prices.replicaImageUsd ?? prices.imageUsd) * (kind.needsEndFrame ? 1 + COPIED_END_FRAME_CALLS : 1);
 }
 
 export function estimateRegen(mode: RegenMode, genLength: GenLength, prices: PriceSheet, kind?: FrameKind): number {
