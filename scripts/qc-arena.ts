@@ -27,6 +27,7 @@ import { runFloOnPlan } from '../lib/flo/plan';
 import { autoFixRun } from '../lib/queue/autoFix';
 import { arenaOf, arenaRuns, forkForArm, markArena } from '../lib/social/arena';
 import { qcAgentKit } from '../lib/social/qcAgent';
+import { handoffPrompt } from '../lib/social/qcReview';
 import { analyzeProject } from '../lib/social/project';
 import { createSocialRun } from '../lib/social/build';
 import { startFromTemplate } from '../lib/social/template';
@@ -141,10 +142,12 @@ async function runAgent(runId: string) {
   for (let session = 1; session <= 20 && !kit.finished(); session++) {
     await log(arena.group, file, `session ${session}`);
     let text = '';
+    let notes = '';
     try {
       for await (const ev of runFloOnPlan({ ctx: { brandId: run!.brandId, brandName: 'QC arena', conversationId: `qc-arena-${runId}` }, system: kit.system, prompt, model: claudeModel(), kit })) {
         if (ev.type === 'activity') await log(arena.group, file, `tool: ${ev.label}`);
         if (ev.type === 'text') text += ev.delta;
+        if (ev.type === 'text') notes += ev.delta;
         if (ev.type === 'text' && ev.delta.includes('\n')) {
           const [done, ...restLines] = text.split('\n');
           if (done.trim()) await log(arena.group, file, `says: ${done.trim()}`);
@@ -156,8 +159,8 @@ async function runAgent(runId: string) {
       await new Promise((r) => setTimeout(r, 60_000));
     }
     if (text.trim()) await log(arena.group, file, `says: ${text.trim()}`);
-    // A new session remembers nothing of the last one: hand it the run as it stands (its own work only).
-    prompt = `You were finishing run ${runId} and stopped before calling finish (step limit or an error). Carry on from where the run is now: start with status, then look again where needed.`;
+    // A new session remembers nothing of the last one: the run as it stands, and its own notes (handoffPrompt).
+    prompt = handoffPrompt(`You were finishing run ${runId} and stopped before calling finish (step limit or an error). Carry on from where the run is now: start with status, then look again where needed.`, notes);
   }
   await log(arena.group, file, `end: ${kit.finished() ?? 'never called finish'}`);
 }

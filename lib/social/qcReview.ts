@@ -36,6 +36,18 @@ export const REVIEW_STALE_MS = 3 * 3_600_000;
 const SESSIONS = 6;
 const running = new Set<string>();
 
+/**
+ * The prompt of the next session after one stopped without finish (an outage, the step
+ * limit, it ended its turn): the run is re-read from status, and the last session's own
+ * notes come with it, so it does not start blind — the progress-notes handoff of
+ * anthropic.com/engineering/effective-harnesses-for-long-running-agents. Its notes are
+ * its words, not the run's state: status stays the truth.
+ */
+export function handoffPrompt(base: string, notes: string): string {
+  const tail = notes.trim().slice(-2500);
+  return tail ? `${base}\n\nYour notes from the last session (what you saw and planned then; check them against status, the run may have moved on):\n${tail}` : base;
+}
+
 export function reviewBlocks(r: AgentReview | null | undefined): boolean {
   return r?.state === 'working' && Date.now() - new Date(r.startedAt).getTime() < REVIEW_STALE_MS;
 }
@@ -64,9 +76,11 @@ async function review(runId: string, gens: number, startedAt: string, stage: Rev
   let prompt = stage === 'frame' ? `Review the frames of run ${runId} before the clips are made. Start with status.` : `Review run ${runId} before it is exported. Start with status.`;
   let error: string | null = null;
   for (let session = 1; session <= SESSIONS && !kit.finished(); session++) {
+    let notes = '';
     try {
       for await (const ev of runFloOnPlan({ ctx: { brandId: run.brandId, brandName: 'QC review', conversationId: `qc-review-${stage}-${runId}` }, system: kit.system, prompt, model: claudeModel(), kit, task: `qc-agent-${stage}` })) {
         if (ev.type === 'activity') console.log(`[qc review] ${run.name}: ${ev.label}`);
+        if (ev.type === 'text') notes += ev.delta;
       }
       error = null;
     } catch (err) {
@@ -76,8 +90,8 @@ async function review(runId: string, gens: number, startedAt: string, stage: Rev
       if (/not signed in|not logged in|no claude access/i.test(error)) break;
       await new Promise((r) => setTimeout(r, 60_000));
     }
-    // A new session remembers nothing of the last one.
-    prompt = `You were reviewing the ${what} of run ${runId} before ${stage === 'frame' ? 'the clips are made' : 'export'} and stopped before calling finish (a step limit or an error). Carry on from where the run is now: start with status.`;
+    // A new session remembers nothing of the last one but the notes handed to it.
+    prompt = handoffPrompt(`You were reviewing the ${what} of run ${runId} before ${stage === 'frame' ? 'the clips are made' : 'export'} and stopped before calling finish (a step limit or an error). Carry on from where the run is now: start with status.`, notes);
   }
   const note = kit.finished();
   const result = {
