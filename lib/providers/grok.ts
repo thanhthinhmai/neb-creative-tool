@@ -2,25 +2,40 @@ import { readAsDataUri } from '../storage';
 import { activeSignal, Cancelled, requestSignal, throwIfCancelled } from './cancel';
 import type { VideoProvider, VideoRequest, VideoResult } from './index';
 import { withApiSlot } from './apiSlots';
-import { allKeys, apiKey, defaultGrokBase, defaultOpenAiBase, keyBaseUrl, keyedFetch } from '../keys';
+import { ACCOUNT_STATUS, allKeys, apiKey, defaultGrokBase, defaultOpenAiBase, keyBaseUrl, keyChain, keyedFetch } from '../keys';
+import { developerClip, type Service } from './flowKey';
 
 /**
- * Video from xAI's Grok Imagine, through an OpenAI-style proxy (9router:
- * POST /v1/videos/generations) or xAI's own API.
+ * Video from xAI's Grok Imagine, on three kinds of server. Every one takes the
+ * start frame and, where it can, the shot's last frame.
  *
- * Image-to-video: the starter frame goes as `image: { url }`. Our frames live on
- * this machine's disk, which the proxy cannot fetch, so they are sent inline
- * as data URIs. Grok has no end-frame input — a requested end frame is dropped
- * (and logged), and a locked camera is asked for in words, there being no
- * camera_fixed switch.
+ * 1. Seedvis (a Grok key added with Base URL https://seedvis.com/api/v1; more
+ *    such servers: GROK_DEVELOPER_HOSTS). Its own route, as for Flow API keys
+ *    (lib/providers/flowKey.ts developerClip):
+ *      POST /developer/generations { model: "grok-imagine-video-1.5", image, lastFrame?, mode: "batch-frame",
+ *                                    duration: "6s" | "10s" | "15s", aspect_ratio, resolution }
+ *      polled until is_final; the clip is outputs[].url.
+ *    6/10/15 s, trimmed to the segment at render. Keys on Seedvis go first.
  *
- * With an image the request is asynchronous: a request_id comes back, and
- * GET /videos/{id} answers {status: "pending"} until the video is ready. A
- * text-only request through the proxy may answer with the finished video
- * ({ data: [{ url }] }) at once; both are handled.
+ * 2. xAI's own API (a key without a Base URL) and 3. OpenAI-style proxies
+ *    (9router…), which pass xAI's request through:
+ *      POST /videos/generations { model, prompt, image: { url }, last_frame?: { url }, duration, aspect_ratio, resolution }
+ *      GET  /videos/{request_id} until { status: "done", video: { url } }
+ *    A last frame needs grok-imagine-video-1.5 (classic grok-imagine-video
+ *    refuses it), so a shot with one is asked of the 1.5 model
+ *    (GROK_VIDEO_END_MODEL overrides). A server that refuses that request
+ *    (400/404/422: nothing was made) is asked again with the start frame only,
+ *    on the usual model, and the drop is logged.
  *
- * Grok renders sound with the picture. It is not used: clips are muted under
- * the run's own soundtrack at render, as every other provider's are.
+ * When every Seedvis key is refused (no credits, no right to the model, rate
+ * limited, signed out) and there are Grok keys on other servers, the clip is
+ * made there: nothing was made on Seedvis, so nothing is paid twice. A clip
+ * Seedvis took and failed is not retried elsewhere.
+ *
+ * Frames live on this machine's disk, which no server can fetch: they go
+ * inline (data URIs / base64). A locked camera is asked for in words, there
+ * being no camera_fixed switch. Grok renders sound with the picture; it is not
+ * used (clips are muted under the run's own soundtrack at render).
  */
 
 /**
@@ -34,25 +49,56 @@ function serverOf(key: string): string {
 
 const isGrokKey = (key: string) => allKeys('GROK_VIDEO_API_KEY').includes(key);
 
+/** Servers that speak Seedvis's own route (POST /developer/generations): GROK_DEVELOPER_HOSTS, comma-separated. */
+const DEVELOPER_HOSTS = (process.env.GROK_DEVELOPER_HOSTS || 'seedvis.com')
+  .split(',')
+  .map((h) => h.trim().toLowerCase())
+  .filter(Boolean);
+
+/** A Grok key whose server is one of DEVELOPER_HOSTS. */
+function onDeveloperRoute(key: string): boolean {
+  if (!isGrokKey(key)) return false;
+  try {
+    const host = new URL(serverOf(key)).hostname.toLowerCase();
+    return DEVELOPER_HOSTS.some((h) => host === h || host.endsWith(`.${h}`));
+  } catch {
+    return false;
+  }
+}
+
+/** Grok's model on Seedvis: GROK_SEEDVIS_MODEL, else the service's name for it. */
+const SEEDVIS_MODEL = process.env.GROK_SEEDVIS_MODEL || 'grok-imagine-video-1.5';
+/** The lengths Grok makes on Seedvis. */
+const SEEDVIS_LENGTHS = [6, 10, 15] as const;
+
+const SEEDVIS: Service = { env: 'GROK_VIDEO_API_KEY', label: 'Grok (Seedvis)', server: serverOf, only: onDeveloperRoute };
+
 /** The model shown in the provider's name: GROK_VIDEO_MODEL, else the proxies' name for it. */
 export const GROK_VIDEO_MODEL = process.env.GROK_VIDEO_MODEL || 'xai/grok-imagine-video';
+
+const isXai = (server: string) => /(^|\.)x\.ai$/i.test(new URL(server).hostname);
 
 /** The model name the server knows: xAI's own API names it without the "xai/" of the proxies. */
 function modelFor(server: string): string {
   if (process.env.GROK_VIDEO_MODEL) return process.env.GROK_VIDEO_MODEL;
-  return /(^|\.)x\.ai$/i.test(new URL(server).hostname) ? GROK_VIDEO_MODEL.replace(/^xai\//, '') : GROK_VIDEO_MODEL;
+  return isXai(server) ? GROK_VIDEO_MODEL.replace(/^xai\//, '') : GROK_VIDEO_MODEL;
+}
+
+/**
+ * The model for a shot with a last frame: GROK_VIDEO_END_MODEL, else the usual
+ * one when it is not classic grok-imagine-video (which refuses a last frame),
+ * else its 1.5 ("xai/grok-imagine-video" → "xai/grok-imagine-video-1.5").
+ */
+function endModelFor(server: string): string {
+  if (process.env.GROK_VIDEO_END_MODEL) return process.env.GROK_VIDEO_END_MODEL;
+  const usual = modelFor(server);
+  return /grok-imagine-video$/i.test(usual) ? `${usual}-1.5` : usual;
 }
 
 export const GROK_VIDEO_RESOLUTION = process.env.GROK_VIDEO_RESOLUTION || '720p';
 const TIMEOUT_MS = Number(process.env.GROK_TIMEOUT_MS ?? 10 * 60 * 1000);
 // Polls count against the same 2-per-second limit as submissions.
 const POLL_MS = 5000;
-
-function key(): string {
-  const k = apiKey('GROK_VIDEO_API_KEY') || apiKey('OPENAI_API_KEY');
-  if (!k) throw new Error('GROK_VIDEO_API_KEY is not set in .env.local (the proxy key, or an xAI key).');
-  return k;
-}
 
 export function grokVideoConfigured(): boolean {
   return Boolean(apiKey('GROK_VIDEO_API_KEY') || apiKey('OPENAI_API_KEY'));
@@ -76,9 +122,15 @@ type Answer = {
  */
 const RATE_RETRIES = 8;
 
-/** `path` on the key's own server (serverOf); `body` built for that server (the model name differs). */
+/** A key for /videos/generations: any Grok or proxy key that is not on Seedvis's route. */
+const offDeveloperRoute = (key: string) => !onDeveloperRoute(key);
+
+/**
+ * `path` on the key's own server (serverOf); `body` built for that server (the
+ * model name differs). Errors carry the HTTP status.
+ */
 async function call(path: string, init?: Omit<RequestInit, 'body'> & { body?: (server: string) => string }, pin?: { key?: string }): Promise<Answer> {
-  key();
+  if (!grokVideoConfigured()) throw new Error('GROK_VIDEO_API_KEY is not set: add a Grok key on the Accounts page (xAI, a proxy, or Seedvis with its Base URL).');
   let res: Response;
   for (let attempt = 0; ; attempt++) {
     // The next key when one is refused or rate limited; a started clip is polled on its own key.
@@ -91,7 +143,7 @@ async function call(path: string, init?: Omit<RequestInit, 'body'> & { body?: (s
           headers: { Authorization: `Bearer ${k}`, 'content-type': 'application/json', ...(init?.headers ?? {}) },
           signal: requestSignal(TIMEOUT_MS),
         }),
-      pin?.key,
+      { pin: pin?.key, only: offDeveloperRoute },
     );
     res = sent.res;
     if (pin && res.ok) pin.key = sent.key;
@@ -104,21 +156,36 @@ async function call(path: string, init?: Omit<RequestInit, 'body'> & { body?: (s
   try {
     body = JSON.parse(text);
   } catch {
-    throw new Error(`grok video ${res.status}: ${text.slice(0, 200)}`);
+    throw Object.assign(new Error(`grok video ${res.status}: ${text.slice(0, 200)}`), { status: res.status });
   }
   if (!res.ok) {
     const msg = typeof body.error === 'string' ? body.error : body.error?.message;
-    throw new Error(`grok video ${res.status}: ${(msg ?? text).slice(0, 400)}`);
+    throw Object.assign(new Error(`grok video ${res.status}: ${(msg ?? text).slice(0, 400)}`), { status: res.status });
   }
   return body;
 }
 
 const urlOf = (a: Answer) => a.data?.[0]?.url ?? a.video?.url ?? a.url;
+const statusOf = (err: unknown) => (err as { status?: number }).status;
+
+/** The usable Grok keys on Seedvis's route (turned-off and refused keys left out). */
+const seedvisKeys = () => keyChain('GROK_VIDEO_API_KEY').filter(onDeveloperRoute);
+/** The usable Grok keys on other servers (xAI, proxies). */
+const otherGrokKeys = () => keyChain('GROK_VIDEO_API_KEY').filter(offDeveloperRoute);
+/** Any Grok key on Seedvis's route, usable now or not: the lengths a run plans with must not flip while one rests. */
+const hasSeedvisKey = () => allKeys('GROK_VIDEO_API_KEY').some(onDeveloperRoute);
 
 export class GrokVideoProvider implements VideoProvider {
   readonly name = `grok:${GROK_VIDEO_MODEL}`;
-  // Any whole number of seconds from 1 to 15; the domain's lengths all fit.
-  readonly supportedLengths = [4, 5, 8] as const;
+
+  /**
+   * With a Seedvis key 6/10/15 s, and a clip made elsewhere is asked for the
+   * same length. Otherwise any whole number of seconds from 1 to 15; the
+   * domain's lengths all fit.
+   */
+  get supportedLengths(): readonly number[] {
+    return hasSeedvisKey() ? SEEDVIS_LENGTHS : [4, 5, 8];
+  }
 
   async generate(req: VideoRequest): Promise<VideoResult> {
     throwIfCancelled();
@@ -133,33 +200,67 @@ export class GrokVideoProvider implements VideoProvider {
   }
 
   private async make(req: VideoRequest): Promise<VideoResult> {
-    const duration = Math.min(15, Math.max(1, Math.round(req.lengthS)));
-    if (req.endFrameUrl) {
-      console.warn('[grok] Grok Imagine has no end-frame input; animating from the starter frame only.');
+    if (seedvisKeys().length) {
+      try {
+        return await developerClip(SEEDVIS, SEEDVIS_MODEL, req, {
+          lengths: SEEDVIS_LENGTHS,
+          lastFrame: true,
+          namesBatchFrame: true,
+          extra: { resolution: GROK_VIDEO_RESOLUTION },
+        });
+      } catch (err) {
+        // Nothing was made on Seedvis: no such route, or every key there refused.
+        const refused = (err as { noRoute?: boolean }).noRoute || ACCOUNT_STATUS.has(statusOf(err) ?? 0);
+        if (!refused || !otherGrokKeys().length) throw err;
+        console.warn(`[grok] ${(err as Error).message.slice(0, 160)} — making the clip with a Grok key on another server`);
+      }
     }
+    return this.videosApi(req);
+  }
+
+  /** xAI's own API, or a proxy speaking it. */
+  private async videosApi(req: VideoRequest): Promise<VideoResult> {
+    const wanted = Math.min(15, Math.max(1, Math.round(req.lengthS)));
+    // With a Seedvis key the run planned 6/10/15 s clips: the same length here.
+    const duration = hasSeedvisKey() ? (SEEDVIS_LENGTHS.find((l) => l >= wanted) ?? SEEDVIS_LENGTHS[SEEDVIS_LENGTHS.length - 1]) : wanted;
     const prompt = req.cameraFixed ? `${req.prompt} The camera is locked: no pan, push, zoom or drift.` : req.prompt;
     const image = (await readAsDataUri(req.startFrameUrl)) ?? req.startFrameUrl;
+    const end = req.endFrameUrl ? ((await readAsDataUri(req.endFrameUrl)) ?? req.endFrameUrl) : null;
 
-    const pin: { key?: string } = {};
-    let answer = await call(
-      '/videos/generations',
-      {
-        method: 'POST',
-        body: (server) =>
-          JSON.stringify({
-          model: modelFor(server),
-          prompt,
-          // xAI reads the starter frame from `image: { url }`. A top-level
-          // `image_url` is silently ignored: the clip came back text-to-video,
-          // a different jersey altogether.
-          image: { url: image },
-          duration,
-          aspect_ratio: req.aspectRatio,
-          resolution: GROK_VIDEO_RESOLUTION,
-        }),
-      },
-      pin,
-    );
+    const submit = (withEnd: boolean, pin: { key?: string }) =>
+      call(
+        '/videos/generations',
+        {
+          method: 'POST',
+          body: (server) =>
+            JSON.stringify({
+              model: withEnd ? endModelFor(server) : modelFor(server),
+              prompt,
+              // xAI reads the starter frame from `image: { url }`. A top-level
+              // `image_url` is silently ignored: the clip came back text-to-video,
+              // a different jersey altogether.
+              image: { url: image },
+              ...(withEnd ? { last_frame: { url: end } } : {}),
+              duration,
+              aspect_ratio: req.aspectRatio,
+              resolution: GROK_VIDEO_RESOLUTION,
+            }),
+        },
+        pin,
+      );
+
+    let pin: { key?: string } = {};
+    let answer: Answer;
+    try {
+      answer = await submit(Boolean(end), pin);
+    } catch (err) {
+      // The server refused the last frame or the 1.5 model (nothing was made): the start frame alone.
+      const s = statusOf(err);
+      if (!end || !(s === 400 || s === 404 || s === 422)) throw err;
+      console.warn(`[grok] the last frame was refused (${(err as Error).message.slice(0, 160)}); animating from the starter frame only.`);
+      pin = {};
+      answer = await submit(false, pin);
+    }
 
     // xAI's own API: a request id, polled until the video is there.
     const id = answer.request_id ?? (urlOf(answer) ? undefined : answer.id);
@@ -167,7 +268,10 @@ export class GrokVideoProvider implements VideoProvider {
     while (!urlOf(answer) && id) {
       throwIfCancelled();
       if (Date.now() > deadline) throw new Error(`grok video ${id} timed out`);
-      if (answer.status && /fail|error|expired/i.test(answer.status)) throw new Error(`grok video ${id} ended as ${answer.status}`);
+      if (answer.status && /fail|error|expired/i.test(answer.status)) {
+        const msg = typeof answer.error === 'string' ? answer.error : answer.error?.message;
+        throw new Error(`grok video ${id} ended as ${answer.status}${msg ? `: ${msg}` : ''}`);
+      }
       if (answer.status && /done|complete|succeed/i.test(answer.status)) break; // finished, but with no url we can read
 
       await new Promise((r) => setTimeout(r, POLL_MS));
@@ -181,3 +285,6 @@ export class GrokVideoProvider implements VideoProvider {
     return { videoUrl: url, durationS: duration };
   }
 }
+
+/** Whether Grok clips go through Seedvis now (start + last frame, 6/10/15 s): for the model picker. */
+export const grokOnSeedvis = (): boolean => hasSeedvisKey();

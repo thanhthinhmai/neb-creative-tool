@@ -3,7 +3,7 @@ import { codexStatus } from '../codex/auth';
 import { FLOW_IMAGE_MODEL, FLOW_VIDEO_MODEL } from '../browser/flow';
 import { GROK_BROWSER_RESOLUTION } from '../browser/grok';
 import { FAL_IMAGE_EDIT_MODEL, FAL_VIDEO_MODEL } from './fal';
-import { GROK_VIDEO_MODEL, grokVideoConfigured } from './grok';
+import { GROK_VIDEO_MODEL, grokOnSeedvis, grokVideoConfigured } from './grok';
 import { FLOW_API_VIDEO_MODELS, flowApiConfigured } from './flowKey';
 import { GEMINI_VEO_MODELS, geminiConfigured } from './gemini';
 import { OPENAI_IMAGE_MODEL, openaiImageConfigured } from './openai';
@@ -196,7 +196,7 @@ export async function videoModelOptions(): Promise<ModelOption[]> {
     {
       id: 'grok',
       label: `Grok · ${GROK_VIDEO_MODEL}`,
-      detail: 'starter frame only (no end frame)',
+      detail: grokOnSeedvis() ? 'through Seedvis · start + last frame · 6/10/15s clips' : 'start + last frame (grok-imagine-video-1.5; start frame only where the server refuses it)',
       source: 'api',
       available: grokVideoConfigured(),
       hint: 'Not configured — set GROK_VIDEO_API_KEY in .env.local',

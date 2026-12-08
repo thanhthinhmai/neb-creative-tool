@@ -60,7 +60,7 @@ type Answer = {
   message?: string | null;
 };
 
-interface Service {
+export interface Service {
   /** Whose keys. */
   env: EnvName;
   /** In error messages. */
@@ -178,15 +178,44 @@ export function flowApiLengths(model: string): number[] {
   return /omni/i.test(model) ? [4, 6, 8, 10, 15] : [4, 6, 8];
 }
 
-/** One clip on the service's own route (POST /developer/generations, polled until final). */
-async function developerClip(s: Service, model: string, req: VideoRequest): Promise<VideoResult> {
-  const lengths = flowApiLengths(model);
+/** What differs between the models on the service's own route. */
+export interface DeveloperOptions {
+  /** The clip lengths the model makes, in seconds; the shortest that covers the shot is asked for. */
+  lengths: readonly number[];
+  /** Whether the model takes a last frame (`lastFrame`). */
+  lastFrame: boolean;
+  /** Name the mode "batch-frame" when a last frame goes (else the service infers it from the images). */
+  namesBatchFrame?: boolean;
+  /** More fields of the request, the model's own. */
+  extra?: Record<string, unknown>;
+}
+
+/** Veo and Omni on the service's own route. */
+function flowDeveloperOptions(model: string): DeveloperOptions {
+  const omni = /omni/i.test(model);
+  return {
+    lengths: flowApiLengths(model),
+    lastFrame: !omni,
+    extra: {
+      count: 1,
+      // Omni's default server ("lower") makes 15 s clips only; "basic" makes every length.
+      ...(omni ? { server: process.env.FLOW_API_OMNI_SERVER || 'basic' } : {}),
+    },
+  };
+}
+
+/**
+ * One clip on the service's own route (POST /developer/generations, polled
+ * until final). Also Grok's, on a Grok key with this service's Base URL
+ * (lib/providers/grok.ts).
+ */
+export async function developerClip(s: Service, model: string, req: VideoRequest, o: DeveloperOptions): Promise<VideoResult> {
+  const lengths = o.lengths;
   const seconds = lengths.find((l) => l >= Math.round(req.lengthS)) ?? lengths[lengths.length - 1];
   const prompt = req.cameraFixed ? `${req.prompt} The camera is locked: no pan, push, zoom or drift.` : req.prompt;
   const image = inlineImage((await readAsDataUri(req.startFrameUrl)) ?? req.startFrameUrl, 'start');
-  const lastFrame = req.endFrameUrl ? inlineImage((await readAsDataUri(req.endFrameUrl)) ?? req.endFrameUrl, 'end') : null;
+  const lastFrame = req.endFrameUrl && o.lastFrame ? inlineImage((await readAsDataUri(req.endFrameUrl)) ?? req.endFrameUrl, 'end') : null;
   const [w, h] = req.aspectRatio.split(':').map(Number);
-  const omni = /omni/i.test(model);
 
   const pin: { key?: string } = {};
   const sent = await call<{ data?: Generation }>(
@@ -198,12 +227,10 @@ async function developerClip(s: Service, model: string, req: VideoRequest): Prom
         model,
         prompt,
         image,
-        ...(lastFrame && !omni ? { lastFrame } : {}),
+        ...(lastFrame ? { ...(o.namesBatchFrame ? { mode: 'batch-frame' } : {}), lastFrame } : {}),
         aspect_ratio: w > h ? '16:9' : '9:16',
         duration: `${seconds}s`,
-        count: 1,
-        // Omni's default server ("lower") makes 15 s clips only; "basic" makes every length.
-        ...(omni ? { server: process.env.FLOW_API_OMNI_SERVER || 'basic' } : {}),
+        ...(o.extra ?? {}),
       }),
     },
     pin,
@@ -250,7 +277,7 @@ export class FlowKeyVideoProvider implements VideoProvider {
       // Settings › Pacing › Clips at once per API service.
       return await withApiSlot('flowapi', async () => {
         try {
-          return await developerClip(FLOW_API, this.model, req);
+          return await developerClip(FLOW_API, this.model, req, flowDeveloperOptions(this.model));
         } catch (err) {
           // No such route on this service: its video API is OpenAI-style.
           if ((err as { noRoute?: boolean }).noRoute) return openAiStyleClip(FLOW_API, this.model, req);

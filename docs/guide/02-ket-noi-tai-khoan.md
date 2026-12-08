@@ -49,7 +49,7 @@ Tab **API keys** → **New API key** → chọn nhà cung cấp → dán khoá �
 | OpenAI API | Vẽ ảnh |
 | ElevenLabs | Giọng đọc, chép lời |
 | fal | Clip video, sửa shot trong Edit video |
-| Grok video (xAI) | Clip Grok |
+| Grok video (xAI) | Clip Grok có ảnh đầu + ảnh cuối. Khoá xAI: để trống Base URL. Khoá proxy (9router…): điền Base URL của proxy (proxy không nhận ảnh cuối thì chỉ dùng ảnh đầu). Khoá Seedvis: Base URL `https://seedvis.com/api/v1`, clip 6/10/15 giây |
 | Gemini API (Veo) | Clip Veo (để trống Base URL là dùng API của Google; điền Base URL nếu dùng proxy) |
 | Google Flow API | Clip Veo 3.1 / Omni Flash qua dịch vụ Flow API mua theo khoá (cần Base URL của dịch vụ, ví dụ `https://seedvis.com/api/v1`) |
 | Etsy API | Đọc trang sản phẩm Etsy cho Static Ads |

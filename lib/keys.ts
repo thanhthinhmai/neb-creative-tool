@@ -59,7 +59,7 @@ export const API_KEY_PROVIDERS = {
   grok: {
     env: 'GROK_VIDEO_API_KEY',
     name: 'Grok video (xAI)',
-    use: 'Grok Imagine video clips.',
+    use: 'Grok Imagine video clips, start + last frame: xAI, a proxy, or Seedvis (Base URL https://seedvis.com/api/v1).',
     placeholder: 'xai-…',
     link: 'https://console.x.ai',
     /** A key can belong to an OpenAI-style proxy that serves Grok (9router…): it keeps that server's address. */
@@ -252,7 +252,7 @@ const QUOTA_WORDS = /quota|credit|balance|exceeded|insufficient|billing|payment|
  * made for speech only — marking them refused stopped every voice-over.
  */
 const MISSING_PERMISSION =
-  /missing (the )?permission|missing_permissions|lacks? (the )?permission|does not have (the )?(required )?permission|insufficient (scope|permissions)/i;
+  /missing (the )?permission|missing_permissions|lacks? (the )?permission|does not have (the )?(required )?permission|insufficient (scope|permissions)|not (allowed|permitted|authori[sz]ed) to use (the |this )?model|kh[oô]ng [dđ][uư][oợ]c c[aấ]p quy[eề]n/i;
 
 /** Record a refusal against a key: refused for good (401), out of credits (402/403/quota), or rate limited (429). */
 function noteRefusal(key: string, res: Response, body: string): void {
