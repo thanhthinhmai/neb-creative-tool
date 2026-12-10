@@ -444,7 +444,11 @@ export function Editor({ runId }: { runId: string }) {
     );
   }
 
-  const patch = (p: Partial<CaptionStyle>) => commit({ style: { ...style, ...p } });
+  // On-screen text copied from the reference: it keeps the reference's look until the user restyles
+  // here — any change below draws it in the Inspector's style too (overlayLook "caption").
+  const hasSocialText = segments.some((s) => s.overlayText && s.overlayStyle?.look === 'social');
+  const restyled = (s: CaptionStyle): CaptionStyle => (hasSocialText ? { ...s, overlayLook: 'caption' } : s);
+  const patch = (p: Partial<CaptionStyle>) => commit({ style: restyled({ ...style, ...p }) });
   // Where the export puts preset captions, the headline and coarse on-screen text (lib/render/captions.ts).
   const zone = safeZoneForAspect(data.run.aspectRatio);
   const pct = (f: number) => `${Math.round(f * 1000) / 10}%`;
@@ -456,7 +460,8 @@ export function Editor({ runId }: { runId: string }) {
   const busyStates = ['queued', 'frame_working', 'video_working'];
 
   return (
-    <div className="flex h-screen min-w-0 flex-col bg-canvas">
+    // Fills what the window has left under the account banners (app/layout.tsx main), not a whole window.
+    <div data-fill-screen className="flex min-h-0 min-w-0 flex-1 flex-col bg-canvas">
       {/* The audio master. Hidden — the transport controls below drive it. */}
       {hasRealAudio && <audio ref={audioRef} src={audioUrl!} preload="auto" />}
       <div className="border-b border-warn-line bg-warn-soft px-4 py-2 text-caption text-warn md:hidden">
@@ -716,7 +721,14 @@ export function Editor({ runId }: { runId: string }) {
                 // The part of the text showing at the playhead (measured in/out and "A → B" splits, as the export).
                 (() => {
                   const part = overlayParts(activeSegment.startS, activeSegment.endS, activeSegment.overlayText, activeSegment.overlayStyle).find((p) => playhead >= p.start && playhead < p.end);
-                  return part ? <SocialOverlay key={part.text} text={part.text} overlayStyle={activeSegment.overlayStyle} /> : null;
+                  return part ? (
+                    <SocialOverlay
+                      key={part.text}
+                      text={part.text}
+                      overlayStyle={activeSegment.overlayStyle}
+                      captionStyle={style.overlayLook === 'caption' ? style : undefined}
+                    />
+                  ) : null;
                 })()
               )}
               {activeSegment?.overlayText && activeSegment.overlayStyle?.look !== 'social' && (
@@ -959,17 +971,39 @@ export function Editor({ runId }: { runId: string }) {
           <div ref={captionsRef} className="scroll-mt-3">
             <InspectorLabel>Captions</InspectorLabel>
             <p className="mb-2.5 text-caption text-ink-3">
-              Timed from the voiceover. Changes update the canvas and save with this project.
+              {words.length > 0
+                ? 'Timed from the voiceover. Changes update the canvas and save with this project.'
+                : // A Social clone keeps the reference's sound: no voiceover, so no word captions.
+                  `No voiceover, so no word captions. These settings style the ${hasSocialText || segments.some((s) => s.overlayText) ? 'on-screen text and the ' : ''}Headline.`}
             </p>
+            {hasSocialText && (
+              // The copied text's look: the reference's until restyled here, then this style.
+              <div className="mb-2.5 rounded-control border border-line bg-subtle px-2.5 py-2 text-caption text-ink-2">
+                {style.overlayLook === 'caption' ? (
+                  <>
+                    <p>The on-screen text copied from the reference now uses these settings (same place and size).</p>
+                    <button
+                      type="button"
+                      className="mt-1 font-medium text-accent hover:underline"
+                      onClick={() => commit({ style: { ...style, overlayLook: undefined } })}
+                    >
+                      ↺ Back to the reference look
+                    </button>
+                  </>
+                ) : (
+                  <p>The on-screen text keeps the reference’s look. Change any setting below to restyle it.</p>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="mb-3 flex flex-wrap gap-1">
             {CAPTION_PRESETS.map((p) => {
-              const on = JSON.stringify(p.style) === JSON.stringify(style);
+              const on = JSON.stringify(p.style) === JSON.stringify({ ...style, overlayLook: undefined });
               return (
                 <button
                   key={p.id}
-                  onClick={() => commit({ style: p.style })}
+                  onClick={() => commit({ style: restyled(p.style) })}
                   aria-pressed={on}
                   className={`h-7 max-w-full truncate rounded-md border px-2 text-caption ${
                     on ? 'border-accent-line bg-accent-soft font-medium text-accent' : 'border-line bg-surface text-ink-2 hover:bg-subtle'
@@ -1151,7 +1185,13 @@ export function Editor({ runId }: { runId: string }) {
           zoom={zoom}
           selectedId={selectedId}
           onSeek={seek}
-          onSelect={setSelectedId}
+          onSelect={(id) => {
+            // As a clip in Assets: selected and played from its start, so the canvas shows the clip picked
+            // (selecting alone left the canvas on whatever clip was under the playhead).
+            setSelectedId(id);
+            const s = segments.find((x) => x.id === id);
+            if (s) seek(s.startS);
+          }}
           onZoom={setZoom}
           canUndo={past.length > 0}
           canRedo={future.length > 0}

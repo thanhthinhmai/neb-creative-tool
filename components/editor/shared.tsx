@@ -238,9 +238,28 @@ export function Chip({ children, tone }: { children: React.ReactNode; tone?: str
  * (lib/render/captions.ts "Social"): white, regular weight, soft shadow,
  * centred on its line at its letter height. Sized in cqh, so the parent must
  * be a size container (the canvas is).
+ *
+ * With captionStyle (the project's style, overlayLook "caption"): drawn in that
+ * look instead, at the same line and letter height, as the export's "Overlay" event.
  */
-export function SocialOverlay({ text, overlayStyle }: { text: string; overlayStyle: OverlayStyle }) {
+export function SocialOverlay({ text, overlayStyle, captionStyle }: { text: string; overlayStyle: OverlayStyle; captionStyle?: CaptionStyle }) {
   const at = overlayPlacement(overlayStyle);
+  if (captionStyle) {
+    return (
+      <div className="pointer-events-none absolute inset-x-[6%] grid -translate-y-1/2 place-items-center text-center" style={{ top: `${at.y * 100}%` }}>
+        <span
+          style={{
+            ...captionCss(captionStyle),
+            fontSize: `${(at.height / CAP_HEIGHT_PER_EM) * 100}cqh`,
+            whiteSpace: 'pre-line',
+            ...captionAnimation('fade'),
+          }}
+        >
+          {displayText(text)}
+        </span>
+      </div>
+    );
+  }
   return (
     <div
       className="pointer-events-none absolute inset-x-[6%] grid -translate-y-1/2 place-items-center text-center"

@@ -66,6 +66,7 @@ Xem thêm [Lỗi thường gặp](11-loi-thuong-gap.md).
 Bấm **Open in Editor** (nút sáng lên khi đã có clip).
 
 - **Captions**, **Headline**: kiểu chữ phụ đề và tiêu đề (font, màu, hiệu ứng). Video làm từ video mẫu có phụ đề sẽ mở sẵn kiểu phụ đề của video mẫu; chọn một preset là quay về kiểu một chữ một lần ở dưới.
+- Chữ trên màn hình chép từ video mẫu (ví dụ "Vice City Jersey") giữ kiểu của video mẫu. Đổi bất kỳ thiết lập nào ở **Captions** (preset, font, màu…) thì chữ đó đổi theo, vẫn ở đúng chỗ và đúng cỡ, cả khi export. Muốn quay lại: **↺ Back to the reference look**. Video Social không có voiceover nên không có phụ đề từng chữ: phần Captions chỉ đổi chữ trên màn hình và Headline.
 - **Safe zone** (góc trên khung Canvas): tô tối phần mà nút bấm và chữ của TikTok, Reels, Shorts sẽ che. Phụ đề, tiêu đề và chữ trên màn hình kiểu preset luôn được đặt trong khung sáng. Chữ chép vị trí từ video mẫu thì giữ đúng chỗ của video mẫu.
 - **Assets**: clip, giọng, nhạc. **+ Upload** để thêm clip của bạn.
 - Chọn một clip → **✦ Fix this clip**:

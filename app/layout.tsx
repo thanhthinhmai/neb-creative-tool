@@ -37,7 +37,10 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           <Suspense fallback={<Sidebar username={user.username} role={user.role} />}>
             <SidebarWithFolder username={user.username} role={user.role} />
           </Suspense>
-          <main className="min-w-0 flex-1 overflow-x-clip">
+          {/* A page that fills the window (the Editor, data-fill-screen) gets a column one window
+              tall: the account banners above it take their room and the page the rest, instead of
+              the page being a full window tall below them (its timeline ran off the bottom). */}
+          <main className="min-w-0 flex-1 overflow-x-clip has-[>[data-fill-screen]]:flex has-[>[data-fill-screen]]:h-dvh has-[>[data-fill-screen]]:flex-col">
             <SystemStatus />
             {children}
           </main>

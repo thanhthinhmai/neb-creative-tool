@@ -54,6 +54,8 @@ function parseCaptionStyle(value: unknown): CaptionStyle | string {
     background: v.background,
     opacity: v.opacity,
     ...captionLayout(v),
+    // Copied on-screen text in this style instead of the reference's look; anything else = the reference's.
+    ...(v.overlayLook === 'caption' ? { overlayLook: 'caption' as const } : {}),
   } as CaptionStyle;
 }
 

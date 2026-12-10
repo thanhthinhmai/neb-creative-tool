@@ -284,6 +284,14 @@ export function buildAss(args: {
         // the reference's own case.
         const at = overlayPlacement({ position: o.position ?? 'bottom', size: o.size ?? 'medium', y: o.y, height: o.height });
         const fs = Math.round((at.height * height) / CAP_HEIGHT_PER_EM);
+        if (style.overlayLook === 'caption') {
+          // Restyled in the Editor: the caption look (Overlay style: font, colours, treatment,
+          // opacity) and case, at the reference's measured line and letter height.
+          return (
+            `Dialogue: 2,${times},Overlay,,0,0,0,,{\\q0\\fad(120,120)\\an5\\pos(${cx},${Math.round(at.y * height)})\\fs${fs}}` +
+            escapeText(applyCase(displayText(o.text), style.case))
+          );
+        }
         const plate = hexToAss(o.plate);
         if (plate) {
           // On the reference's plate: its box colour behind the text, the text in its colour (black by default).

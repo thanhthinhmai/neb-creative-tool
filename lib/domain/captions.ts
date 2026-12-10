@@ -58,6 +58,14 @@ export interface CaptionStyle {
   height?: number;
   leadS?: number;
   inMs?: number;
+  /**
+   * On-screen text copied from a reference (a Social clone's look "social"):
+   * "reference" (or absent) keeps the reference's measured look; "caption" draws it
+   * in this style (font, colours, treatment, case, opacity) at the reference's place
+   * and size. Set by the Editor's Inspector when the user restyles; the export
+   * (lib/render/captions.ts) and the canvas follow it.
+   */
+  overlayLook?: 'reference' | 'caption';
 }
 
 /** The caption-layout fields above, checked; anything out of range dropped. */
