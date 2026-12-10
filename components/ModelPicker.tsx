@@ -113,17 +113,25 @@ function OptionCard({ m }: { m: ModelOption }) {
 }
 
 /**
- * The same choice as a dropdown: the chosen model shown as its card, the
- * others in a panel under it, drawn as in the list. Only the environment's
- * default and the plans connected on Accounts are offered — models behind an
- * API key are left out of this picker, except the video keys added for it
- * (Gemini API · Veo, Google Flow API) once a key is there.
+ * Which models a picker offers: the environment's default and the plans connected
+ * on Accounts, and of the models behind an API key only the video keys added for
+ * picking (Gemini API · Veo, Google Flow API, Grok API — xAI, Seedvis or a proxy),
+ * once a key is there. The same rule for the new-video form, the run's "Next clips
+ * with" and a failed check's "Make the next try with".
  */
-const KEY_MODELS_SHOWN = /^(gemini|flowapi):/;
+const KEY_MODELS_SHOWN = /^(gemini:|flowapi:|grok$)/;
+export function offeredModel(m: ModelOption): boolean {
+  return m.source !== 'api' || (m.available && KEY_MODELS_SHOWN.test(m.id));
+}
+
+/**
+ * The same choice as a dropdown: the chosen model shown as its card, the
+ * others in a panel under it, drawn as in the list (offeredModel).
+ */
 function ModelDropdown(props: { title: string; name: string; options: ModelOption[]; value: string; onChange: (id: string) => void }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
-  const options = props.options.filter((m) => m.source !== 'api' || (m.available && KEY_MODELS_SHOWN.test(m.id)));
+  const options = props.options.filter(offeredModel);
   const chosen = options.find((m) => m.id === props.value) ?? options[0];
 
   // Closes on a click outside it, or on Escape.

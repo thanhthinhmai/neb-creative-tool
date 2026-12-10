@@ -3,7 +3,7 @@
 import { useRef, useState } from 'react';
 import { FRAME_QC_LABEL, QC_LABEL, type Box, type ClipQc, type FrameQc, type PromptSuggestion } from '@/lib/social/clipQcTypes';
 import { buttonClass, Textarea } from '@/components/ui';
-import type { ModelOption } from '@/components/ModelPicker';
+import { offeredModel, type ModelOption } from '@/components/ModelPicker';
 
 /**
  * What the automatic checks found (lib/social/clipQc.ts), with the fixes as
@@ -432,7 +432,7 @@ export function ModelChoice(props: {
   disabled?: boolean;
 }) {
   // The environment default is the run's model when the run picked none; listed once, as "the run's".
-  const options = (props.options ?? []).filter((m) => m.id !== 'default');
+  const options = (props.options ?? []).filter((m) => m.id !== 'default' && offeredModel(m));
   if (options.length < 2) return null;
   return (
     <label className="mt-2 flex flex-wrap items-center gap-1.5 text-caption">

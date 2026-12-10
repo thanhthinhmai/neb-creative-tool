@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { useModelOptions } from './ModelPicker';
+import { offeredModel, useModelOptions } from './ModelPicker';
 import { toast } from '@/components/ui';
 
 /**
@@ -13,7 +13,7 @@ export function VideoModelSwitch(props: { runId: string; value: string | null; d
   const { video } = useModelOptions();
   const [saving, setSaving] = useState(false);
   const value = props.value ?? 'default';
-  const options = video.filter((m) => m.source !== 'api' || m.id === value);
+  const options = video.filter((m) => offeredModel(m) || m.id === value);
   if (options.length < 2) return null;
   const known = options.some((m) => m.id === value);
   const change = async (id: string) => {
