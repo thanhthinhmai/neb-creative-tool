@@ -26,6 +26,7 @@ Sửa một shot:
 - Sửa chữ ở **Picture** / **End frame** / **Motion** → **Save · free** (miễn phí, chưa vẽ lại).
 - **↻ Redraw frame** để vẽ lại (tốn một ít).
 - Ghi chú kiểm tra có thể gợi ý **⤢ Zoom out**, **⤡ Crop in · free** hoặc **Use it and Redraw frame**. Không có gì bị vẽ lại cho đến khi bạn bấm chọn.
+- Model cũ vẽ lại vẫn lỗi: chọn model khác ở ô **Draw the next try with** (trong ghi chú lỗi) rồi mới bấm vẽ lại. Chỉ áp dụng cho lần vẽ đó của shot này, cả run vẫn giữ model cũ.
 - **Frame history**: lấy lại ảnh cũ bằng **Restore**.
 
 Khi mọi shot đã ổn: **Approve & make videos**. Lúc này app mới làm clip. Không muốn làm nữa: **Discard run**.
@@ -41,6 +42,8 @@ Khi thấy **"Clone ready"** / **"VSL ready"**, mỗi clip có kết quả kiể
 - **✕ Clip check: serious problem found**: nên làm lại.
 
 Clip hỏng (sản phẩm biến dạng, tay lỗi, nhân vật nhảy hình): **↻ Regenerate clip**. Nếu kiểm tra bỏ sót lỗi, bấm "Report a problem the check missed" để ghi lỗi rồi làm lại. Shot chưa có clip: **↻ Make clip**.
+
+Làm lại mà model cũ vẫn lỗi: chọn model video khác ở ô **Make the next try with** rồi bấm **↻ Regenerate clip** (hoặc **Use it and Regenerate clip**, **↻ Make clip**). Chỉ shot này, lần này dùng model đó; muốn đổi cho mọi clip sau, dùng ô **Next clips with** ở đầu trang.
 
 **Clip tools** cho phép chọn đoạn dùng (from/to), xem trước, rồi **✓ Use this edit**. Cách này chỉ để cắt bớt đầu hoặc đuôi clip. Clip bị giật hay lỗi ở giữa thì làm lại clip, đừng cố cắt.
 

@@ -3,6 +3,7 @@
 import { useRef, useState } from 'react';
 import { FRAME_QC_LABEL, QC_LABEL, type Box, type ClipQc, type FrameQc, type PromptSuggestion } from '@/lib/social/clipQcTypes';
 import { buttonClass, Textarea } from '@/components/ui';
+import type { ModelOption } from '@/components/ModelPicker';
 
 /**
  * What the automatic checks found (lib/social/clipQc.ts), with the fixes as
@@ -31,6 +32,8 @@ export function FrameQcNote(props: {
   /** The frames, so a problem can be boxed on them when it is reported. */
   frameUrl?: string | null;
   endFrameUrl?: string | null;
+  /** The image model for the next Redraw (ModelChoice); it goes with onRedraw / onApplySuggestion. */
+  model?: ModelPick;
   className?: string;
 }) {
   const { qc } = props;
@@ -111,6 +114,7 @@ export function FrameQcNote(props: {
             {props.hasEndFrame ? 'both the start and the end frame' : 'the frame'} again from the reference
             {props.hasEndFrame ? ' frames' : ' frame'} and the product photos ({props.hasEndFrame ? '2 images' : '1 image'}); then the check runs again.
           </p>
+          {props.model && (props.onRedraw || props.onApplySuggestion) && <ModelChoice kind="image" {...props.model} disabled={props.busy} />}
           {props.onRedraw && !((qc.suggestion?.picture || qc.suggestion?.endPicture) && !qc.suggestion.appliedAt) && (
             <button disabled={props.busy} onClick={props.onRedraw} className={button + " mt-2"}>
               ↻ Redraw frame
@@ -141,6 +145,8 @@ export function QcNote(props: {
   /** Offers "Report a problem the check missed" for this shot (lib/social/qcMisses.ts). */
   segmentId?: string;
   onReported?: () => void;
+  /** The video model for the next Regenerate (ModelChoice); it goes with onRegenerate / onApplySuggestion. */
+  model?: ModelPick;
   className?: string;
 }) {
   const { qc } = props;
@@ -168,6 +174,9 @@ export function QcNote(props: {
         </ul>
       )}
       {qc.error && <p className="mt-0.5 opacity-70">The check did not finish: {qc.error.slice(0, 160)}</p>}
+      {props.model && (props.onRegenerate || (qc.suggestion && props.onApplySuggestion)) && (
+        <ModelChoice kind="video" {...props.model} disabled={props.busy} />
+      )}
       {qc.suggestion && props.onApplySuggestion && (
         <SuggestionBox suggestion={qc.suggestion} busy={props.busy} onApply={props.onApplySuggestion} applyLabel="Use it and Regenerate clip" />
       )}
@@ -400,5 +409,49 @@ export function SuggestionBox(props: {
         )}
       </div>
     </div>
+  );
+}
+
+/** A ModelChoice's list, value and setter, handed down from the shot that owns the pick. */
+export type ModelPick = { options: ModelOption[] | undefined; value: string; onChange: (id: string) => void; runLabel?: string | null };
+
+/**
+ * Which model makes the next try of this shot (a failed check): the run's own,
+ * or another the user switches to when the same model keeps failing. For that
+ * one take only — the run keeps its models. The ids come from
+ * /api/image-models and /api/video-models (components/ModelPicker.tsx).
+ */
+export function ModelChoice(props: {
+  kind: 'image' | 'video';
+  options: ModelOption[] | undefined;
+  /** "" = the run's own model. */
+  value: string;
+  onChange: (id: string) => void;
+  /** The run's model, by name, for the first option. */
+  runLabel?: string | null;
+  disabled?: boolean;
+}) {
+  // The environment default is the run's model when the run picked none; listed once, as "the run's".
+  const options = (props.options ?? []).filter((m) => m.id !== 'default');
+  if (options.length < 2) return null;
+  return (
+    <label className="mt-2 flex flex-wrap items-center gap-1.5 text-caption">
+      <span className="opacity-80">{props.kind === 'image' ? 'Draw the next try with' : 'Make the next try with'}</span>
+      <select
+        className="max-w-[260px] rounded-md border border-line bg-white px-1.5 py-0.5 text-caption text-ink"
+        value={props.value}
+        disabled={props.disabled}
+        onChange={(e) => props.onChange(e.target.value)}
+        title="When the same model keeps failing on this shot, try another. This try only — the run keeps its own model."
+      >
+        <option value="">This run’s model{props.runLabel ? ` · ${props.runLabel}` : ''}</option>
+        {options.map((m) => (
+          <option key={m.id} value={m.id} disabled={!m.available}>
+            {m.label}
+            {m.available ? '' : ' (not ready)'}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }

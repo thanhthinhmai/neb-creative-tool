@@ -68,10 +68,10 @@ import { removeVeoWatermark } from '../render/veoWatermark';
 export function flowCreditsOf(
   seg: { genLength: number; needsEndFrame: boolean; sceneUrl?: string | null },
   run: { imageProvider: string | null; videoProvider: string | null },
-  opts: { videoProvider?: string | null; frameOnly?: boolean; mode: RegenMode },
+  opts: { videoProvider?: string | null; imageProvider?: string | null; frameOnly?: boolean; mode: RegenMode },
 ): number {
   const videoChoice = normalizeVideoChoice(opts.videoProvider ?? run.videoProvider) ?? normalizeVideoChoice(getSetting('VIDEO_PROVIDER'));
-  const imageChoice = normalizeImageChoice(run.imageProvider) ?? normalizeImageChoice(getSetting('IMAGE_PROVIDER'));
+  const imageChoice = normalizeImageChoice(opts.imageProvider ?? run.imageProvider) ?? normalizeImageChoice(getSetting('IMAGE_PROVIDER'));
   const frames = opts.frameOnly || opts.mode === 'frame_and_video' ? (seg.needsEndFrame ? (seg.sceneUrl ? 1 + COPIED_END_FRAME_CALLS : 2) : 1) : 0;
   return flowGenerationCredits({ videoChoice, imageChoice, genLength: seg.genLength, video: !opts.frameOnly, frames });
 }
@@ -98,8 +98,10 @@ export async function enqueueRegenerate(args: {
   continueFromPrevious?: boolean;
   /** Queued by the auto-fix (lib/queue/autoFix.ts): what it fixes and how — the shot's history for the next sweep. */
   autoFix?: AutoFixAttempt;
-  /** Make this take with another video model than the run's (the auto-fix's switch after refusals). */
+  /** Make this take with another video model than the run's (the auto-fix's switch after refusals, or the user's pick on a failed check). */
   videoProvider?: string | null;
+  /** Draw this take's frames with another image model than the run's (the user's pick on a failed check). */
+  imageProvider?: string | null;
 }): Promise<{ jobId: string; credits: number }> {
   const [seg] = await db.select().from(segments).where(eq(segments.id, args.segmentId));
   if (!seg) throw new Error('Segment not found');
@@ -133,7 +135,7 @@ export async function enqueueRegenerate(args: {
 
   if (args.zoomOut) args = { ...args, frameOnly: true };
   // The run's models, or the other video model this take is switched to.
-  const prices = currentPriceSheet({ imageProvider: run.imageProvider, videoProvider: args.videoProvider ?? run.videoProvider });
+  const prices = currentPriceSheet({ imageProvider: args.imageProvider ?? run.imageProvider, videoProvider: args.videoProvider ?? run.videoProvider });
   const cost = args.frameOnly
     ? estimateFrameRedraw(args.zoomOut ? false : seg.needsEndFrame, prices, Boolean(seg.sceneUrl))
     : estimateRegen(args.mode, seg.genLength as GenLength, prices, { copied: Boolean(seg.sceneUrl), needsEndFrame: seg.needsEndFrame });
@@ -163,9 +165,10 @@ export async function enqueueRegenerate(args: {
         startFrameUrl,
         ...(args.autoFix ? { autoFix: args.autoFix } : {}),
         ...(args.videoProvider ? { videoProvider: args.videoProvider } : {}),
+        ...(args.imageProvider ? { imageProvider: args.imageProvider } : {}),
         // Plan credits are not money (priced $0 above), so they are kept apart: the auto-fix's
         // "Flow credits per run" adds these up (lib/queue/autoFix.ts runFlowCredits).
-        flowCredits: flowCreditsOf(seg, run, { videoProvider: args.videoProvider, frameOnly: args.frameOnly, mode: args.mode }),
+        flowCredits: flowCreditsOf(seg, run, { videoProvider: args.videoProvider, imageProvider: args.imageProvider, frameOnly: args.frameOnly, mode: args.mode }),
       },
     })
     .returning({ id: jobs.id });
@@ -912,8 +915,14 @@ async function executeRegenerate(job: Job): Promise<void> {
   if (!seg) throw new Error('Segment not found');
   const [runRow] = await db.select().from(runs).where(eq(runs.id, seg.runId));
   if (!runRow) throw new Error('Run not found');
-  // A take the auto-fix moved to another video model (after refusals): that model for this job only.
-  const run = typeof job.payload.videoProvider === 'string' && job.payload.videoProvider ? { ...runRow, videoProvider: job.payload.videoProvider } : runRow;
+  // A take moved to another model (the auto-fix after refusals, or the user's pick on a
+  // failed check): that model for this job only; the run keeps its own.
+  const pick = (v: unknown) => (typeof v === 'string' && v ? v : null);
+  const run = {
+    ...runRow,
+    videoProvider: pick(job.payload.videoProvider) ?? runRow.videoProvider,
+    imageProvider: pick(job.payload.imageProvider) ?? runRow.imageProvider,
+  };
 
   const mode = job.payload.mode as RegenMode;
   const frameOnly = job.payload.frameOnly === true;

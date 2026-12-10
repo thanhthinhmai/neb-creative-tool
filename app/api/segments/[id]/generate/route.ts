@@ -9,8 +9,29 @@ import { isUuid, notFound, segmentInBrand } from '@/lib/api/guard';
 import { withIdempotency } from '@/lib/api/idempotency';
 import { probeFrames } from '@/lib/render/ffmpeg';
 import { localPath } from '@/lib/storage';
+import { modelChoiceProblem, normalizeImageChoice, normalizeVideoChoice } from '@/lib/providers/catalog';
 
 const VALID = new Set<RegenMode>(REGEN_MODES.map((m) => m.mode));
+
+/**
+ * The model the user picked for this one take (the "with" select on a failed
+ * check): `imageProvider` / `videoProvider`, ids from /api/image-models and
+ * /api/video-models. The run keeps its own models. Absent or "" = the run's.
+ * Throws "Model: …" (400) for one that is unknown or not ready.
+ */
+async function pickedModels(body: unknown): Promise<{ imageProvider?: string; videoProvider?: string }> {
+  const b = (body ?? {}) as Record<string, unknown>;
+  const imageProvider = typeof b.imageProvider === 'string' ? normalizeImageChoice(b.imageProvider) : null;
+  const videoProvider = typeof b.videoProvider === 'string' ? normalizeVideoChoice(b.videoProvider) : null;
+  if (!imageProvider && !videoProvider) return {};
+  // Each picked model on its own: the run's other model being mock or signed out must not block it.
+  // (The shot's frame is already drawn, so "a real video model needs real frames" is not this check's to say.)
+  const videoProblem = videoProvider ? await modelChoiceProblem(null, videoProvider) : null;
+  const problem =
+    (await modelChoiceProblem(imageProvider, null)) ?? (videoProblem?.startsWith('A real video model needs real starter frames') ? null : videoProblem);
+  if (problem) throw new Error(`Model: ${problem}`);
+  return { ...(imageProvider ? { imageProvider } : {}), ...(videoProvider ? { videoProvider } : {}) };
+}
 
 const ACTIONS = new Set([
   'regenerate', 'replace', 'still', 'redraw_frame', 'zoom_out', 'restore_frames', 'recheck_frames',
@@ -46,6 +67,7 @@ const KNOWN: Array<[string, number]> = [
   ['This run is a QC test', 400],
   ['The stretch kept must be at least', 400],
   ['The check did not finish', 502],
+  ['Model: ', 400],
 ];
 
 /**
@@ -92,7 +114,7 @@ async function postHandler(req: Request, ctx: { params: Promise<{ id: string }> 
 
     if (action === 'redraw_frame') {
       // The frame review: a new starter frame from the saved prompts, no video.
-      const result = await enqueueRegenerate({ segmentId: id, mode: 'edit_prompts', frameOnly: true });
+      const result = await enqueueRegenerate({ segmentId: id, mode: 'edit_prompts', frameOnly: true, ...(await pickedModels(body)) });
       return NextResponse.json({ ok: true, ...result }, { status: 202 });
     }
 
@@ -186,6 +208,7 @@ async function postHandler(req: Request, ctx: { params: Promise<{ id: string }> 
       framePrompt: body?.framePrompt,
       animationPrompt: body?.animationPrompt,
       note: body?.note,
+      ...(await pickedModels(body)),
     });
     return NextResponse.json({ ok: true, ...result }, { status: 202 });
   } catch (err) {

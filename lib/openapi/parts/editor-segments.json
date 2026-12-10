@@ -2390,6 +2390,16 @@
           "description": "regenerate: motion prompt to use (edit_prompts).",
           "example": "The hand turns the jersey half a turn"
         },
+        "imageProvider": {
+          "type": "string",
+          "description": "regenerate / redraw_frame: draw this take's frames with another image model than the run's (an id from GET /api/image-models). This take only; the run keeps its model. Absent or empty = the run's. Unknown or not ready → 400 \"Model: …\".",
+          "example": "chatgpt"
+        },
+        "videoProvider": {
+          "type": "string",
+          "description": "regenerate: make this take's clip with another video model than the run's (an id from GET /api/video-models). This take only; the run keeps its model. Absent or empty = the run's. Unknown or not ready → 400 \"Model: …\".",
+          "example": "flow:Veo 3.1 - Fast"
+        },
         "assetId": {
           "type": "string",
           "description": "replace, required: a ready clip asset of the same run.",

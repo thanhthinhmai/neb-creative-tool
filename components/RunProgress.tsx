@@ -6,12 +6,13 @@ import { costLabel, estimateFrameRedraw, estimateVideos, type PriceSheet } from 
 import { motionWarnings } from '@/lib/domain/motion';
 import { imageModelLabel, videoModelLabel } from '@/lib/domain/modelLabel';
 import { VendorErrorNote } from './VendorErrorNote';
-import { FrameQcNote, QcNote } from './QcNote';
+import { FrameQcNote, ModelChoice, QcNote, type ModelPick } from './QcNote';
 import type { ClipQc, ClipVersion, FrameQc, FrameVersion, PromptSuggestion } from '@/lib/social/clipQcTypes';
 import type { ClipPost } from '@/lib/social/templateTypes';
 import { FrameHistory } from './FrameHistory';
 import { ClipTools } from './ClipTools';
 import { VideoModelSwitch } from './VideoModelSwitch';
+import { useModelOptions, type ModelOption } from './ModelPicker';
 import { AutoFixNote, QcRoundsPanel, RepeatedFailure, ShotCostChip, VeoRiskNote } from './ShotCost';
 import type { QcRounds } from '@/lib/social/clipQcTypes';
 import type { ShotCost } from '@/lib/queue/shotCosts';
@@ -146,6 +147,8 @@ export function RunProgress({ runId }: { runId: string }) {
   const [retryNote, setRetryNote] = useState<string | null>(null);
   // The pipeline steps: open while it runs, folded to one line once ready (null = follow that rule).
   const [showSteps, setShowSteps] = useState<boolean | null>(null);
+  // The models a shot's next try can switch to (the "with" select on a failed check), loaded once.
+  const models = useModelOptions();
   // A notice when the run reaches a point that needs you (or is done) while the page is open.
   const [notice, setNotice] = useState<{ kind: 'frames' | 'ready' | 'failed'; text: string } | null>(null);
   const lastStatus = useRef<string | null>(null);
@@ -682,6 +685,8 @@ export function RunProgress({ runId }: { runId: string }) {
                 runId={runId}
                 others={segments.filter((o) => o.id !== s.id && o.sceneUrl).map((o) => ({ key: o.key, index: o.index }))}
                 kept={(run.qcRounds?.keep ?? []).includes(s.id)}
+                models={models}
+                runModels={{ image: imageModel, video: videoModel }}
                 onChanged={refresh}
               />
             ))}
@@ -761,9 +766,19 @@ function ShotCard(props: {
   others: { key: string; index: number }[];
   /** Kept as it is: the QC auto-fix skips it. */
   kept: boolean;
+  /** The models this shot's next try can switch to, and the run's own by name. */
+  models: { image: ModelOption[]; video: ModelOption[] };
+  runModels: { image: string | null; video: string | null };
   onChanged: () => void;
 }) {
   const s = props.segment;
+  // Another model for this shot's next try (a failed check), "" = the run's own. That take only.
+  const [imagePick, setImagePick] = useState('');
+  const [videoPick, setVideoPick] = useState('');
+  const imageBody = imagePick ? { imageProvider: imagePick } : {};
+  const videoBody = videoPick ? { videoProvider: videoPick } : {};
+  const imageModelPick: ModelPick = { options: props.models.image, value: imagePick, onChange: setImagePick, runLabel: props.runModels.image };
+  const videoModelPick: ModelPick = { options: props.models.video, value: videoPick, onChange: setVideoPick, runLabel: props.runModels.video };
   const savedFrame = s.frameSubject || s.framePrompt;
   const savedMotion = s.animationSubject || s.animationPrompt;
   const [frameText, setFrameText] = useState(savedFrame);
@@ -921,7 +936,7 @@ function ShotCard(props: {
       const res = await fetch(`/api/segments/${s.id}/generate`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ action: 'redraw_frame' }),
+        body: JSON.stringify({ action: 'redraw_frame', ...imageBody }),
       });
       if (!res.ok) setError((await res.json().catch(() => ({}))).error ?? 'Could not redraw.');
       else setNotice('Prompt saved — redrawing the frame.');
@@ -966,7 +981,7 @@ function ShotCard(props: {
     const res = await fetch(`/api/segments/${s.id}/generate`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ action: 'regenerate', mode: 'video_only' }),
+      body: JSON.stringify({ action: 'regenerate', mode: 'video_only', ...videoBody }),
     });
     if (!res.ok) setError((await res.json().catch(() => ({}))).error ?? 'Could not regenerate.');
     setPending(null);
@@ -987,7 +1002,7 @@ function ShotCard(props: {
     const res = await fetch(`/api/segments/${s.id}/generate`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ action: 'regenerate', mode: 'video_only' }),
+      body: JSON.stringify({ action: 'regenerate', mode: 'video_only', ...videoBody }),
     });
     if (!res.ok) setError((await res.json().catch(() => ({}))).error ?? 'Could not regenerate.');
     setPending(null);
@@ -1016,7 +1031,7 @@ function ShotCard(props: {
     const res = await fetch(`/api/segments/${s.id}/generate`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ action: 'redraw_frame' }),
+      body: JSON.stringify({ action: 'redraw_frame', ...imageBody }),
     });
     if (!res.ok) setError((await res.json().catch(() => ({}))).error ?? 'Could not redraw.');
     setPending(null);
@@ -1271,6 +1286,7 @@ function ShotCard(props: {
               onApplySuggestion={
                 props.editable && props.canRedraw && s.frameQc?.suggestion ? () => void applyFrameSuggestion(s.frameQc!.suggestion!) : undefined
               }
+              model={imageModelPick}
             />
           )}
           <FrameHistory
@@ -1291,6 +1307,7 @@ function ShotCard(props: {
               }
             >
               From the approved frame; nothing is made until you press it.
+              <ModelChoice kind="video" {...videoModelPick} disabled={pending !== null} />
             </Notice>
           )}
           {s.videoUrl && (
@@ -1301,6 +1318,7 @@ function ShotCard(props: {
               onReported={props.onChanged}
               onRegenerate={props.canRegenerate && s.qc && s.qc.verdict !== 'pass' ? () => void onRegenerateClip() : undefined}
               onApplySuggestion={props.canRegenerate && s.qc?.suggestion ? () => void applyClipSuggestion(s.qc!.suggestion!) : undefined}
+              model={videoModelPick}
             />
           )}
           <ClipTools key={s.videoUrl ?? 'none'} seg={s} editable={Boolean(props.canRegenerate)} busy={busy || pending !== null} onChanged={props.onChanged} />
