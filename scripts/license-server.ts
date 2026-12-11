@@ -14,10 +14,13 @@
  *   PATCH  /admin/licenses/<id>                      │ (at least 32 characters; unset = no /admin)
  *   DELETE /admin/licenses/<id>                      │
  *   DELETE /admin/licenses/<id>/devices/<deviceId>   ┘
+ *   PUT    /api/frames/<sha256>.<ext>                a start / last frame for a video service
+ *                                                    (admin token or X-CT-Lease; lib/license/frames.ts)
  * Everything else: 404. The license tables are made at start when missing.
  *
  * Env: DATABASE_URL, LICENSE_SIGNING_KEY, GITHUB_RELEASES_TOKEN, LICENSE_ADMIN_TOKEN,
- * LICENSE_PORT (3300), LICENSE_HOST (127.0.0.1; 0.0.0.0 inside Docker).
+ * LICENSE_PORT (3300), LICENSE_HOST (127.0.0.1; 0.0.0.0 inside Docker),
+ * FRAMES_DIR (unset = no frame route), FRAMES_KEEP_DAYS (1).
  */
 import { createHash, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
@@ -25,8 +28,9 @@ import { Readable } from 'node:stream';
 import { sql } from 'drizzle-orm';
 import { db } from '../lib/db';
 import { adminCreate, adminDelete, adminList, adminRemoveDevice, adminUpdate } from '../lib/license/admin';
+import { FRAME_PATH, framesEnabled, MAX_FRAME_BYTES, putFrame, startFrames } from '../lib/license/frames';
 import { leaseHandler, releaseFileHandler, releasesHandler } from '../lib/license/http';
-import { issuerEnabled } from '../lib/license/issuer';
+import { issuerEnabled, leaseInGoodStanding } from '../lib/license/issuer';
 import { ensureLicenseTables } from '../lib/license/tables';
 
 const PORT = Number(process.env.LICENSE_PORT) || 3300;
@@ -76,6 +80,19 @@ async function admin(req: Request, path: string, ip: string): Promise<Response> 
   return Response.json({ error: 'Not found.' }, { status: 404 });
 }
 
+/** A frame from the owner's app (admin token) or a licensed desktop app (its lease). */
+async function frame(req: Request, name: string, ip: string): Promise<Response> {
+  const now = Date.now();
+  const recent = (adminMisses.get(ip) ?? []).filter((t) => now - t < 10 * 60_000);
+  if (recent.length >= 10) return Response.json({ error: 'Too many wrong tokens. Wait 10 minutes.' }, { status: 429 });
+  const ok = adminOk(req.headers) || (await leaseInGoodStanding(req.headers.get('x-ct-lease')).catch(() => false));
+  if (!ok) {
+    adminMisses.set(ip, [...recent, now]);
+    return Response.json({ error: 'No valid license or admin token.' }, { status: 401 });
+  }
+  return putFrame(name, Buffer.from(await req.arrayBuffer()));
+}
+
 async function route(req: Request, path: string, ip: string): Promise<Response> {
   if (path === '/health' && req.method === 'GET') {
     const ok = await db
@@ -89,6 +106,8 @@ async function route(req: Request, path: string, ip: string): Promise<Response> 
   const m = /^\/api\/license\/releases\/([^/]+)$/.exec(path);
   if (m && req.method === 'GET') return releaseFileHandler(req, decodeURIComponent(m[1]));
   if (path.startsWith('/admin/') && ADMIN_TOKEN) return admin(req, path, ip);
+  const f = FRAME_PATH.exec(path);
+  if (f && req.method === 'PUT' && framesEnabled()) return frame(req, f[1], ip);
   return Response.json({ error: 'Not found.' }, { status: 404 });
 }
 
@@ -98,9 +117,10 @@ const server = http.createServer(async (req, res) => {
   try {
     const chunks: Buffer[] = [];
     let size = 0;
+    const limit = FRAME_PATH.test(url.pathname) ? MAX_FRAME_BYTES : MAX_BODY;
     for await (const c of req) {
       size += (c as Buffer).length;
-      if (size > MAX_BODY) {
+      if (size > limit) {
         res.writeHead(413).end();
         return;
       }
@@ -137,5 +157,8 @@ const server = http.createServer(async (req, res) => {
       await new Promise((r) => setTimeout(r, 2000));
     }
   }
-  server.listen(PORT, HOST, () => console.log(`license-server: on http://${HOST}:${PORT}${ADMIN_TOKEN ? ', /admin on' : ', /admin off'}`));
+  startFrames((s) => console.log(`${new Date().toISOString()} ${s}`));
+  server.listen(PORT, HOST, () =>
+    console.log(`license-server: on http://${HOST}:${PORT}${ADMIN_TOKEN ? ', /admin on' : ', /admin off'}${framesEnabled() ? ', /api/frames on' : ''}`),
+  );
 })();

@@ -1,3 +1,4 @@
+import { frameForService } from '../frameHost';
 import { readAsDataUri } from '../storage';
 import { activeSignal, Cancelled, requestSignal, throwIfCancelled } from './cancel';
 import type { VideoProvider, VideoRequest, VideoResult } from './index';
@@ -20,8 +21,9 @@ import { apiKey, defaultFlowApiBase, keyBaseUrl, keyedFetch, type EnvName } from
  *   POST {base}/videos/generations  { model, prompt, image: { url }, end_image?: { url }, duration, aspect_ratio }
  *   GET  {base}/videos/{id}         until the answer carries the video's url
  *
- * Frames live on this machine's disk, which the service cannot fetch: they go
- * inline (base64). Several keys rotate as every API key
+ * Frames live on this machine's disk, which the service cannot fetch: on the
+ * service's own route they go as a link on our VPS (lib/frameHost.ts), else
+ * inline (base64), as they do on the OpenAI-style one. Several keys rotate as every API key
  * does (lib/keys.ts keyedFetch): refused / out of credits / rate limited → next.
  * openAiStyleClip is shared with Gemini keys added with a proxy's Base URL (lib/providers/gemini.ts).
  */
@@ -213,8 +215,11 @@ export async function developerClip(s: Service, model: string, req: VideoRequest
   const lengths = o.lengths;
   const seconds = lengths.find((l) => l >= Math.round(req.lengthS)) ?? lengths[lengths.length - 1];
   const prompt = req.cameraFixed ? `${req.prompt} The camera is locked: no pan, push, zoom or drift.` : req.prompt;
-  const image = inlineImage((await readAsDataUri(req.startFrameUrl)) ?? req.startFrameUrl, 'start');
-  const lastFrame = req.endFrameUrl && o.lastFrame ? inlineImage((await readAsDataUri(req.endFrameUrl)) ?? req.endFrameUrl, 'end') : null;
+  // A link on our VPS when it can go there (lib/frameHost.ts): the request stays a few KB on a slow line.
+  const [image, lastFrame] = await Promise.all([
+    frameForService(req.startFrameUrl).then((f) => inlineImage(f, 'start')),
+    req.endFrameUrl && o.lastFrame ? frameForService(req.endFrameUrl).then((f) => inlineImage(f, 'end')) : null,
+  ]);
   const [w, h] = req.aspectRatio.split(':').map(Number);
 
   const pin: { key?: string } = {};

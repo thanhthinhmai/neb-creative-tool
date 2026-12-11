@@ -233,6 +233,8 @@ function childEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
     ...(BROWSER_DIR ? { BROWSER_PROFILES_DIR: BROWSER_DIR } : {}),
     // Next checks the license too (lib/license/gate.ts).
     ...(licenseRequired() ? { CT_LICENSE_GATE: gateFile() } : {}),
+    // Start / last frames for Seedvis go to the license server, signed with the lease (lib/frameHost.ts).
+    ...(licenseRequired() ? { CT_FRAME_HOST: licenseServer() } : {}),
     ...extra,
   };
 }

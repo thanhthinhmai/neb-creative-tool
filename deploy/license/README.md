@@ -69,6 +69,14 @@ Settings › Licenses giờ làm việc trên key của VPS.
 2. Gắn tag bản mới (`desktop-v…`). Bản cài này hỏi key khi mở.
 3. Tạo key cho từng người. Máy chủ ở ổ E: cũng cần một key, tạo cho chính bạn; nó có sẵn 14 ngày để nhập.
 
+## Ảnh khung cho Seedvis (`/f/`)
+
+Seedvis đứng sau Cloudflare. Buổi tối, mạng nhà (Viettel) đẩy lên Cloudflare chỉ được 14-42KB/s, nên gửi kèm ảnh PNG 2-4MB trong request thì quá giờ. Vì vậy app đẩy ảnh khung đầu và khung cuối lên VPS này (`PUT /api/frames/<sha256>.png`), rồi gửi Seedvis link `https://<tên miền>/f/<sha256>.png`. Seedvis tự tải ảnh từ VPS.
+
+- Ai được đẩy: app của bạn (dùng `LICENSE_ADMIN_TOKEN` trong `.env.local`) và app desktop có license còn hạn.
+- Ảnh nằm ở `~/creative-license/frames`, tự xóa sau 1 ngày, vì Seedvis chỉ tải ảnh lúc tạo job (đổi bằng `FRAMES_KEEP_DAYS` trong `.env`).
+- Tắt ở app: đặt `FRAME_HOST_URL=off`. Khi tắt, hoặc khi VPS không trả lời, ảnh lại được gửi kèm trong request: file trên 1MB đổi sang JPEG, cạnh dài tối đa 1920, chất lượng 90.
+
 ## Cập nhật và kiểm tra
 
 - **Code license đổi:** chạy lại `npm run license:bundle`, chép `dist/` lên VPS, rồi chạy `docker compose restart license` trong `~/creative-license`.

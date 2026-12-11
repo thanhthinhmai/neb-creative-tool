@@ -1,7 +1,8 @@
 # The license server on a small Linux VPS (deploy/license/README.md):
 #   db       Postgres with the keys and the computers that use them
 #   license  the license server (dist/license-server.cjs, built by `npm run license:bundle`)
-#   caddy    HTTPS for $DOMAIN; only /api/license/* and /admin/* reach the license server
+#   caddy    HTTPS for $DOMAIN; only /api/license/*, /admin/* and /api/frames/* reach the license server;
+#            /f/* serves ./frames (start / last frames video services fetch, kept 1 day)
 #   backup   a dump of the database every day, the last 30 kept in ./backup
 # Settings: ./.env (copy .env.example).
 #   docker compose up -d          start / apply changes
@@ -40,8 +41,11 @@ services:
       LICENSE_ADMIN_TOKEN: ${LICENSE_ADMIN_TOKEN:?set LICENSE_ADMIN_TOKEN in .env}
       GITHUB_RELEASES_TOKEN: ${GITHUB_RELEASES_TOKEN:-}
       CT_RELEASES_REPO: ${CT_RELEASES_REPO:-thanhthinhmai/neb-creative-tool}
+      FRAMES_DIR: /frames
+      FRAMES_KEEP_DAYS: ${FRAMES_KEEP_DAYS:-1}
     volumes:
       - ./dist:/app:ro
+      - ./frames:/frames
 
   caddy:
     image: caddy:2-alpine
@@ -54,6 +58,7 @@ services:
       DOMAIN: ${DOMAIN:?set DOMAIN in .env}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./frames:/srv/frames:ro
       - caddy_data:/data
       - caddy_config:/config
 

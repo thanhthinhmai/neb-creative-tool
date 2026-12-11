@@ -25,6 +25,24 @@
 		}
 	}
 
+	# Start / last frames for video services (lib/license/frames.ts): put by the
+	# apps through the license server, fetched by the service from here.
+	@frameput path /api/frames/*
+	handle @frameput {
+		request_body {
+			max_size 25MB
+		}
+		reverse_proxy license:3300 {
+			header_up X-Forwarded-For {remote_host}
+			header_up X-Real-IP {remote_host}
+		}
+	}
+	handle_path /f/* {
+		root * /srv/frames
+		header Cache-Control "public, max-age=86400"
+		file_server
+	}
+
 	handle {
 		respond 404
 	}
