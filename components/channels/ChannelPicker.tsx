@@ -320,7 +320,13 @@ export function TagChannelsDialog({ runIds, channels: given, onClose }: { runIds
     // First: would any of them be on two of our channels of one platform? Warned once, never refused.
     if (add.length && warned?.key !== pickKey) {
       const dry = await send('/api/video-targets', 'POST', { runIds, add, remove, dryRun: true });
-      const texts = dry.ok && Array.isArray(dry.j.duplicates) ? (dry.j.duplicates as { text: string }[]).map((d) => d.text) : [];
+      const dups = dry.ok && Array.isArray(dry.j.duplicates) ? (dry.j.duplicates as { runId: string; text: string }[]) : [];
+      // One line per warning, saying how many of the picked videos it is about ("This video…" alone reads as one of them).
+      const texts = [...new Set(dups.map((d) => d.text))].map((t) => {
+        if (n === 1) return t;
+        const k = new Set(dups.filter((d) => d.text === t).map((d) => d.runId)).size;
+        return t.replace(/^This video is/, k === 1 ? `1 of these ${n} videos is` : `${k} of these ${n} videos are`);
+      });
       if (texts.length) {
         setBusy(false);
         setWarned({ key: pickKey, texts });

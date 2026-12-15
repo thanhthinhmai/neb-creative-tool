@@ -86,7 +86,7 @@ export function ChannelDetail({
           <>
             {facts.join(' · ')}
             {c.note && <span className="mt-1 block text-ink-2">{c.note}</span>}
-            {own && <ManagersLine managers={c.managers} className="mt-1 block" />}
+            {own && <ManagersLine managers={c.managers} className="mt-1 block" inline />}
           </>
         }
         actions={

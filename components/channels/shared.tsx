@@ -98,12 +98,13 @@ export interface Manager {
   username: string;
 }
 
-/** "Managed by anna, binh" / "No manager yet" under one of our channels. */
-export function ManagersLine({ managers, className }: { managers: Manager[]; className?: string }) {
+/** "Managed by anna, binh" / "No manager yet" under one of our channels (`inline`: a span, inside a page header's paragraph). */
+export function ManagersLine({ managers, className, inline }: { managers: Manager[]; className?: string; inline?: boolean }) {
+  const Tag = inline ? 'span' : 'p';
   return (
-    <p className={`truncate text-caption text-ink-3 ${className ?? ''}`} title="Members see this channel, and the videos tagged to it, only when they manage it.">
+    <Tag className={`truncate text-caption text-ink-3 ${className ?? ''}`} title="Members see this channel, and the videos tagged to it, only when they manage it.">
       {managers.length ? `Managed by ${managers.map((m) => m.username).join(', ')}` : 'No manager yet (only the owner sees it)'}
-    </p>
+    </Tag>
   );
 }
 

@@ -125,7 +125,13 @@ export function VideosFilters(props: {
       {props.channels.length > 0 && (
         <div className="flex basis-full flex-wrap items-center gap-2">
           <div className="w-52">
-            <Select controlSize="sm" value={props.channel ?? ''} onChange={(e) => go({ channel: e.target.value || null })} aria-label="Channel">
+            {/* "No channel" has no posting state: To post / Posted / Skipped and My channels go with it. */}
+            <Select
+              controlSize="sm"
+              value={props.channel ?? ''}
+              onChange={(e) => go(e.target.value === 'none' ? { channel: 'none', posting: null, mych: null } : { channel: e.target.value || null })}
+              aria-label="Channel"
+            >
               <option value="">Any channel</option>
               {props.channels.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -135,18 +141,20 @@ export function VideosFilters(props: {
               <option value="none">No channel</option>
             </Select>
           </div>
-          <Segmented
-            size="sm"
-            value={props.posting}
-            onChange={(v) => go({ posting: v })}
-            options={[
-              { id: 'all', label: 'All' },
-              { id: 'planned', label: 'To post' },
-              { id: 'published', label: 'Posted' },
-              { id: 'skipped', label: 'Skipped' },
-            ]}
-          />
-          {props.channels.some((c) => c.managed) && (
+          {props.channel !== 'none' && (
+            <Segmented
+              size="sm"
+              value={props.posting}
+              onChange={(v) => go({ posting: v })}
+              options={[
+                { id: 'all', label: 'All' },
+                { id: 'planned', label: 'To post' },
+                { id: 'published', label: 'Posted' },
+                { id: 'skipped', label: 'Skipped' },
+              ]}
+            />
+          )}
+          {props.channel !== 'none' && props.channels.some((c) => c.managed) && (
             <Checkbox label="My channels" checked={props.myChannels} onChange={(e) => go({ mych: e.target.checked ? '1' : null })} />
           )}
         </div>

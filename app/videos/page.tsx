@@ -1,4 +1,4 @@
-import { and, count, desc, eq, ilike, isNull, or } from 'drizzle-orm';
+import { and, count, desc, eq, gte, ilike, isNull, lt, or, sql } from 'drizzle-orm';
 import { db, describeDbError } from '@/lib/db';
 import { currentBrand } from '@/lib/db/brand';
 import { socialProjects } from '@/lib/db/schema';
@@ -9,7 +9,7 @@ import { templateBlockers } from '@/lib/social/templateCheck';
 import { listFolders, type FolderRow } from '@/lib/library/folders';
 import { visibleProjectSql, viewerOf } from '@/lib/channels/access';
 import { chipsForRuns, ownChannelChoices } from '@/lib/channels/targets';
-import { POSTING_FILTERS, readDay, type PostingFilter, type TargetChip } from '@/lib/channels/rules';
+import { dayRange, POSTING_FILTERS, readDay, type PostingFilter, type TargetChip } from '@/lib/channels/rules';
 import { DraftsList } from '@/components/videos/DraftsList';
 import { VideosGrid, type VideoCard } from '@/components/videos/VideosGrid';
 import { VideosFilters } from '@/components/videos/VideosFilters';
@@ -103,6 +103,14 @@ export default async function VideosPage({ searchParams }: { searchParams: Promi
       data = await listVideos({ brandId: brand.id, kind, q, status, range, from, to, sort, page: pageNo, mine, folder, viewer, channel, myChannels, posting });
       folderList = await listFolders(brand.id, viewer);
       channelList = await ownChannelChoices(brand.id, viewer);
+      // Drafts under the same time filter as the videos (when they were started).
+      const span = range === 'custom' ? dayRange(from, to) : null;
+      const draftWhen =
+        range === 'custom'
+          ? and(span?.start ? gte(socialProjects.createdAt, span.start) : undefined, span?.end ? lt(socialProjects.createdAt, span.end) : undefined)
+          : range !== 'all'
+            ? sql`${socialProjects.createdAt} > now() - make_interval(days => ${range === 'today' ? 1 : range === 'week' ? 7 : 31})`
+            : undefined;
       // Drafts only on the first page of the plain view (they are not videos yet, nor in folders); Edit video has none.
       if (pageNo === 1 && !folder && !byChannel && kind !== 'edit' && (status === 'all' || status === 'working')) {
         const like = q ? `%${q}%` : null;
@@ -124,6 +132,7 @@ export default async function VideosPage({ searchParams }: { searchParams: Promi
               kind === 'all' ? undefined : eq(socialProjects.adKind, kind),
               like ? or(ilike(socialProjects.name, like), ilike(socialProjects.productName, like)) : undefined,
               mine ? eq(socialProjects.createdBy, mine) : undefined,
+              draftWhen,
               visibleProjectSql(viewer, 'social_projects'),
             ),
           )
@@ -141,6 +150,7 @@ export default async function VideosPage({ searchParams }: { searchParams: Promi
               isNull(socialProjects.runId),
               like ? or(ilike(socialProjects.name, like), ilike(socialProjects.productName, like)) : undefined,
               mine ? eq(socialProjects.createdBy, mine) : undefined,
+              draftWhen,
               visibleProjectSql(viewer, 'social_projects'),
             ),
           )
