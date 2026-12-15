@@ -4,9 +4,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { RUN_STAGES, type RunStage, type StageProgress } from '@/lib/domain/types';
 import { costLabel, estimateFrameRedraw, estimateVideos, type PriceSheet } from '@/lib/domain/pricing';
 import { motionWarnings } from '@/lib/domain/motion';
-import { imageModelLabel, videoModelLabel } from '@/lib/domain/modelLabel';
+import { imageModelLabel, pickerModelLabel, videoModelLabel } from '@/lib/domain/modelLabel';
 import { VendorErrorNote } from './VendorErrorNote';
-import { FrameQcNote, ModelChoice, QcNote, type ModelPick } from './QcNote';
+import { FrameQcNote, ModelChoice, QcNote, withPick, type ModelPick } from './QcNote';
 import type { ClipQc, ClipVersion, FrameQc, FrameVersion, PromptSuggestion } from '@/lib/social/clipQcTypes';
 import type { ClipPost } from '@/lib/social/templateTypes';
 import { FrameHistory } from './FrameHistory';
@@ -686,7 +686,10 @@ export function RunProgress({ runId }: { runId: string }) {
                 others={segments.filter((o) => o.id !== s.id && o.sceneUrl).map((o) => ({ key: o.key, index: o.index }))}
                 kept={(run.qcRounds?.keep ?? []).includes(s.id)}
                 models={models}
-                runModels={{ image: imageModel, video: videoModel }}
+                runModels={{
+                  image: pickerModelLabel(models.image, run.imageModel, run.imageProvider) ?? imageModel,
+                  video: pickerModelLabel(models.video, run.videoModel, run.videoProvider) ?? videoModel,
+                }}
                 onChanged={refresh}
               />
             ))}
@@ -1218,7 +1221,9 @@ function ShotCard(props: {
               )}
               {props.canRedraw && (
                 <Button size="sm" variant={frameDirty ? 'primary' : 'secondary'} onClick={() => void onRedraw()} disabled={pending !== null || busy}>
-                  {pending === 'redraw' || busy ? 'Redrawing…' : `↻ Redraw frame · ${props.redrawCost}`}
+                  {pending === 'redraw' || busy
+                    ? 'Redrawing…'
+                    : `↻ Redraw frame${withPick(imageModelPick)} · ${props.redrawCost}`}
                 </Button>
               )}
               {props.canRedraw && frameDirty && !busy && <span className="text-caption text-ink-3">Picture edited — redraw to see it.</span>}
@@ -1302,7 +1307,7 @@ function ShotCard(props: {
               title={`This shot has no clip${s.error ? ' — the last try failed' : ''}.`}
               action={
                 <Button size="sm" variant="secondary" disabled={pending !== null} onClick={() => void onRegenerateClip()}>
-                  ↻ Make clip
+                  ↻ Make clip{withPick(videoModelPick)}
                 </Button>
               }
             >

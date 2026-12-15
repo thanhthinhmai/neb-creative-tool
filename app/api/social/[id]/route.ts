@@ -26,7 +26,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
   return NextResponse.json({
     project,
     pipeline: socialPipeline(),
-    prices: { frameUsd: prices.imageUsd, copyFrameUsd: prices.replicaImageUsd ?? prices.imageUsd, videoUsdPerSec: prices.videoUsdPerSec },
+    prices: { frameUsd: prices.imageUsd, copyFrameUsd: prices.replicaImageUsd ?? prices.imageUsd, videoUsdPerSec: prices.videoUsdPerSec, videoLengths: prices.videoLengths },
     freeLength: getSetting('VIDEO_PROVIDER') === 'grok',
     // Settings › QC & auto-fix: every copied shot gets its end frame too.
     startEndFrames: startEndFrames(),

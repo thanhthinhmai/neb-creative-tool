@@ -55,3 +55,20 @@ function label(recorded?: string | null, choice?: string | null): string | null 
   }
   return choice ? (VENDOR[choice] ?? choice) : null;
 }
+
+/**
+ * The run's model as a model picker names it ("ChatGPT Images · direct", not
+ * "gpt-5.6-luna"), for the picker's "This run's model" line. Recorded names are
+ * "vendor:model": an option is that exact id ("flow:Nano Banana 2.1") or the
+ * vendor alone ("codex", "grok"). Null when no option matches.
+ */
+export function pickerModelLabel(
+  options: { id: string; label: string }[] | undefined,
+  recorded?: string | null,
+  choice?: string | null,
+): string | null {
+  const name = recorded?.trim() || choice?.trim();
+  if (!name || !options) return null;
+  const vendor = name.split(':')[0];
+  return (options.find((o) => o.id === name) ?? options.find((o) => o.id === vendor))?.label ?? null;
+}

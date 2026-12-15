@@ -2767,6 +2767,12 @@
           "type": "number",
           "description": "One second of generated video.",
           "example": 0.05
+        },
+        "videoLengths": {
+          "type": "array",
+          "items": { "type": "number" },
+          "description": "The clip lengths a paid video model really makes; a clip is made and billed at the next one up (8 s asked on Grok via Seedvis = 10 s). Absent = made as asked.",
+          "example": [6, 10, 15]
         }
       }
     },

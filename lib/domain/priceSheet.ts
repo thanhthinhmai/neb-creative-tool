@@ -2,6 +2,7 @@ import { claudeModel } from '../anthropic';
 import { FAL_IMAGE_MODEL, FAL_IMAGE_EDIT_MODEL, FAL_REPLICA_IMAGE_MODEL, FAL_VIDEO_MODEL, FAL_VIDEO_RESOLUTION } from '../providers/fal';
 import { GROK_VIDEO_RESOLUTION } from '../providers/grok';
 import { OPENAI_IMAGE_MODEL } from '../providers/openai';
+import { videoProviderFor } from '../providers';
 import type { PriceSheet } from './pricing';
 import { billingEnabled } from './billing';
 import { getSetting } from '../settings/general';
@@ -159,11 +160,21 @@ export function currentPriceSheet(models: ModelChoices = {}): PriceSheet {
     videoUsdPerSec = videoUsdPerSecond(FAL_VIDEO_MODEL, FAL_VIDEO_RESOLUTION);
     videoBasis = `${FAL_VIDEO_MODEL} @ ${FAL_VIDEO_RESOLUTION}`;
   }
+  // A paid model that makes only some lengths bills the next one up (Grok on Seedvis: 8 s asked, 10 s paid).
+  let videoLengths: readonly number[] | undefined;
+  if (videoUsdPerSec > 0) {
+    try {
+      videoLengths = videoProviderFor(models.videoProvider).supportedLengths;
+    } catch {
+      videoLengths = undefined;
+    }
+  }
 
   return {
     billing: billingEnabled(),
     markup,
     ttsUsdPer1kChars: priced(TTS_USD_PER_1K_CHARS, ttsModel, 'TTS model'),
+    ...(videoLengths?.length ? { videoLengths: [...videoLengths] } : {}),
     imageUsd,
     replicaImageUsd,
     videoUsdPerSec,

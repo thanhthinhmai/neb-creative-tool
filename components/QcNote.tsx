@@ -178,12 +178,12 @@ export function QcNote(props: {
         <ModelChoice kind="video" {...props.model} disabled={props.busy} />
       )}
       {qc.suggestion && props.onApplySuggestion && (
-        <SuggestionBox suggestion={qc.suggestion} busy={props.busy} onApply={props.onApplySuggestion} applyLabel="Use it and Regenerate clip" />
+        <SuggestionBox suggestion={qc.suggestion} busy={props.busy} onApply={props.onApplySuggestion} applyLabel={`Use it and Regenerate clip${withPick(props.model)}`} />
       )}
       {props.onRegenerate && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <button disabled={props.busy} onClick={props.onRegenerate} className={button}>
-            ↻ Regenerate clip
+            ↻ Regenerate clip{withPick(props.model)}
           </button>
           <span className="text-caption opacity-80">Nothing is regenerated until you press it.</span>
         </div>
@@ -414,6 +414,12 @@ export function SuggestionBox(props: {
 
 /** A ModelChoice's list, value and setter, handed down from the shot that owns the pick. */
 export type ModelPick = { options: ModelOption[] | undefined; value: string; onChange: (id: string) => void; runLabel?: string | null };
+
+/** " with <model>" for a button that sends another model's pick; "" for the run's own. */
+export function withPick(pick?: ModelPick): string {
+  if (!pick?.value) return '';
+  return ` with ${pick.options?.find((m) => m.id === pick.value)?.label ?? pick.value}`;
+}
 
 /**
  * Which model makes the next try of this shot (a failed check): the run's own,

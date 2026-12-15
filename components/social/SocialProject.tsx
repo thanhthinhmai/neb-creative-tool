@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { PHOTO_MOVES, SHOT_METHODS, TEXT_POSITIONS, TEXT_SIZES } from '@/lib/social/schema';
 import { motionWarnings } from '@/lib/domain/motion';
 import { displayText } from '@/lib/domain/captions';
-import { COPIED_END_FRAME_CALLS } from '@/lib/domain/pricing';
+import { COPIED_END_FRAME_CALLS, madeSeconds } from '@/lib/domain/pricing';
 import { AD_KIND_OPTIONS, AdKindPicker, type AdKindId } from '../voice/AdKind';
 import { VoiceSelect } from '../voice/VoiceSelect';
 import { VoiceLinesEditor, type EditableLine } from '../voice/VoiceLinesEditor';
@@ -251,7 +251,7 @@ export function SocialProject({ id }: { id: string }) {
     const secondsOf = (s: Planned) => {
       const ref = analysis?.detected.find((d) => d.index === s.refIndex);
       const len = ref ? ref.endS - ref.startS : 1.5;
-      return meta.freeLength ? Math.max(1, Math.ceil(len - 0.02)) : len <= 4 ? 4 : len <= 5 ? 5 : 8;
+      return madeSeconds(meta.freeLength ? Math.max(1, Math.ceil(len - 0.02)) : len <= 4 ? 4 : len <= 5 ? 5 : 8, meta.prices.videoLengths);
     };
     const clipSeconds = [...copies, ...ai].reduce((n, s) => n + secondsOf(s as Planned), 0);
     const usd =
@@ -1106,7 +1106,8 @@ interface Demo {
 
 interface Meta {
   pipeline: 'prompt' | 'copy';
-  prices: { frameUsd: number; copyFrameUsd: number; videoUsdPerSec: number };
+  /** videoLengths: the lengths a paid video model really makes; a clip is billed at the next one up. */
+  prices: { frameUsd: number; copyFrameUsd: number; videoUsdPerSec: number; videoLengths?: number[] };
   freeLength: boolean;
   /** Every copied shot is drawn as a start + end pair (Settings › QC & auto-fix). */
   startEndFrames: boolean;

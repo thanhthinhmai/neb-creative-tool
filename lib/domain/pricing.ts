@@ -42,6 +42,12 @@ export interface PriceSheet {
   replicaImageUsd?: number;
   /** One second of GENERATED video at the configured model and resolution. */
   videoUsdPerSec: number;
+  /**
+   * The clip lengths the video model really makes (Grok on Seedvis: 6/10/15 s).
+   * A request is made, and billed, at the next one up: 8 s asked = 10 s paid.
+   * Absent = made as asked.
+   */
+  videoLengths?: readonly number[];
   /** The LLM that plans runs and rewrites prompts. */
   llm: LlmRates;
   /**
@@ -126,10 +132,21 @@ export interface RunCostInput {
   plannerUsd?: number | null;
 }
 
+/**
+ * The seconds a video model really makes, and bills, for a requested length:
+ * the next of its lengths up, else its longest (lib/providers clipSecondsFor
+ * does the same when it asks). No lengths = as asked.
+ */
+export function madeSeconds(genLength: number, lengths?: readonly number[]): number {
+  if (!lengths?.length) return genLength;
+  const sorted = [...lengths].sort((a, b) => a - b);
+  return sorted.find((l) => l >= genLength) ?? sorted[sorted.length - 1];
+}
+
 export function estimateRun(input: RunCostInput, prices: PriceSheet): CreditEstimate {
   const m = prices.markup;
   const clips = input.genLengths.length;
-  const genSeconds = input.genLengths.reduce((a, b) => a + b, 0);
+  const genSeconds = input.genLengths.reduce((a, b) => a + madeSeconds(b, prices.videoLengths), 0);
   const frameOnly = input.frameOnlyCount ?? 0;
   const frames = clips + input.endFrameCount + frameOnly;
   const measured = input.plannerUsd != null;
@@ -234,7 +251,7 @@ function framesUsd(prices: PriceSheet, kind: FrameKind = {}): number {
 }
 
 export function estimateRegen(mode: RegenMode, genLength: GenLength, prices: PriceSheet, kind?: FrameKind): number {
-  const video = genLength * prices.videoUsdPerSec;
+  const video = madeSeconds(genLength, prices.videoLengths) * prices.videoUsdPerSec;
   const frame = framesUsd(prices, kind);
   let usd: number;
   switch (mode) {
@@ -268,7 +285,7 @@ export function estimateVideos(
   shots: { genLength: number; generated: boolean }[],
   prices: PriceSheet,
 ): number {
-  const secs = shots.filter((s) => s.generated).reduce((n, s) => n + s.genLength, 0);
+  const secs = shots.filter((s) => s.generated).reduce((n, s) => n + madeSeconds(s.genLength, prices.videoLengths), 0);
   return round(secs * prices.videoUsdPerSec * prices.markup);
 }
 
@@ -280,7 +297,7 @@ export function estimateNewClip(
   const writePrompts = opts?.writePrompts ?? true;
   return round(
     (prices.imageUsd +
-      genLength * prices.videoUsdPerSec +
+      madeSeconds(genLength, prices.videoLengths) * prices.videoUsdPerSec +
       (writePrompts ? prices.promptWriteEstimateUsd : 0)) *
       prices.markup,
   );
