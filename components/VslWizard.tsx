@@ -268,13 +268,9 @@ export function VslWizard() {
               videoModels={videoModels}
               usedRefs={usedRefs}
               totalRefs={refs.length}
+              channels={<ChannelsField value={channelIds} onChange={setChannelIds} />}
               onBack={() => setStep(3)}
             />
-          )}
-          {step === 4 && (
-            <div className="mt-5 border-t border-black/[0.06] pt-4">
-              <ChannelsField value={channelIds} onChange={setChannelIds} />
-            </div>
           )}
         </div>
       </section>
@@ -693,6 +689,8 @@ function StepBrief(props: {
   videoModels: ModelOption[];
   usedRefs: Reference[];
   totalRefs: number;
+  /** The Channels field, with the other fields (above Back). */
+  channels?: React.ReactNode;
   onBack: () => void;
 }) {
   return (
@@ -815,6 +813,8 @@ function StepBrief(props: {
           </div>
         )}
       </div>
+
+      {props.channels && <div className="mt-5 border-t border-black/[0.06] pt-4">{props.channels}</div>}
 
       <div className="mt-6 flex justify-start">
         <button

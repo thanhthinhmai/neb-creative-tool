@@ -15,9 +15,12 @@ App chỉ đọc những gì ai cũng xem được: không đăng nhập, không
 
 Mỗi kênh của mình có một hoặc nhiều người quản lý (thành viên của app). Thẻ kênh và trang kênh ghi **Managed by …**.
 
-- Chỉ owner chọn người quản lý: menu ⋯ của thẻ kênh (hoặc của trang kênh) → **Managers…**, tick người, bấm **Save**. Danh sách người lấy từ Settings › Users.
+- Chỉ owner chọn người quản lý: menu ⋯ của thẻ kênh (hoặc của trang kênh) → **Managers…**, tick người, bấm **Save**. Danh sách chỉ gồm các member (lấy từ Settings › Users); owner không có trong danh sách vì owner đã thấy mọi kênh.
 - Thành viên (member) chỉ thấy ở tab **Our channels** các kênh mình quản lý; tab **Competitors** thì thấy hết. Ở [Videos](/videos), member chỉ thấy video mình làm và video được gắn với kênh mình quản lý (xem [Thư viện](08-thu-vien.md)).
 - Mở thẳng bằng link cũng vậy: member mở trang video (`/runs/…`), Editor, trang Social, trang Edit video của một video không được thấy thì app báo không tìm thấy; API cũng trả 404 (kể cả API token của member). Owner và token của owner không bị giới hạn. Link chia sẻ để duyệt (`/share/…`) vẫn mở được cho người ngoài.
+- Lô video (Batch, Import ở `/create/batch`): member chỉ thấy lô do mình tạo, hoặc lô có ít nhất một video mình được thấy. Mở lô người khác tạo thì chỉ hiện các video mình được thấy (các video còn lại ghi là của người khác), và chỉ người tạo lô hoặc owner mới bấm được **Stop the batch** / **Resume**. Lô không được thấy thì app báo không tìm thấy.
+- Mở `/create?project=…` của một bản nháp không được thấy thì app báo không tìm thấy (không mở bước Shot plan trống).
+- AI Copywriter (Flo) cũng theo đúng quy tắc này: khi Flo đọc các video đã làm để học giọng thương hiệu, member chỉ cho Flo xem video mình được thấy.
 - Member tự thêm một kênh của mình thì thành người quản lý kênh đó.
 - Owner thấy mọi kênh, mọi video.
 
@@ -67,7 +70,7 @@ Mỗi video có thể gắn với một hoặc nhiều kênh của mình mà nó
 
 **Cảnh báo đăng trùng**: khi gắn hoặc đánh dấu đã đăng một video lên kênh thứ hai **cùng nền tảng** (ví dụ hai kênh TikTok), app báo "This video is already on TikTok @x — post it again on @y?". Đây chỉ là cảnh báo, vẫn lưu được. Ở **Tag channels**, bấm **Apply** lần đầu sẽ hiện cảnh báo, bấm **Tag anyway** để làm tiếp.
 
-Thẻ video ở Videos hiện các kênh đã gắn: **to post** (chưa đăng, kèm giờ dự kiến), **posted** (đã đăng, kèm lượt xem), **skipped** (bỏ qua).
+Thẻ video ở Videos hiện các kênh đã gắn: **posted** (đã đăng, kèm lượt xem) đứng trước, rồi **to post** (chưa đăng, kèm ngày/tháng và giờ dự kiến, ví dụ 16/12 19:30), **skipped** (bỏ qua).
 
 ## Danh sách To post của kênh
 
@@ -77,7 +80,7 @@ Trang của một kênh của mình có mục **To post**: các video gắn vớ
 - **Mark as posted…**: dán link bài đã đăng, bấm **Mark as posted**. Bài vào danh sách video của kênh, gắn với video, và video chuyển sang **posted**.
 - **Edit**: sửa caption, hashtag, giờ dự kiến.
 - **Skip**: bỏ qua, không đăng lên kênh này. **Show skipped** để xem lại, **Put back to post** để đưa trở lại.
-- Video chưa làm xong ghi **Not made yet** hoặc **Not ready yet**.
+- Video chưa làm xong ghi **Not made yet** hoặc **Not ready yet**. Bản nháp bị lỗi trước khi thành video ghi **Failed — not made** (mờ đi, không có nút **Mark as posted…**, không tính vào số chờ đăng): mở lại để làm lại, hoặc **Skip** để bỏ khỏi danh sách.
 - Dòng **also on @x** (màu vàng): video này cũng đã gắn hoặc đã đăng trên một kênh khác cùng nền tảng.
 
 ## Lịch đăng (Calendar)
@@ -85,7 +88,7 @@ Trang của một kênh của mình có mục **To post**: các video gắn vớ
 Ở [Channels](/channels), bấm **Calendar** (trang [Posting calendar](/channels/calendar)): các video gắn kênh xếp theo giờ dự kiến đăng.
 
 - **Week** (mặc định) hoặc **Month**; **‹** **Today** **›** để chuyển tuần/tháng.
-- Mỗi kênh một màu, chú thích tên kênh ở trên. Lọc một kênh (ô **All channels**) hoặc chỉ kênh mình quản lý (**My channels**).
+- Mỗi kênh một màu, chú thích tên kênh ở trên. Lọc một kênh (ô **All channels**) hoặc chỉ kênh mình quản lý (**My channels**, chỉ hiện khi bạn quản lý ít nhất một kênh).
 - Mỗi ô ghi giờ, tên video, kênh, trạng thái (to post / posted / skipped). Bấm vào để mở khung bên phải: **Copy caption**, **Copy hashtags**, đổi **Planned date and time** rồi **Save**, **Mark as posted…**, **Skip** (hoặc **Put back to post**).
 - **Unscheduled**: video cần đăng mà chưa đặt giờ.
 - Member chỉ thấy các kênh mình quản lý.
@@ -93,6 +96,9 @@ Trang của một kênh của mình có mục **To post**: các video gắn vớ
 ## Gợi ý video cho bài vừa quét
 
 Sau mỗi lần quét kênh của mình, app so mỗi bài mới (chưa gắn video app) với các video đang chờ đăng trên kênh đó: ngày đăng gần giờ dự kiến (trong vòng ±3 ngày), độ dài gần bằng bản xuất, chữ trong tiêu đề trùng với tên, caption, hashtag.
+
+- Chỉ ngày đăng khớp thì chưa đủ: phải thêm độ dài khớp hoặc có chữ trùng.
+- Độ dài lệch rõ (cả hai đều biết độ dài và chênh hơn 3 giây hoặc hơn 35% video dài hơn, lấy số lớn hơn) thì không gợi ý, dù ngày và chữ có khớp.
 
 - Thẻ kênh hiện **N to confirm** khi có gợi ý.
 - Trong bảng video của trang kênh, cột App video ghi **Suggested: <tên video>** kèm lý do. Bấm **Confirm** để gắn (video chuyển sang **posted**, như **Link to app video**), **Not this** để bỏ (gợi ý đó không hiện lại), **Other…** để chọn video khác.

@@ -195,7 +195,7 @@ export interface TargetChip {
 
 const STATUS_WORD: Record<TargetStatus, string> = { planned: 'to post', published: 'posted', skipped: 'skipped' };
 
-/** "TikTok @x · to post · 18 Dec 10:00", "TikTok @x · posted · 25K views", "TikTok @x · skipped". */
+/** "TikTok @x · to post · 18/12 10:00", "TikTok @x · posted · 25K views", "TikTok @x · skipped" (`when` writes the time: format.ts chipWhen on the card). */
 export function chipText(c: TargetChip, compact: (n: number | null) => string, when: (iso: string) => string): string {
   const parts = [`${PLATFORM_LABEL[c.platform]} ${c.channel}`, STATUS_WORD[c.status]];
   if (c.status === 'planned' && c.plannedAt) parts.push(when(c.plannedAt));
@@ -203,9 +203,13 @@ export function chipText(c: TargetChip, compact: (n: number | null) => string, w
   return parts.join(' · ');
 }
 
-/** Chips in the order the card shows them: to post (soonest first), posted, skipped. */
+/**
+ * Chips in the order the card shows them: posted, then to post (soonest first,
+ * no time last), then skipped. Posted first so a posted chip is never behind
+ * "+N" while to-post chips show.
+ */
 export function sortChips<T extends Pick<TargetChip, 'status' | 'plannedAt' | 'channel'>>(list: T[]): T[] {
-  const rank: Record<TargetStatus, number> = { planned: 0, published: 1, skipped: 2 };
+  const rank: Record<TargetStatus, number> = { published: 0, planned: 1, skipped: 2 };
   return [...list].sort(
     (a, b) =>
       rank[a.status] - rank[b.status] ||

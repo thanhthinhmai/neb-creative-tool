@@ -6,6 +6,8 @@ import { startFromTemplate } from './template';
 import { isWorking, track } from './background';
 import { emitBatchDone } from '../webhooks/events';
 import { tagVideo } from '../channels/targets';
+import { visibleProjectIds } from '../channels/access';
+import { seesAll, type Viewer } from '../channels/rules';
 
 /**
  * One template, many products (/create/batch). Each product becomes its own
@@ -175,10 +177,25 @@ export async function processBatch(batchId: string): Promise<void> {
   if (done) void emitBatchDone(done);
 }
 
-/** A batch with each product's run: status, frames waiting for review, export. */
-export async function batchView(batchId: string) {
-  const [batch] = await db.select().from(videoBatches).where(eq(videoBatches.id, batchId));
-  if (!batch) return null;
+/**
+ * A batch with each product's run: status, frames waiting for review, export.
+ * For a member who did not start it, only the products whose video they may
+ * see (the rest are counted in hiddenItems, so no link leads to a not-found),
+ * and Stop / Resume are left to the one who started it and the owner (mayControl).
+ * No viewer given = everything (the owner's view).
+ */
+export async function batchView(batchId: string, viewer: Viewer = null) {
+  const [row] = await db.select().from(videoBatches).where(eq(videoBatches.id, batchId));
+  if (!row) return null;
+  const mine = seesAll(viewer) || (row.createdBy != null && row.createdBy === viewer!.id);
+  let batch = row;
+  let hiddenItems = 0;
+  if (!mine) {
+    const seen = new Set(await visibleProjectIds(viewer, row.items.map((i) => i.projectId).filter((x): x is string => Boolean(x))));
+    const items = row.items.filter((i) => i.projectId && seen.has(i.projectId));
+    hiddenItems = row.items.length - items.length;
+    batch = { ...row, items };
+  }
   const projectIds = batch.items.map((i) => i.projectId).filter((x): x is string => Boolean(x));
   const projectsRows = projectIds.length
     ? await db.select({ id: socialProjects.id, runId: socialProjects.runId, status: socialProjects.status }).from(socialProjects).where(inArray(socialProjects.id, projectIds))
@@ -192,6 +209,8 @@ export async function batchView(batchId: string) {
     ...batch,
     templateName: template?.name ?? null,
     running: batchRunning(batchId),
+    hiddenItems,
+    mayControl: mine,
     items: batch.items.map((i) => {
       const p = projectsRows.find((x) => x.id === i.projectId);
       const r = p?.runId ? runRows.find((x) => x.id === p.runId) : undefined;

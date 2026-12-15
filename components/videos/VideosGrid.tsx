@@ -9,7 +9,7 @@ import { SaveTemplateDialog, useTemplateSave } from '../templates/SaveTemplateBu
 import { LibraryCard } from './LibraryCard';
 import { PublishDialog } from '../channels/PublishDialog';
 import { TagChannelsDialog, TargetsDialog, type OwnChannel } from '../channels/ChannelPicker';
-import { compact } from '@/lib/channels/format';
+import { chipWhen, compact } from '@/lib/channels/format';
 import { chipText, type TargetChip } from '@/lib/channels/rules';
 
 /**
@@ -51,33 +51,33 @@ export interface VideoCard {
   canChange: boolean;
   /** The library folder it is filed in (/folders); null = none. */
   folderId: string | null;
-  /** The channels it is meant for and where it went out (video_targets, plus posts filed before tags): to post first. */
+  /** The channels it is meant for and where it went out (video_targets, plus posts filed before tags): posted first (sortChips). */
   chips: TargetChip[];
 }
 
-const when = (iso: string) => new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 /**
- * The channels a video is meant for, as small chips with their state: "TikTok @x · to post · 18 Dec 10:00",
- * "TikTok @x · posted · 25K views". Two are shown, the rest behind "+N"; each opens its channel's page.
+ * The channels a video is meant for, as small chips with their state: "TikTok @x · posted · 25K views",
+ * "TikTok @x · to post · 18/12 10:00" (the card date's style). Posted ones come first (sortChips), two are
+ * shown, the rest behind "+N"; a long chip wraps rather than cut the time; each opens its channel's page.
  */
 function ChannelChips({ chips }: { chips: TargetChip[] }) {
   if (!chips.length) return null;
   const shown = chips.slice(0, 2);
   const tone = (c: TargetChip) => (c.status === 'published' ? 'text-success' : c.status === 'planned' ? 'text-accent' : 'text-ink-4');
   return (
-    <div className="flex flex-wrap gap-1" title={chips.map((c) => chipText(c, compact, when)).join('\n')} suppressHydrationWarning>
+    <div className="flex flex-wrap gap-1" title={chips.map((c) => chipText(c, compact, chipWhen)).join('\n')} suppressHydrationWarning>
       {shown.map((c) => (
         <Link
           key={c.id ?? c.channelId}
           href={`/channels/${c.channelId}`}
-          className="inline-flex max-w-full items-center gap-1 truncate rounded-full border border-line bg-subtle px-2 py-0.5 text-[11.5px] text-ink-2 hover:border-line-strong hover:text-ink"
+          className="inline-flex max-w-full items-start gap-1 rounded-xl border border-line bg-subtle px-2 py-0.5 text-[11.5px] leading-snug text-ink-2 hover:border-line-strong hover:text-ink"
         >
           <span className={tone(c)} aria-hidden>
             ●
           </span>
-          <span className="truncate" suppressHydrationWarning>
-            {chipText(c, compact, when)}
+          <span className="min-w-0 break-words" suppressHydrationWarning>
+            {chipText(c, compact, chipWhen)}
           </span>
         </Link>
       ))}

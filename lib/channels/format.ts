@@ -1,4 +1,5 @@
 /** Display helpers for /channels, safe in the browser (no server imports). */
+import { PLATFORM_LABEL, type Platform } from './platform';
 
 /** 1234 → "1.2K", 3400000 → "3.4M"; null → "–". */
 export function compact(n: number | null | undefined): string {
@@ -29,4 +30,32 @@ export function ago(iso: string | Date | null | undefined, now: Date = new Date(
 /** A date as "12 Dec 2026". */
 export function shortDate(iso: string | Date | null | undefined): string {
   return iso ? new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '–';
+}
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+/**
+ * The library's one date style (card date and chip time agree): "16/12/2026",
+ * day first, local time. Built by hand so every runtime writes it the same.
+ */
+export function cardDate(iso: string | Date): string {
+  const d = new Date(iso);
+  return `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${d.getFullYear()}`;
+}
+
+/** A chip's planned time in the same style, short enough for the 4-column grid: "16/12 19:30". */
+export function chipWhen(iso: string | Date): string {
+  const d = new Date(iso);
+  return `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+/**
+ * A channel as pickers name it, handle always shown so two channels with one
+ * name differ: "TikTok · Shop VN (@shopvn)", or "TikTok · @shopvn" with no name
+ * (or a name that only repeats the handle).
+ */
+export function channelPickLabel(c: { platform: Platform; handle: string; name: string | null | undefined }): string {
+  const name = (c.name ?? '').trim();
+  const same = name.replace(/^@/, '').toLowerCase() === c.handle.replace(/^@/, '').toLowerCase();
+  return `${PLATFORM_LABEL[c.platform] ?? c.platform} · ${name && !same ? `${name} (${c.handle})` : c.handle}`;
 }

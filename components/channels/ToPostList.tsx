@@ -15,19 +15,22 @@ const when = (iso: string) => new Date(iso).toLocaleString('en-GB', { weekday: '
  * One of our channels' "To post" list: the videos tagged to it and not posted
  * yet, soonest first, with their caption and hashtags to copy. Mark as posted…
  * files the post (its link) and the tag becomes posted; Skip takes it off the list.
+ * A draft that failed before it was made stays, muted, as "Failed — not made"
+ * (not counted as waiting, never overdue) so it can be skipped or reopened.
  */
 export function ToPostList({ channelId, channelName, items }: { channelId: string; channelName: string; items: ToPostItem[] }) {
   const [showSkipped, setShowSkipped] = useState(false);
   // When the page was opened: what is planned before it is overdue.
   const [now] = useState(() => Date.now());
   const planned = items.filter((i) => i.status === 'planned');
+  const waiting = planned.filter((i) => !i.failed);
   const skipped = items.filter((i) => i.status === 'skipped');
   const shown = showSkipped ? items : planned;
   return (
     <section className="mb-6">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-subsection text-ink">
-          To post <span className="font-normal text-ink-3">· {planned.length}</span>
+          To post <span className="font-normal text-ink-3">· {waiting.length}</span>
         </h2>
         {skipped.length > 0 && (
           <Button size="sm" variant="ghost" onClick={() => setShowSkipped((s) => !s)}>
@@ -81,9 +84,9 @@ function Row({ item: i, channelId, channelName, now }: { item: ToPostItem; chann
     toast.success(status === 'skipped' ? 'Skipped: off the To post list.' : 'Back on the To post list.');
     router.refresh();
   }
-  const overdue = i.status === 'planned' && i.plannedAt && new Date(i.plannedAt).getTime() < now;
+  const overdue = i.status === 'planned' && !i.failed && i.plannedAt && new Date(i.plannedAt).getTime() < now;
   return (
-    <div className={`flex flex-wrap items-start gap-3 px-4 py-3 ${i.status === 'skipped' ? 'opacity-60' : ''}`}>
+    <div className={`flex flex-wrap items-start gap-3 px-4 py-3 ${i.status === 'skipped' || i.failed ? 'opacity-60' : ''}`}>
       <span className="block h-16 w-12 shrink-0 overflow-hidden rounded-md bg-subtle">
         {i.run?.frame && (
           // eslint-disable-next-line @next/next/no-img-element
@@ -101,7 +104,7 @@ function Row({ item: i, channelId, channelName, now }: { item: ToPostItem; chann
               {name}
             </Link>
           )}
-          {!i.run && <Badge>Not made yet</Badge>}
+          {!i.run && (i.failed ? <Badge>Failed — not made</Badge> : <Badge>Not made yet</Badge>)}
           {i.run && i.run.status !== 'ready' && <Badge tone="warn">Not ready yet</Badge>}
           {i.status === 'skipped' && <Badge>Skipped</Badge>}
         </div>
@@ -124,9 +127,11 @@ function Row({ item: i, channelId, channelName, now }: { item: ToPostItem; chann
       <div className="flex flex-wrap items-center gap-1.5">
         {i.status === 'planned' ? (
           <>
-            <Button size="sm" variant="primary" disabled={!i.run || busy} title={i.run ? undefined : 'The video is not made yet'} onClick={() => setPosting(true)}>
-              Mark as posted…
-            </Button>
+            {!i.failed && (
+              <Button size="sm" variant="primary" disabled={!i.run || busy} title={i.run ? undefined : 'The video is not made yet'} onClick={() => setPosting(true)}>
+                Mark as posted…
+              </Button>
+            )}
             <Button size="sm" variant="secondary" disabled={busy} onClick={() => setEditing(true)}>
               Edit
             </Button>

@@ -143,6 +143,9 @@ function ChannelCard({ c }: { c: ChannelReport }) {
   const bar = Math.max(4, Math.min(28, slot - 6));
   const y = (v: number) => H - pad.bottom - (v / max) * (H - pad.top - pad.bottom);
   const peak = c.weeks.reduce((a, b) => (b.views > a.views ? b : a), c.weeks[0]);
+  // A label wider than its slot (90 days: ~14 narrow slots) is pinned to the chart's edge at the ends, so it is never cut off.
+  const at = (i: number): { x: number; anchor: 'start' | 'middle' | 'end' } =>
+    slot >= 34 ? { x: i * slot + slot / 2, anchor: 'middle' } : i === 0 ? { x: 1, anchor: 'start' } : i === n - 1 ? { x: W - 1, anchor: 'end' } : { x: i * slot + slot / 2, anchor: 'middle' };
   return (
     <Card>
       <div className="mb-2 flex items-center gap-2">
@@ -170,7 +173,7 @@ function ChannelCard({ c }: { c: ChannelReport }) {
               </rect>
               {h > 0 && <path d={roundedTop(x, top, bar, h, Math.min(4, bar / 2, h))} fill="var(--color-accent)" pointerEvents="none" />}
               {(n <= 6 || i === 0 || i === n - 1) && (
-                <text x={i * slot + slot / 2} y={H - 4} textAnchor="middle" fontSize="10" fill="var(--color-ink-3)">
+                <text x={at(i).x} y={H - 4} textAnchor={at(i).anchor} fontSize="10" fill="var(--color-ink-3)">
                   {weekLabel(w.week)}
                 </text>
               )}
@@ -178,7 +181,7 @@ function ChannelCard({ c }: { c: ChannelReport }) {
           );
         })}
         {peak && peak.views > 0 && (
-          <text x={c.weeks.indexOf(peak) * slot + slot / 2} y={Math.max(10, y(peak.views) - 3)} textAnchor="middle" fontSize="10" fill="var(--color-ink-2)">
+          <text x={at(c.weeks.indexOf(peak)).x} y={Math.max(10, y(peak.views) - 3)} textAnchor={at(c.weeks.indexOf(peak)).anchor} fontSize="10" fill="var(--color-ink-2)">
             {compact(peak.views)}
           </text>
         )}

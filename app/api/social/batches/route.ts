@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server';
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import { currentBrand } from '@/lib/db/brand';
 import { db } from '@/lib/db';
 import { videoBatches } from '@/lib/db/schema';
-import { notFound, templateInBrand } from '@/lib/api/guard';
+import { notFound, requestViewer, templateInBrand } from '@/lib/api/guard';
+import { visibleBatchSql } from '@/lib/channels/access';
 import { currentUser } from '@/lib/auth/server';
 import { saveProductPhoto } from '@/lib/social/project';
 import { estimateBatch, MAX_BATCH, startBatch } from '@/lib/social/batch';
@@ -16,7 +17,9 @@ import { ownChannelIds } from '@/lib/channels/targets';
  * Batches: one template, many products (lib/social/batch.ts).
  *
  *   GET  ?estimate=<templateId>&n=<products>   what it will cost (nothing starts)
- *   GET                                       the brand's batches, newest first
+ *   GET                                       the brand's batches (and imports), newest first; a member
+ *                                             only those they started or that hold a video they may see
+ *                                             (lib/channels/access.ts visibleBatchSql)
  *   POST multipart: templateId, name, confirmTotal (the estimate the user saw), options (JSON),
  *        items (JSON [{ productName, link?, facts?, channelIds? }]), photos_<index> files per product
  *        (channelIds: our channels the video is meant for — tags on its project, carried to its run)
@@ -43,7 +46,7 @@ export async function GET(req: Request) {
   const list = await db
     .select({ id: videoBatches.id, name: videoBatches.name, status: videoBatches.status, items: videoBatches.items, createdAt: videoBatches.createdAt })
     .from(videoBatches)
-    .where(eq(videoBatches.brandId, brand.id))
+    .where(and(eq(videoBatches.brandId, brand.id), visibleBatchSql(await requestViewer(), 'video_batches')))
     .orderBy(desc(videoBatches.createdAt))
     .limit(50);
   return NextResponse.json({

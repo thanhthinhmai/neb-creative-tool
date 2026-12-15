@@ -127,7 +127,7 @@ export function ManagersDialog({ channel, users, onClose }: { channel: { id: str
       open
       onClose={onClose}
       title="Managers"
-      description={`Who manages ${channel.name || channel.handle}. A member sees this channel and the videos tagged to it only when they manage it.`}
+      description={`Who manages ${channel.name || channel.handle}. A member sees this channel and the videos tagged to it only when they manage it. Owners see every channel, so only members are listed.`}
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>

@@ -29,10 +29,11 @@ import {
 } from '../lib/channels/rules';
 import { readImport, SAMPLE_CSV } from '../lib/social/importFile';
 import { duplicateText, duplicateWarnings, type DupChannel } from '../lib/channels/rules';
-import { MATCH_MIN, scoreMatch, suggestMatches, wordOverlap, words, type MatchCandidate } from '../lib/channels/match';
+import { lengthMismatch, MATCH_MIN, scoreMatch, suggestMatches, wordOverlap, words, type MatchCandidate } from '../lib/channels/match';
 import { digestText, localDay, noticeKey, outlierText, pickOutliers, readyText, OUTLIERS_PER_SCAN } from '../lib/channels/noticeText';
 import { byDay, dayKey, readDayKey, shiftAnchor, viewDays, viewRange, viewTitle, weekStart } from '../lib/channels/calendar';
 import { adKindOf, groupPosts, medianOf, readRange, weeklyGains, weeksOf } from '../lib/channels/report';
+import { cardDate, channelPickLabel, chipWhen, compact } from '../lib/channels/format';
 
 let failed = 0;
 let passed = 0;
@@ -295,7 +296,28 @@ eq('chip skipped', chipText(chip({ status: 'skipped' }), fmt, () => ''), 'TikTok
 eq(
   'chips order',
   sortChips([chip({ id: 'p', status: 'published' }), chip({ id: 'late', plannedAt: '2026-12-20T00:00:00Z' }), chip({ id: 's', status: 'skipped' }), chip({ id: 'none' }), chip({ id: 'soon', plannedAt: '2026-12-18T00:00:00Z' })]).map((c) => c.id),
-  ['soon', 'late', 'none', 'p', 's'],
+  ['p', 'soon', 'late', 'none', 's'],
+);
+eq(
+  'posted chip never behind +N: in the first two',
+  sortChips([chip({ id: 'a', plannedAt: '2026-12-18T00:00:00Z' }), chip({ id: 'b', plannedAt: '2026-12-19T00:00:00Z' }), chip({ id: 'p', status: 'published' })]).slice(0, 2).map((c) => c.id),
+  ['p', 'a'],
+);
+{
+  const at = new Date(2026, 11, 16, 19, 30).toISOString();
+  eq('chip time short, day first', chipWhen(at), '16/12 19:30');
+  eq('card date same style', cardDate(at), '16/12/2026');
+  eq('chip text with time', chipText(chip({ plannedAt: at }), compact, chipWhen).endsWith('· to post · 16/12 19:30'), true);
+}
+
+eq(
+  'picker label shows the handle',
+  [
+    channelPickLabel({ platform: 'tiktok', handle: '@shopvn', name: 'Shop VN' }),
+    channelPickLabel({ platform: 'tiktok', handle: '@shopvn', name: null }),
+    channelPickLabel({ platform: 'youtube', handle: '@shopvn', name: 'shopvn' }),
+  ],
+  ['TikTok · Shop VN (@shopvn)', 'TikTok · @shopvn', 'YouTube · @shopvn'],
 );
 
 // ── Part B: auto-matching scanned posts to app videos ──
@@ -312,7 +334,13 @@ eq('reasons say why', best.reasons, ['posted on its planned day', 'length 21s vs
 eq('outside ±3 days: never', scoreMatch({ ...post, publishedAt: D('2026-12-22T12:00:00Z') }, cand({})), null);
 eq('2 days later still scores', (scoreMatch({ ...post, publishedAt: D('2026-12-20T10:00:00Z') }, cand({}))?.score ?? 0) >= MATCH_MIN, true);
 eq('reason: days after', scoreMatch({ ...post, publishedAt: D('2026-12-20T10:00:00Z') }, cand({}))!.reasons[0], 'posted 2 days after its planned time');
-eq('length far off adds nothing', scoreMatch({ ...post, title: '' }, cand({ durationS: 60 }))!.score, scoreMatch({ ...post, title: '', durationS: null }, cand({ durationS: 60 }))!.score);
+eq('length a bit off adds less', scoreMatch(post, cand({ durationS: 25 }))!.score < best.score, true);
+eq('clear length mismatch: never (51 s post, 11 s video, same day, same words)', scoreMatch({ ...post, durationS: 51 }, cand({ durationS: 11 })), null);
+eq('mismatch rule: max(3 s, 35%)', [lengthMismatch(10, 13), lengthMismatch(10, 16), lengthMismatch(5, 8.5), lengthMismatch(60, 40), lengthMismatch(60, 38), lengthMismatch(null, 50), lengthMismatch(0, 50)], [false, true, true, false, true, false, false]);
+eq('date alone: never (same day, length unknown, no words)', scoreMatch({ ...post, title: 'cat', durationS: null }, cand({})), null);
+eq('date alone: never (same day, length a quarter off, no words)', scoreMatch({ ...post, title: 'cat', durationS: 27 }, cand({ durationS: 21 })), null);
+eq('date + length: suggested', suggestMatches({ ...post, title: 'cat' }, [cand({})]).map((m) => m.runId), ['r1']);
+eq('date + words, length unknown: suggested', suggestMatches({ ...post, durationS: null }, [cand({ durationS: null })]).map((m) => m.runId), ['r1']);
 eq('closer date wins', scoreMatch(post, cand({}))!.score > scoreMatch({ ...post, publishedAt: D('2026-12-20T12:00:00Z') }, cand({}))!.score, true);
 eq('no planned time: words and length alone can suggest', (scoreMatch(post, cand({ plannedAt: null }))?.score ?? 0) >= MATCH_MIN, true);
 eq('no planned time and nothing in common: not suggested', suggestMatches({ ...post, title: 'cat' }, [cand({ plannedAt: null, durationS: 90 })]), []);

@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Checkbox, Input, Segmented, Select } from '@/components/ui';
-import { PLATFORM_LABEL, type Platform } from '@/lib/channels/platform';
+import type { Platform } from '@/lib/channels/platform';
+import { channelPickLabel } from '@/lib/channels/format';
 
 export interface ChannelOption {
   id: string;
@@ -135,7 +136,7 @@ export function VideosFilters(props: {
               <option value="">Any channel</option>
               {props.channels.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {`${PLATFORM_LABEL[c.platform]} · ${c.name || c.handle}${c.managed ? ' (mine)' : ''}`}
+                  {`${channelPickLabel(c)}${c.managed ? ' (mine)' : ''}`}
                 </option>
               ))}
               <option value="none">No channel</option>

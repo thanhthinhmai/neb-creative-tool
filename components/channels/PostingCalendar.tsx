@@ -3,8 +3,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Badge, Button, Checkbox, Empty, Field, Input, Segmented, Select, Spinner, toast } from '@/components/ui';
-import { PLATFORM_LABEL, type Platform } from '@/lib/channels/platform';
-import { compact } from '@/lib/channels/format';
+import type { Platform } from '@/lib/channels/platform';
+import { channelPickLabel, compact } from '@/lib/channels/format';
 import { byDay, channelColour, dayKey, shiftAnchor, viewDays, viewRange, viewTitle, type CalendarView } from '@/lib/channels/calendar';
 import type { CalendarItem } from '@/lib/channels/targets';
 import type { TargetStatus } from '@/lib/channels/rules';
@@ -30,7 +30,7 @@ interface Data {
 const STATUS: Record<TargetStatus, string> = { planned: 'to post', published: 'posted', skipped: 'skipped' };
 const time = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 const nameOf = (i: CalendarItem) => i.run?.name ?? i.project?.name ?? 'Video';
-const chName = (c: CalChannel) => `${PLATFORM_LABEL[c.platform]} · ${c.name || c.handle}`;
+const chName = (c: CalChannel) => channelPickLabel(c);
 
 /**
  * /channels/calendar: our channels' tags by planned time, a week (default) or a
@@ -80,6 +80,8 @@ export function PostingCalendar({ initialView = 'week' }: { initialView?: Calend
   const current = all.find((i) => i.id === selected) ?? null;
   const todayKey = dayKey(new Date());
   const shownChannels = channels.filter((c) => (!mine || c.managed) && (!channelId || c.id === channelId));
+  // "My channels" only for someone who manages a channel (as on Videos).
+  const managesAny = channels.some((c) => c.managed);
 
   return (
     <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
@@ -115,7 +117,9 @@ export function PostingCalendar({ initialView = 'week' }: { initialView?: Calend
                 </option>
               ))}
             </Select>
-            <Checkbox label={<span className="text-[13.5px]">My channels</span>} checked={mine} onChange={(e) => setMine(e.target.checked)} />
+            {(managesAny || mine) && (
+              <Checkbox label={<span className="text-[13.5px]">My channels</span>} checked={mine} onChange={(e) => setMine(e.target.checked)} />
+            )}
           </div>
         </div>
 

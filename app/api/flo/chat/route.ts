@@ -8,6 +8,7 @@ import { extractSkill, getSkill } from '@/lib/flo/skills';
 import { buildHistory, buildTranscript } from '@/lib/flo/history';
 import { endTurn, startTurn } from '@/lib/flo/running';
 import { withIdempotency } from '@/lib/api/idempotency';
+import { requestViewer } from '@/lib/api/guard';
 
 export const maxDuration = 300;
 
@@ -38,6 +39,8 @@ async function postHandler(req: Request) {
 
   const brand = await currentBrand();
   if (!brand) return json({ error: 'No brand configured yet.' }, 400);
+  // Who is asking (session or API token): Flo's tools show them only the videos they may see.
+  const viewer = await requestViewer();
 
   let conversation = conversationId
     ? (await db.select().from(conversations).where(eq(conversations.id, conversationId)))[0]
@@ -102,7 +105,7 @@ async function postHandler(req: Request) {
       let finished = false;
       try {
         for await (const event of runFlo({
-          ctx: { brandId: brand.id, brandName: brand.name, conversationId: convo.id, skill: activeSkill?.id ?? null },
+          ctx: { brandId: brand.id, brandName: brand.name, conversationId: convo.id, skill: activeSkill?.id ?? null, viewer },
           history,
           transcript,
           model: wantedModel,

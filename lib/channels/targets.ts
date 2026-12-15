@@ -366,6 +366,12 @@ export interface ToPostItem {
   plannedAt: string | null;
   run: { id: string; name: string; status: string; frame: string | null } | null;
   project: { id: string; name: string } | null;
+  /**
+   * A draft that failed before it became a run (project status failed): the
+   * video will not be made as it is. Shown muted as "Failed — not made", not
+   * counted as waiting and never overdue; Skip takes it off the list.
+   */
+  failed: boolean;
   /** Our other channels on the same platform this video is tagged to or posted on ("also on @x"). */
   alsoOn: { label: string; status: 'planned' | 'published' }[];
 }
@@ -379,6 +385,7 @@ export async function toPost(channelId: string): Promise<ToPostItem[]> {
       runName: runs.name,
       runStatus: runs.status,
       projectName: socialProjects.name,
+      projectStatus: socialProjects.status,
       frame: sql<string | null>`(select s.frame_url from segments s where s.run_id = ${videoTargets.runId} and s.index = 0 limit 1)`,
     })
     .from(videoTargets)
@@ -406,7 +413,7 @@ export async function toPost(channelId: string): Promise<ToPostItem[]> {
     siblings
       .filter((x) => (t.runId ? x.runId === t.runId : x.projectId === t.projectId))
       .map((x) => ({ label: x.handle, status: (x.status === 'published' ? 'published' : 'planned') as 'planned' | 'published' }));
-  return rows.map(({ t, runName, runStatus, projectName, frame }) => ({
+  return rows.map(({ t, runName, runStatus, projectName, projectStatus, frame }) => ({
     id: t.id,
     status: t.status === 'skipped' ? 'skipped' : 'planned',
     caption: t.caption,
@@ -414,6 +421,7 @@ export async function toPost(channelId: string): Promise<ToPostItem[]> {
     plannedAt: t.plannedAt?.toISOString() ?? null,
     run: t.runId ? { id: t.runId, name: runName ?? 'Video', status: runStatus ?? '', frame: frame ?? null } : null,
     project: t.projectId && !t.runId ? { id: t.projectId, name: projectName ?? 'Draft' } : null,
+    failed: !t.runId && projectStatus === 'failed',
     alsoOn: alsoOf(t),
   }));
 }

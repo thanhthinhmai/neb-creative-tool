@@ -27,6 +27,10 @@ interface Batch {
   estimateTotal: number | null;
   items: Item[];
   createdAt: string;
+  /** Products of this batch whose videos this member may not see (left out of items). */
+  hiddenItems?: number;
+  /** Stop / Resume: the one who started it and the owner. */
+  mayControl?: boolean;
 }
 interface Seg {
   id: string;
@@ -192,7 +196,7 @@ export function BatchView({ id }: { id: string }) {
         }
         back={{ href: '/create/batch', label: 'Batches' }}
         actions={
-          interrupted ? (
+          b.mayControl === false ? null : interrupted ? (
             <div className="flex flex-wrap gap-2">
               <Button variant="primary" onClick={() => void act('resume')}>
                 Resume
@@ -216,6 +220,12 @@ export function BatchView({ id }: { id: string }) {
       {interrupted && (
         <Notice tone="warn" className="mb-4">
           This batch was interrupted (the app restarted).{counts.waiting > 0 ? ` ${counts.waiting} product${counts.waiting === 1 ? '' : 's'} not finished yet.` : ''} Press Resume to carry on — that starts the paid work again.
+        </Notice>
+      )}
+
+      {(b.hiddenItems ?? 0) > 0 && (
+        <Notice tone="info" className="mb-4">
+          Only the videos of this batch you can open are shown: {b.hiddenItems} more {b.hiddenItems === 1 ? 'is' : 'are'} someone else&apos;s. Stop and Resume are for the person who started it.
         </Notice>
       )}
 

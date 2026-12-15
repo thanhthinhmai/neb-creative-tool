@@ -2914,6 +2914,7 @@
         "plannedAt",
         "run",
         "project",
+        "failed",
         "alsoOn"
       ],
       "properties": {
@@ -2999,6 +3000,11 @@
               "type": "string"
             }
           }
+        },
+        "failed": {
+          "type": "boolean",
+          "description": "A draft that failed before it became a run (social_projects.status failed): it will not be made as it is. The page shows it muted as \"Failed — not made\", not counted as waiting; skip it to take it off the list.",
+          "example": false
         },
         "alsoOn": {
           "type": "array",

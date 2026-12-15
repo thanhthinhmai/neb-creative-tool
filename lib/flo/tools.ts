@@ -7,6 +7,8 @@ import { providers } from '../providers';
 import { estimateRegen } from '../domain/pricing';
 import { currentPriceSheet } from '../domain/priceSheet';
 import { GEN_LENGTHS, type GenLength } from '../domain/types';
+import { visibleRunSql } from '../channels/access';
+import type { Viewer } from '../channels/rules';
 
 /**
  * Flo's tools.
@@ -19,12 +21,24 @@ import { GEN_LENGTHS, type GenLength } from '../domain/types';
  *
  * Nothing here can touch a run. Flo writes documents and can generate a
  * standalone image or clip; it cannot start, edit or spend a Script → Ads run.
+ *
+ * Videos follow who may see them, as in the Videos library
+ * (lib/channels/access.ts): a tool that lists or reads runs, their shots or
+ * their projects lists only what ctx.viewer may see, and answers a hidden id
+ * as if it did not exist. Today that is scan_project_files (documents,
+ * brand voice and the generators touch no video).
  */
 
 export interface ToolContext {
   brandId: string;
   brandName: string;
   conversationId: string;
+  /**
+   * The signed-in person this turn acts for (the chat route's currentUser()):
+   * tools that list or read videos show only what they may see. null / left
+   * out = the owner's view (no sign-in yet, or an internal agent such as QC).
+   */
+  viewer?: Viewer;
   /** The skill this turn runs, recorded on the documents it saves. */
   skill?: string | null;
   /** Set when the user pressed Stop: paid tools refuse to start after it. */
@@ -168,15 +182,16 @@ export const FLO_TOOLS: Record<string, ToolSpec> = {
       description:
         'List the Script → Ads runs for this brand: the scripts that were actually produced, ' +
         'their styles, briefs and outcomes. The best source of the brand real voice, because ' +
-        'these shipped.',
+        'these shipped. Lists only the runs the signed-in person may see.',
       input_schema: { type: 'object', properties: {}, required: [], additionalProperties: false },
     },
     label: () => 'Scanning Project files…',
     run: async (_input, ctx) => {
+      // A member sees only their videos and those tagged to a channel they manage (as /videos).
       const rows = await db
         .select()
         .from(runs)
-        .where(eq(runs.brandId, ctx.brandId))
+        .where(and(eq(runs.brandId, ctx.brandId), visibleRunSql(ctx.viewer ?? null, 'runs')))
         .orderBy(desc(runs.createdAt))
         .limit(15);
 

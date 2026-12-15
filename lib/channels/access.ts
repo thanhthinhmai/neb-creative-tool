@@ -135,7 +135,50 @@ export async function setManagers(channelId: string, userIds: string[]): Promise
   return (await managersOf([channelId])).get(channelId) ?? [];
 }
 
-/** Every user who could manage a channel (not disabled), for the owner's picker. */
+/** The members who could manage a channel (not disabled), for the owner's Managers dialog. Owners are left out: they already see everything. */
 export async function managerChoices(): Promise<{ id: string; username: string; role: 'owner' | 'member' }[]> {
-  return db.select({ id: appUsers.id, username: appUsers.username, role: appUsers.role }).from(appUsers).where(eq(appUsers.disabled, false)).orderBy(appUsers.username);
+  return db
+    .select({ id: appUsers.id, username: appUsers.username, role: appUsers.role })
+    .from(appUsers)
+    .where(and(eq(appUsers.disabled, false), eq(appUsers.role, 'member')))
+    .orderBy(appUsers.username);
+}
+
+/**
+ * The Social projects among these ids this viewer may see (socialVisible in
+ * one query: the project's own rule, or its run's). All of them for the owner.
+ */
+export async function visibleProjectIds(viewer: Viewer, ids: string[]): Promise<string[]> {
+  const list = [...new Set(ids.filter((x) => /^[0-9a-f-]{36}$/i.test(x)))];
+  if (seesAll(viewer) || !list.length) return list;
+  const res = await db.execute(sql`select sp.id from social_projects sp left join runs r on r.id = sp.run_id
+    where sp.id in (${sql.join(list.map((x) => sql`${x}`), sql`, `)})
+      and (${visibleProjectSql(viewer, 'sp')} or (r.id is not null and ${visibleRunSql(viewer, 'r')}))`);
+  const rows = ((res as unknown as { rows?: { id: string }[] }).rows ?? (res as unknown as { id: string }[])).map((r) => String(r.id));
+  return list.filter((x) => rows.includes(x));
+}
+
+/**
+ * Batches and imports (/create/batch, video_batches, alias `b`): a member sees
+ * the ones they started, and those with at least one product whose video
+ * (its project, or that project's run) they may see. Inside a batch they did
+ * not start, they see only those products (batchView), so no link on the page
+ * leads to a not-found. The owner sees every batch.
+ */
+export function visibleBatchSql(viewer: Viewer, alias = 'b'): SQL {
+  if (seesAll(viewer)) return sql`true`;
+  const b = sql.raw(alias);
+  return sql`(${b}.created_by = ${viewer!.id} or exists (
+    select 1 from jsonb_array_elements(${b}.items) it
+      join social_projects sp on sp.id::text = it->>'projectId'
+      left join runs r on r.id = sp.run_id
+    where ${visibleProjectSql(viewer, 'sp')} or (r.id is not null and ${visibleRunSql(viewer, 'r')})))`;
+}
+
+/** Can this viewer open this batch? (The rule of visibleBatchSql, for one row already read.) */
+export async function batchVisible(viewer: Viewer, b: { createdBy: string | null; items: { projectId?: string | null }[] }): Promise<boolean> {
+  if (seesAll(viewer)) return true;
+  if (b.createdBy && b.createdBy === viewer!.id) return true;
+  const ids = b.items.map((i) => i.projectId).filter((x): x is string => Boolean(x));
+  return (await visibleProjectIds(viewer, ids)).length > 0;
 }

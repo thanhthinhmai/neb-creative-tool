@@ -4,8 +4,8 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Badge, Button, Field, Input, Modal, Select, Spinner, Textarea, toast } from '@/components/ui';
-import { PLATFORM_LABEL, type Platform } from '@/lib/channels/platform';
-import { compact } from '@/lib/channels/format';
+import type { Platform } from '@/lib/channels/platform';
+import { channelPickLabel, compact } from '@/lib/channels/format';
 import { duplicateText, duplicateWarnings, type DupChannel, type TargetStatus } from '@/lib/channels/rules';
 import { send } from './shared';
 
@@ -50,7 +50,8 @@ export interface OwnChannel {
   managed: boolean;
 }
 
-export const channelLabel = (c: Pick<OwnChannel, 'platform' | 'handle' | 'name'>) => `${PLATFORM_LABEL[c.platform]} · ${c.name || c.handle}`;
+/** "TikTok · Shop VN (@shopvn)": the handle always shown, so same-name channels differ. */
+export const channelLabel = (c: Pick<OwnChannel, 'platform' | 'handle' | 'name'>) => channelPickLabel(c);
 
 /** Our channels for the pickers (GET /api/channels?for=tag); null while loading. */
 export function useOwnChannels(initial?: OwnChannel[]): OwnChannel[] | null {

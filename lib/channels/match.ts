@@ -10,14 +10,29 @@
  *   words    words of the post's title/caption found in the video's name, caption
  *            and hashtags
  *
- * A candidate whose planned time is more than 3 days from the post is never
- * suggested; the rest need MATCH_MIN to show.
+ * Never suggested (the owner's rule after UI test round 3, where an 11 s video
+ * was offered for a 51 s post on the date alone):
+ *   - a planned time more than 3 days from the post;
+ *   - a clear length mismatch: both lengths known and apart by more than
+ *     max(3 s, 35% of the longer) (lengthMismatch);
+ *   - the date alone: besides the date it needs the length to match (within
+ *     1.5 s or about an eighth) or a word in common.
+ * The rest need MATCH_MIN to show.
  */
 
 export const MATCH_WINDOW_DAYS = 3;
 export const MATCH_MIN = 0.4;
 const WEIGHT = { date: 0.5, length: 0.3, words: 0.2 } as const;
 const DAY = 86_400_000;
+/** Lengths further apart than max(LENGTH_GAP_S, LENGTH_GAP_SHARE of the longer) are not the same video. */
+export const LENGTH_GAP_S = 3;
+export const LENGTH_GAP_SHARE = 0.35;
+
+/** Both lengths known and clearly different: more than max(3 s, 35% of the longer) apart. */
+export function lengthMismatch(a: number | null, b: number | null): boolean {
+  if (a == null || b == null || !(a > 0) || !(b > 0)) return false;
+  return Math.abs(a - b) > Math.max(LENGTH_GAP_S, LENGTH_GAP_SHARE * Math.max(a, b));
+}
 
 export interface MatchPost {
   publishedAt: Date | null;
@@ -85,13 +100,16 @@ export function scoreMatch(post: MatchPost, c: MatchCandidate): MatchResult | nu
     score += WEIGHT.date * 0.2;
   }
 
-  // Length: a re-encode moves it by a frame or two, never by a quarter.
+  // Length: a re-encode moves it by a frame or two, never by a third.
+  if (lengthMismatch(post.durationS, c.durationS)) return null;
+  let lengthMatch = false;
   if (post.durationS != null && c.durationS != null && post.durationS > 0 && c.durationS > 0) {
     const diff = Math.abs(post.durationS - c.durationS);
     const rel = diff / Math.max(post.durationS, c.durationS);
     const s = diff <= 1.5 ? 1 : Math.max(0, 1 - rel / 0.25);
     score += WEIGHT.length * s;
-    if (s >= 0.5) reasons.push(`length ${Math.round(post.durationS)}s vs ${Math.round(c.durationS)}s`);
+    lengthMatch = s >= 0.5;
+    if (lengthMatch) reasons.push(`length ${Math.round(post.durationS)}s vs ${Math.round(c.durationS)}s`);
   }
 
   // Words of the title / caption.
@@ -100,6 +118,9 @@ export function scoreMatch(post: MatchPost, c: MatchCandidate): MatchResult | nu
     score += WEIGHT.words * Math.min(1, share * 1.5);
     reasons.push(`${plural(common.length, 'word')} in common (${common.slice(0, 3).join(', ')})`);
   }
+
+  // The date alone is never enough: the length must match or a word be shared.
+  if (!lengthMatch && !common.length) return null;
 
   return { runId: c.runId, targetId: c.targetId, score: Math.round(score * 1000) / 1000, reasons };
 }

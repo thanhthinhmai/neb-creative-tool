@@ -9,7 +9,7 @@ Tìm lại video đã làm, biến video tốt thành template để làm cho s�
 - Lọc theo trạng thái (**Needs review** = đang chờ bạn duyệt, **Working** = đang làm), thời gian (**Today**, **Last 7 days**, **Last 31 days**, hoặc **From – to…** để chọn từ ngày nào đến ngày nào), hoặc **Only mine** (chỉ video của tôi).
 - Lọc theo kênh (khi đã có kênh ở tab **Our channels** của [Channels](09-kenh.md)): chọn một kênh, hoặc **No channel** (video chưa gắn kênh nào); **My channels** (các kênh bạn quản lý); và tình trạng đăng: **All**, **To post** (chưa đăng), **Posted** (đã đăng), **Skipped** (bỏ qua); chọn **No channel** thì hai lọc này ẩn đi (video chưa gắn kênh thì chưa có tình trạng đăng). Các bộ lọc nằm trên địa chỉ trang, nên gửi link cho người khác là họ thấy đúng danh sách đó.
 - Bản nháp chưa tạo xong có nút **Continue**.
-- Thẻ video hiện các kênh mà video được gắn, kèm tình trạng: ví dụ "TikTok @x · to post · 18 Dec 10:00" (chưa đăng, kèm giờ dự kiến), "posted · 25K views" (đã đăng, kèm lượt xem). Bấm vào để mở trang của kênh.
+- Thẻ video hiện các kênh mà video được gắn, kèm tình trạng: ví dụ "TikTok @x · posted · 25K views" (đã đăng, kèm lượt xem), "TikTok @x · to post · 18/12 10:00" (chưa đăng, kèm ngày/tháng và giờ dự kiến, cùng kiểu ngày với ngày trên thẻ). Kênh đã đăng luôn đứng trước, rồi đến kênh chờ đăng (giờ sớm trước), cuối cùng là kênh bỏ qua; thẻ hiện hai kênh, còn lại gom vào "+N" (rê chuột để xem hết). Bấm vào để mở trang của kênh.
 - Trên mỗi thẻ: **Open editor**, **Download**, và menu ⋯:
   - **Remake for another product**: làm lại video này cho sản phẩm khác.
   - **☆ Save as template**: lưu thành template.

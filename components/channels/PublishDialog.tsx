@@ -4,7 +4,8 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Button, Field, Input, Modal, Select, Spinner, toast } from '@/components/ui';
-import { PLATFORM_LABEL, videoIdFromUrl, type Platform } from '@/lib/channels/platform';
+import { videoIdFromUrl, type Platform } from '@/lib/channels/platform';
+import { channelPickLabel } from '@/lib/channels/format';
 import { send } from './shared';
 import { DuplicateNotes } from './ChannelPicker';
 import { duplicateText, duplicateWarnings, type TargetStatus } from '@/lib/channels/rules';
@@ -121,12 +122,14 @@ export function PublishDialog({
     setBusy(false);
     if (!ok) return toast.error(String(j.error ?? 'Could not save.'));
     const typed = [views, likes, comments].some((x) => String(x ?? '').trim() !== '');
+    // The toast says what the button said: "Mark as posted" flows end "Marked as posted".
+    const done = /posted/i.test(title) ? 'Marked as posted' : 'Marked as published';
     toast(
       j.readError
         ? typed
-          ? 'Marked as published with the numbers you typed: the site could not be read automatically.'
-          : 'Marked as published. Its numbers could not be read; type them in on the channel page.'
-        : 'Marked as published. Its views are followed from now on.',
+          ? `${done} with the numbers you typed: the site could not be read automatically.`
+          : `${done}. Its numbers could not be read; type them in on the channel page.`
+        : `${done}. Its views are followed from now on.`,
       {
       tone: j.readError ? 'info' : 'success',
       action: { label: 'Open channel', onClick: () => router.push(`/channels/${channelId}`) },
@@ -174,7 +177,7 @@ export function PublishDialog({
             <Select value={channelId} disabled={Boolean(fixed)} onChange={(e) => setChannelId(e.target.value)}>
               {list.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {`${PLATFORM_LABEL[c.platform]} · ${c.name || c.handle}${prefer.includes(c.id) ? ' (tagged)' : ''}`}
+                  {`${channelPickLabel(c)}${prefer.includes(c.id) ? ' (tagged)' : ''}`}
                 </option>
               ))}
             </Select>

@@ -1240,7 +1240,7 @@
         ],
         "operationId": "SocialBatches_listOrEstimate",
         "summary": "List batches, or estimate a batch",
-        "description": "Two modes. With ?estimate=<templateId>: what a batch of n products from this template will cost — the template estimate per video, times n (n clamped to 1..20, default 1). Nothing starts and nothing is charged; the template must be the current brand's. Without it: the current brand's 50 newest batches, newest first, each with its product counts (items themselves left out).",
+        "description": "Two modes. With ?estimate=<templateId>: what a batch of n products from this template will cost — the template estimate per video, times n (n clamped to 1..20, default 1). Nothing starts and nothing is charged; the template must be the current brand's. Without it: the current brand's 50 newest batches and imports, newest first — for a member, only those they started or that hold at least one video (project, or that project's run) they may see (the same rule as the Videos library), each with its product counts (items themselves left out).",
         "parameters": [
           {
             "name": "estimate",
@@ -1473,7 +1473,7 @@
         ],
         "operationId": "SocialBatches_get",
         "summary": "Get a batch with each product's project and run",
-        "description": "Returns the batch of the current brand with, per product, its project status and its run (status, error, estimate, actual cost). Read only: nothing starts here. A batch interrupted by a restart answers status \"running\" with running false — nothing works on it until POST /api/social/batches/{id} { action: \"resume\" } (the batch page shows a Resume button for it).",
+        "description": "Returns the batch of the current brand with, per product, its project status and its run (status, error, estimate, actual cost). Read only: nothing starts here. A batch interrupted by a restart answers status \"running\" with running false — nothing works on it until POST /api/social/batches/{id} { action: \"resume\" } (the batch page shows a Resume button for it). A member opens only the batches they started or that hold a video they may see (others answer 404); in a batch they did not start, items lists only the products whose video they may see, hiddenItems counts the rest, and mayControl is false (Stop / Resume are for the one who started it and the owner). The owner sees every item, hiddenItems 0, mayControl true.",
         "parameters": [
           {
             "name": "id",
@@ -1509,7 +1509,7 @@
             }
           },
           "404": {
-            "description": "No batch with this id for the current brand, the id is not a UUID, or no brand configured. Message: \"not found\".",
+            "description": "No batch with this id for the current brand, the id is not a UUID, no brand configured, or a member may not see it. Message: \"not found\".",
             "content": {
               "application/json": {
                 "schema": {
@@ -1531,7 +1531,7 @@
         ],
         "operationId": "SocialBatches_control",
         "summary": "Stop or resume a batch",
-        "description": "stop: sets status \"stopped\"; no further product is started (checked between two products); runs already made stay, and the product being prepared finishes. resume: sets status \"running\" and carries on (also the way to continue a batch interrupted by a restart — GET never does) with the products not started yet (and ones still being prepared); this starts new paid work — Claude adaptation and a credit hold per product. Resuming a batch already being worked on in this process does not start a second processor. A batch that ended \"done\" with failed items is not retried: failed and created items are skipped.",
+        "description": "stop: sets status \"stopped\"; no further product is started (checked between two products); runs already made stay, and the product being prepared finishes. resume: sets status \"running\" and carries on (also the way to continue a batch interrupted by a restart — GET never does) with the products not started yet (and ones still being prepared); this starts new paid work — Claude adaptation and a credit hold per product. Resuming a batch already being worked on in this process does not start a second processor. A batch that ended \"done\" with failed items is not retried: failed and created items are skipped. Only the person who started the batch and the owner may stop or resume it.",
         "parameters": [
           {
             "name": "id",
@@ -1586,8 +1586,18 @@
               }
             }
           },
+          "403": {
+            "description": "A member who did not start this batch. Message: \"Only the person who started this batch (or the owner) can stop or resume it.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
           "404": {
-            "description": "No batch with this id for the current brand, the id is not a UUID, or no brand configured. Message: \"not found\".",
+            "description": "No batch with this id for the current brand, the id is not a UUID, no brand configured, or a member may not see it. Message: \"not found\".",
             "content": {
               "application/json": {
                 "schema": {
@@ -3873,6 +3883,16 @@
           ],
           "description": "template: one template, many products (POST /api/social/batches); import: a file of reference videos (POST /api/social/imports).",
           "example": "template"
+        },
+        "hiddenItems": {
+          "type": "integer",
+          "description": "Products left out of items because this member may not see their videos (0 for the owner and for the one who started it).",
+          "example": 0
+        },
+        "mayControl": {
+          "type": "boolean",
+          "description": "Whether this person may stop or resume it (the one who started it, or the owner).",
+          "example": true
         }
       }
     },

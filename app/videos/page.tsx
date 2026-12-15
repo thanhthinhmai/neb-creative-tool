@@ -9,6 +9,7 @@ import { templateBlockers } from '@/lib/social/templateCheck';
 import { listFolders, type FolderRow } from '@/lib/library/folders';
 import { visibleProjectSql, viewerOf } from '@/lib/channels/access';
 import { chipsForRuns, ownChannelChoices } from '@/lib/channels/targets';
+import { cardDate } from '@/lib/channels/format';
 import { dayRange, POSTING_FILTERS, readDay, type PostingFilter, type TargetChip } from '@/lib/channels/rules';
 import { DraftsList } from '@/components/videos/DraftsList';
 import { VideosGrid, type VideoCard } from '@/components/videos/VideosGrid';
@@ -222,7 +223,7 @@ export default async function VideosPage({ searchParams }: { searchParams: Promi
       statusTone: st.tone,
       ready: r.status === 'ready',
       resting: RESTING.has(r.status),
-      date: r.createdAt.toLocaleDateString(),
+      date: cardDate(r.createdAt),
       seconds: r.audioSeconds,
       frame: r.frame,
       exportUrl: r.exportUrl,
@@ -299,7 +300,7 @@ export default async function VideosPage({ searchParams }: { searchParams: Promi
             status: d.status,
             kind: d.adKind,
             productName: d.productName,
-            date: d.createdAt.toLocaleDateString(),
+            date: cardDate(d.createdAt),
             maker: d.createdBy ? (names.get(d.createdBy) ?? null) : null,
             canChange: mayChange(user, d.createdBy),
           }))}
