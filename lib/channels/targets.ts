@@ -1,9 +1,9 @@
-import { and, asc, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { db } from '../db';
 import { channels, channelVideos, runs, socialProjects, videoTargets } from '../db/schema';
 import type { Platform } from './platform';
 import { ChannelError } from './errors';
-import { nextStatus, sortChips, TARGET_REFUSED, type TargetChip, type TargetStatus, type Viewer } from './rules';
+import { duplicateText, duplicateWarnings, nextStatus, seesAll, sortChips, TARGET_REFUSED, type DupChannel, type TargetChip, type TargetStatus, type Viewer } from './rules';
 import { managedOf } from './access';
 
 /**
@@ -366,10 +366,13 @@ export interface ToPostItem {
   plannedAt: string | null;
   run: { id: string; name: string; status: string; frame: string | null } | null;
   project: { id: string; name: string } | null;
+  /** Our other channels on the same platform this video is tagged to or posted on ("also on @x"). */
+  alsoOn: { label: string; status: 'planned' | 'published' }[];
 }
 
 /** A channel's tagged videos not posted yet: planned ones by planned time (unplanned last), then skipped. */
 export async function toPost(channelId: string): Promise<ToPostItem[]> {
+  const [me] = await db.select({ platform: channels.platform }).from(channels).where(eq(channels.id, channelId));
   const rows = await db
     .select({
       t: videoTargets,
@@ -387,6 +390,22 @@ export async function toPost(channelId: string): Promise<ToPostItem[]> {
       sql`${videoTargets.plannedAt} asc nulls last`,
       asc(videoTargets.createdAt),
     );
+  // The same video on our other channels of this platform: "also on @x".
+  const runIds = rows.map((r) => r.t.runId).filter((x): x is string => Boolean(x));
+  const projectIds = rows.map((r) => r.t.projectId).filter((x): x is string => Boolean(x));
+  const ofVideos = [runIds.length ? inArray(videoTargets.runId, runIds) : null, projectIds.length ? inArray(videoTargets.projectId, projectIds) : null].filter((x): x is NonNullable<typeof x> => x !== null);
+  const siblings =
+    me && ofVideos.length
+      ? await db
+          .select({ runId: videoTargets.runId, projectId: videoTargets.projectId, status: videoTargets.status, handle: channels.handle })
+          .from(videoTargets)
+          .innerJoin(channels, eq(channels.id, videoTargets.channelId))
+          .where(and(ne(videoTargets.channelId, channelId), eq(channels.platform, me.platform), ne(videoTargets.status, 'skipped'), or(...ofVideos)))
+      : [];
+  const alsoOf = (t: TargetRow) =>
+    siblings
+      .filter((x) => (t.runId ? x.runId === t.runId : x.projectId === t.projectId))
+      .map((x) => ({ label: x.handle, status: (x.status === 'published' ? 'published' : 'planned') as 'planned' | 'published' }));
   return rows.map(({ t, runName, runStatus, projectName, frame }) => ({
     id: t.id,
     status: t.status === 'skipped' ? 'skipped' : 'planned',
@@ -395,5 +414,113 @@ export async function toPost(channelId: string): Promise<ToPostItem[]> {
     plannedAt: t.plannedAt?.toISOString() ?? null,
     run: t.runId ? { id: t.runId, name: runName ?? 'Video', status: runStatus ?? '', frame: frame ?? null } : null,
     project: t.projectId && !t.runId ? { id: t.projectId, name: projectName ?? 'Draft' } : null,
+    alsoOn: alsoOf(t),
   }));
+}
+
+/** Our channels by id as the duplicate warning names them. */
+async function dupChannels(ids: string[]): Promise<Map<string, DupChannel>> {
+  const list = [...new Set(ids.filter((x) => UUID.test(x)))];
+  if (!list.length) return new Map();
+  const rows = await db.select({ id: channels.id, platform: channels.platform, handle: channels.handle }).from(channels).where(inArray(channels.id, list));
+  return new Map(rows.map((r) => [r.id, { id: r.id, platform: r.platform as Platform, label: r.handle }]));
+}
+
+/**
+ * Tagging these videos for these channels (Tag channels asks first, with
+ * dryRun): the ones already tagged or posted on another of our channels on the
+ * same platform, with the warning to show. Nothing is changed.
+ */
+export async function duplicatesFor(brandId: string, runIds: string[], add: string[]): Promise<{ runId: string; text: string }[]> {
+  const ids = runIds.filter((x) => UUID.test(x));
+  const adding = await dupChannels(await ownChannelIds(brandId, add));
+  if (!ids.length || !adding.size) return [];
+  const tags = await db
+    .select({ runId: videoTargets.runId, channelId: videoTargets.channelId, status: videoTargets.status })
+    .from(videoTargets)
+    .where(and(eq(videoTargets.brandId, brandId), inArray(videoTargets.runId, ids)));
+  const known = await dupChannels(tags.map((t) => t.channelId));
+  const out: { runId: string; text: string }[] = [];
+  for (const runId of ids) {
+    const existing = tags.filter((t) => t.runId === runId && known.has(t.channelId)).map((t) => ({ channel: known.get(t.channelId)!, status: t.status }));
+    for (const w of duplicateWarnings([...adding.values()], existing)) out.push({ runId, text: duplicateText(w) });
+  }
+  return out;
+}
+
+/** One tag on the posting calendar (/channels/calendar). */
+export interface CalendarItem {
+  id: string;
+  channelId: string;
+  status: TargetStatus;
+  plannedAt: string | null;
+  caption: string | null;
+  hashtags: string | null;
+  /** The video: its run once made (name, status, first frame), else its project. */
+  run: { id: string; name: string; status: string; frame: string | null } | null;
+  project: { id: string; name: string } | null;
+  post: { url: string; views: number | null } | null;
+}
+
+/**
+ * The calendar's tags on these channels: those planned in [from, to) (any
+ * status, so posted and skipped ones show where they were planned), and the
+ * ones still to post with no time yet (`unscheduled`).
+ */
+export async function calendarItems(channelIds: string[], from: Date, to: Date): Promise<{ items: CalendarItem[]; unscheduled: CalendarItem[] }> {
+  const ids = channelIds.filter((x) => UUID.test(x));
+  if (!ids.length) return { items: [], unscheduled: [] };
+  const rows = await db
+    .select({
+      t: videoTargets,
+      runName: runs.name,
+      runStatus: runs.status,
+      projectName: socialProjects.name,
+      url: channelVideos.url,
+      views: channelVideos.views,
+      frame: sql<string | null>`(select s.frame_url from segments s where s.run_id = ${videoTargets.runId} and s.index = 0 limit 1)`,
+    })
+    .from(videoTargets)
+    .leftJoin(runs, eq(runs.id, videoTargets.runId))
+    .leftJoin(socialProjects, eq(socialProjects.id, videoTargets.projectId))
+    .leftJoin(channelVideos, eq(channelVideos.id, videoTargets.channelVideoId))
+    .where(
+      and(
+        inArray(videoTargets.channelId, ids),
+        or(
+          and(sql`${videoTargets.plannedAt} >= ${from.toISOString()}`, sql`${videoTargets.plannedAt} < ${to.toISOString()}`),
+          and(isNull(videoTargets.plannedAt), eq(videoTargets.status, 'planned')),
+        ),
+      ),
+    )
+    .orderBy(sql`${videoTargets.plannedAt} asc nulls last`, asc(videoTargets.createdAt))
+    .limit(2000);
+  const all: CalendarItem[] = rows.map(({ t, runName, runStatus, projectName, url, views, frame }) => ({
+    id: t.id,
+    channelId: t.channelId,
+    status: t.status,
+    plannedAt: t.plannedAt?.toISOString() ?? null,
+    caption: t.caption,
+    hashtags: t.hashtags,
+    run: t.runId ? { id: t.runId, name: runName ?? 'Video', status: runStatus ?? '', frame: frame ?? null } : null,
+    project: t.projectId && !t.runId ? { id: t.projectId, name: projectName ?? 'Draft' } : null,
+    post: url ? { url, views: views ?? null } : null,
+  }));
+  return { items: all.filter((i) => i.plannedAt), unscheduled: all.filter((i) => !i.plannedAt) };
+}
+
+/**
+ * Our channels on the calendar for this viewer: every one for the owner, the
+ * ones they manage for a member; in the order they were added, each with its
+ * place among all of ours (its colour stays the same whoever looks and whatever is filtered).
+ */
+export async function calendarChannels(brandId: string, viewer: Viewer) {
+  const rows = await db
+    .select({ id: channels.id, platform: channels.platform, handle: channels.handle, name: channels.name })
+    .from(channels)
+    .where(and(eq(channels.brandId, brandId), eq(channels.kind, 'own')))
+    .orderBy(asc(channels.createdAt), asc(channels.id));
+  const managed = await managedOf(viewer);
+  const all = rows.map((r, i) => ({ ...r, platform: r.platform as Platform, managed: managed.includes(r.id), colour: i }));
+  return seesAll(viewer) ? all : all.filter((c) => c.managed);
 }

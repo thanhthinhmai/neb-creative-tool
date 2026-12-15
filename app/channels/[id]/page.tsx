@@ -8,6 +8,7 @@ import { mayChange } from '@/lib/library/creator';
 import { listChannelVideos, type ChannelRow, type ChannelVideoItem, type VideoSort } from '@/lib/channels/store';
 import { managerChoices, managersOf, visibleChannel, visibleRunSql, viewerOf } from '@/lib/channels/access';
 import { toPost, type ToPostItem } from '@/lib/channels/targets';
+import { suggestionsOf, type SuggestionItem } from '@/lib/channels/suggest';
 import type { ChannelKind, Platform } from '@/lib/channels/platform';
 import { ChannelDetail } from '@/components/channels/ChannelDetail';
 import { Notice, PageHeader, PageShell } from '@/components/ui';
@@ -33,6 +34,7 @@ export default async function ChannelPage({ params, searchParams }: { params: Pr
     toPost: ToPostItem[];
     managers: { id: string; username: string }[];
     users: { id: string; username: string }[] | null;
+    suggestions: Record<string, SuggestionItem[]>;
   } | null = null;
   const user = await currentUser();
   const viewer = viewerOf(user);
@@ -43,7 +45,7 @@ export default async function ChannelPage({ params, searchParams }: { params: Pr
     if (!channel) missing = true;
     else {
       const own = channel.kind === 'own';
-      const [videos, runList, waiting, managers, users] = await Promise.all([
+      const [videos, runList, waiting, managers, users, suggestions] = await Promise.all([
         listChannelVideos(channel.id, sort),
         // App videos to link a post to: the latest of the brand that this person sees.
         own
@@ -58,8 +60,10 @@ export default async function ChannelPage({ params, searchParams }: { params: Pr
         own ? managersOf([channel.id]).then((m) => m.get(channel.id) ?? []) : Promise.resolve([]),
         // Only the owner sets managers: the people to pick from.
         own && user?.role === 'owner' ? managerChoices().then((l) => l.map((u) => ({ id: u.id, username: u.username }))) : Promise.resolve(null),
+        // Posts the scan found that are probably app videos waiting to go out here.
+        own ? suggestionsOf(channel.id) : Promise.resolve({}),
       ]);
-      data = { channel, videos, runs: runList, toPost: waiting, managers, users };
+      data = { channel, videos, runs: runList, toPost: waiting, managers, users, suggestions };
     }
   } catch (err) {
     dbError = describeDbError(err);
@@ -96,6 +100,7 @@ export default async function ChannelPage({ params, searchParams }: { params: Pr
         videos={data.videos}
         runs={data.runs}
         sort={sort}
+        suggestions={data.suggestions}
       />
     </PageShell>
   );

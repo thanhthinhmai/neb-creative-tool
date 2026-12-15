@@ -7,6 +7,8 @@ import { discardAtReview } from '@/lib/queue/orchestrator';
 import { currentUser } from '@/lib/auth/server';
 import { mayChange, NOT_YOURS } from '@/lib/library/creator';
 import { filesOfRun, freeFiles } from '@/lib/library/files';
+import { requestViewer } from '@/lib/api/guard';
+import { runVisible } from '@/lib/channels/access';
 
 /** A run still being made: deleting it would pull the rows from under the worker. */
 const RESTING = new Set(['ready', 'failed', 'cancelled', 'awaiting_frame_review', 'awaiting_prompt_review']);
@@ -20,7 +22,9 @@ async function load(id: string) {
     .select({ status: runs.status, brandId: runs.brandId, createdBy: runs.createdBy, updatedAt: runs.updatedAt, name: runs.name })
     .from(runs)
     .where(eq(runs.id, id));
-  return run && run.brandId === brand?.id ? run : null;
+  if (!run || run.brandId !== brand?.id) return null;
+  // A member's direct call on a video they cannot see answers as missing (lib/channels/access.ts).
+  return (await runVisible(await requestViewer(), id)) ? run : null;
 }
 
 /**

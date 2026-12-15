@@ -3,7 +3,8 @@ import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import { runs } from '@/lib/db/schema';
 import { currentBrand } from '@/lib/db/brand';
-import { isUuid } from '@/lib/api/guard';
+import { isUuid, requestViewer } from '@/lib/api/guard';
+import { visibleRunIds } from '@/lib/channels/access';
 import { variantCounts } from '@/lib/social/variants';
 
 /**
@@ -22,5 +23,5 @@ export async function GET(req: Request) {
     .select({ id: runs.id })
     .from(runs)
     .where(and(inArray(runs.id, ids), eq(runs.brandId, brand.id)));
-  return NextResponse.json({ variants: await variantCounts(own.map((r) => r.id)) });
+  return NextResponse.json({ variants: await variantCounts(await visibleRunIds(await requestViewer(), own.map((r) => r.id))) });
 }

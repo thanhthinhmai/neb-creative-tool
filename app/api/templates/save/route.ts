@@ -8,6 +8,7 @@ import { templateBlocker } from '@/lib/social/templateCheck';
 import { currentUser } from '@/lib/auth/server';
 import { stampCreator } from '@/lib/library/creator';
 import { withIdempotency } from '@/lib/api/idempotency';
+import { socialInBrand } from '@/lib/api/guard';
 
 /**
  * Save a finished video as a template, in the background — it makes several
@@ -49,6 +50,8 @@ async function postHandler(req: Request) {
   if (!name) return NextResponse.json({ error: 'Give the template a name.' }, { status: 400 });
   const brand = await currentBrand();
   if (!brand) return NextResponse.json({ error: 'not found' }, { status: 404 });
+  // The brand's, and one this person may see (lib/channels/access.ts).
+  if (!(await socialInBrand(projectId))) return NextResponse.json({ error: 'not found' }, { status: 404 });
 
   const [running] = await db
     .select()
@@ -99,6 +102,7 @@ export async function GET(req: Request) {
   const projectId = new URL(req.url).searchParams.get('projectId') ?? '';
   const brand = await currentBrand();
   if (!projectId || !brand) return NextResponse.json({ save: null });
+  if (!(await socialInBrand(projectId))) return NextResponse.json({ error: 'not found' }, { status: 404 });
   const [s] = await db
     .select()
     .from(templateSaves)

@@ -3,6 +3,8 @@ import { and, desc, eq } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import { currentBrand } from '@/lib/db/brand';
 import { runs, socialProjects, socialTemplates } from '@/lib/db/schema';
+import { isUuid, requestViewer } from '@/lib/api/guard';
+import { runVisible } from '@/lib/channels/access';
 
 /**
  * What "Remake for another product" starts from: a video made from a
@@ -14,9 +16,10 @@ import { runs, socialProjects, socialTemplates } from '@/lib/db/schema';
  */
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
+  if (!isUuid(id)) return NextResponse.json({ error: 'not found' }, { status: 404 });
   const brand = await currentBrand();
   const [run] = await db.select({ brandId: runs.brandId }).from(runs).where(eq(runs.id, id));
-  if (!run || run.brandId !== brand?.id) return NextResponse.json({ error: 'not found' }, { status: 404 });
+  if (!run || run.brandId !== brand?.id || !(await runVisible(await requestViewer(), id))) return NextResponse.json({ error: 'not found' }, { status: 404 });
   const [template] = await db
     .select({ id: socialTemplates.id })
     .from(socialTemplates)

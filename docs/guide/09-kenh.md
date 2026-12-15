@@ -17,6 +17,7 @@ Mỗi kênh của mình có một hoặc nhiều người quản lý (thành vi�
 
 - Chỉ owner chọn người quản lý: menu ⋯ của thẻ kênh (hoặc của trang kênh) → **Managers…**, tick người, bấm **Save**. Danh sách người lấy từ Settings › Users.
 - Thành viên (member) chỉ thấy ở tab **Our channels** các kênh mình quản lý; tab **Competitors** thì thấy hết. Ở [Videos](/videos), member chỉ thấy video mình làm và video được gắn với kênh mình quản lý (xem [Thư viện](08-thu-vien.md)).
+- Mở thẳng bằng link cũng vậy: member mở trang video (`/runs/…`), Editor, trang Social, trang Edit video của một video không được thấy thì app báo không tìm thấy; API cũng trả 404 (kể cả API token của member). Owner và token của owner không bị giới hạn. Link chia sẻ để duyệt (`/share/…`) vẫn mở được cho người ngoài.
 - Member tự thêm một kênh của mình thì thành người quản lý kênh đó.
 - Owner thấy mọi kênh, mọi video.
 
@@ -61,6 +62,10 @@ Mỗi video có thể gắn với một hoặc nhiều kênh của mình mà nó
 - **Lúc tạo video**: ô **Channels** ở bước Product của [Tạo Video Ads](04-tao-video-ads.md); khi làm batch thì chọn cho cả batch (đổi riêng từng sản phẩm được); khi import file thì dùng cột **Channel**.
 - **Sau khi tạo**: ở [Videos](/videos), menu ⋯ → **Channels…**. Tick kênh, và với mỗi kênh ghi **Caption**, **#hashtags**, ngày giờ dự kiến đăng, rồi bấm **Save**. Nhiều video một lúc: tick các thẻ → **Tag channels**.
 - Ai cũng gắn được; danh sách liệt kê mọi kênh của mình, kênh bạn quản lý đứng đầu (ghi **mine**).
+- Video làm bằng **Only a script** (VSL wizard): ô **Channels** ở tab **Visual brief**, như ở bước Product.
+- Trang của video ghi các kênh đã gắn và trạng thái (**To post** kèm giờ, **Posted** kèm lượt xem, **Skipped**), có nút **Channels…** (cùng hộp thoại như ở Videos) và **Mark as published…** khi video đã xong.
+
+**Cảnh báo đăng trùng**: khi gắn hoặc đánh dấu đã đăng một video lên kênh thứ hai **cùng nền tảng** (ví dụ hai kênh TikTok), app báo "This video is already on TikTok @x — post it again on @y?". Đây chỉ là cảnh báo, vẫn lưu được. Ở **Tag channels**, bấm **Apply** lần đầu sẽ hiện cảnh báo, bấm **Tag anyway** để làm tiếp.
 
 Thẻ video ở Videos hiện các kênh đã gắn: **to post** (chưa đăng, kèm giờ dự kiến), **posted** (đã đăng, kèm lượt xem), **skipped** (bỏ qua).
 
@@ -73,10 +78,46 @@ Trang của một kênh của mình có mục **To post**: các video gắn vớ
 - **Edit**: sửa caption, hashtag, giờ dự kiến.
 - **Skip**: bỏ qua, không đăng lên kênh này. **Show skipped** để xem lại, **Put back to post** để đưa trở lại.
 - Video chưa làm xong ghi **Not made yet** hoặc **Not ready yet**.
+- Dòng **also on @x** (màu vàng): video này cũng đã gắn hoặc đã đăng trên một kênh khác cùng nền tảng.
+
+## Lịch đăng (Calendar)
+
+Ở [Channels](/channels), bấm **Calendar** (trang [Posting calendar](/channels/calendar)): các video gắn kênh xếp theo giờ dự kiến đăng.
+
+- **Week** (mặc định) hoặc **Month**; **‹** **Today** **›** để chuyển tuần/tháng.
+- Mỗi kênh một màu, chú thích tên kênh ở trên. Lọc một kênh (ô **All channels**) hoặc chỉ kênh mình quản lý (**My channels**).
+- Mỗi ô ghi giờ, tên video, kênh, trạng thái (to post / posted / skipped). Bấm vào để mở khung bên phải: **Copy caption**, **Copy hashtags**, đổi **Planned date and time** rồi **Save**, **Mark as posted…**, **Skip** (hoặc **Put back to post**).
+- **Unscheduled**: video cần đăng mà chưa đặt giờ.
+- Member chỉ thấy các kênh mình quản lý.
+
+## Gợi ý video cho bài vừa quét
+
+Sau mỗi lần quét kênh của mình, app so mỗi bài mới (chưa gắn video app) với các video đang chờ đăng trên kênh đó: ngày đăng gần giờ dự kiến (trong vòng ±3 ngày), độ dài gần bằng bản xuất, chữ trong tiêu đề trùng với tên, caption, hashtag.
+
+- Thẻ kênh hiện **N to confirm** khi có gợi ý.
+- Trong bảng video của trang kênh, cột App video ghi **Suggested: <tên video>** kèm lý do. Bấm **Confirm** để gắn (video chuyển sang **posted**, như **Link to app video**), **Not this** để bỏ (gợi ý đó không hiện lại), **Other…** để chọn video khác.
+
+## Báo cáo (Report)
+
+Ở [Channels](/channels), bấm **Report** (trang [Performance report](/channels/report)), chọn **Last 7 / 30 / 90 days**:
+
+- **Views gained by week**: mỗi kênh của mình một biểu đồ cột lượt xem tăng thêm mỗi tuần (tính từ số liệu các lần quét hằng ngày; rê chuột lên cột để xem số), kèm số bài đăng trong kỳ và lượt xem trung vị mỗi bài.
+- **Top posts**: 10 bài nhiều lượt xem nhất trong kỳ.
+- **App videos posted**: các bài đã gắn với video làm trong app, gom theo loại quảng cáo (Social, UGC, VSL), template và sản phẩm: số bài, tổng và trung vị lượt xem.
+
+Kênh quét thưa thì lượt xem tăng dồn vào tuần có lần quét. Member chỉ thấy kênh mình quản lý.
+
+## Thông báo Telegram
+
+Owner bật ở Settings › **Notifications**, nhóm **Channels** (xem [Quản trị](10-quan-tri.md)):
+
+- Video gắn kênh đã xuất xong: "Ready to post on TikTok @x: <video> (managers: …)" kèm giờ dự kiến. Mỗi video trên mỗi kênh báo một lần.
+- Kênh đối thủ có outlier mới: kênh, tiêu đề, lượt xem, ×trung vị, link. Mỗi video báo một lần; lần quét đầu tiên của kênh không báo (mọi video đều "mới"), tối đa 5 tin mỗi lần quét.
+- Tóm tắt hằng ngày (mặc định tắt): khoảng 8 giờ sáng, các video hẹn đăng hôm nay mà chưa đăng, theo kênh.
 
 ## Đánh dấu video đã đăng
 
-Ở [Videos](/videos), trên video đã xong, menu ⋯ → **Mark as published…**. Chọn kênh của mình (kênh đã gắn mà chưa đăng được chọn sẵn), dán link bài đăng (số liệu để trống thì app tự đọc), bấm **Mark as published**. Bài đăng vào danh sách của kênh, gắn với video đó, và được theo dõi lượt xem từ đó trở đi. Video chuyển sang **posted** ở kênh đó; chưa gắn kênh đó thì app tự gắn. Trang của video cũng ghi nó đã đăng ở đâu. Cần thêm kênh ở tab **Our channels** trước.
+Ở [Videos](/videos), trên video đã xong, menu ⋯ → **Mark as published…**. Chọn kênh của mình (kênh đã gắn mà chưa đăng được chọn sẵn), dán link bài đăng (số liệu để trống thì app tự đọc), bấm **Mark as published**. Bài đăng vào danh sách của kênh, gắn với video đó, và được theo dõi lượt xem từ đó trở đi. Video chuyển sang **posted** ở kênh đó; chưa gắn kênh đó thì app tự gắn. Trang của video cũng ghi nó đã gắn và đã đăng ở kênh nào. Cần thêm kênh ở tab **Our channels** trước.
 
 Ở trang kênh, **Link to app video** cũng làm video đó thành **posted**. Bỏ liên kết (**Unlink app video**) hoặc **Remove from list** thì video trở lại **to post**.
 

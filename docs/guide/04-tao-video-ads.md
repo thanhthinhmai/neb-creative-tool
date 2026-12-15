@@ -75,7 +75,7 @@ App **vẽ ảnh khung hình trước và dừng chờ bạn duyệt**. Clip (ph
 1. **Script**: dán kịch bản lời đọc, đặt **Run name**.
 2. **Style**: kiểu hình (nhân vật, giải thích, hoặc trộn).
 3. **Voice**: chọn giọng và tốc độ.
-4. **Visual brief**: gợi ý hình ảnh, model ảnh và video, **Pace** (nhịp nhanh = nhiều shot = tốn hơn), khung hình, ảnh và thông tin sản phẩm.
+4. **Visual brief**: gợi ý hình ảnh, model ảnh và video, **Pace** (nhịp nhanh = nhiều shot = tốn hơn), khung hình, ảnh và thông tin sản phẩm; ô **Channels** để chọn kênh sẽ đăng (không bắt buộc, xem [Channels](09-kenh.md)).
 
 Bấm **✦ Create VSL** → xem bảng chi phí → chọn **Review frames first** (khuyên dùng) hoặc **Full Auto → Editor**.
 

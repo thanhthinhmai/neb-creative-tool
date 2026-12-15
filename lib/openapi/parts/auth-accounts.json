@@ -4596,6 +4596,21 @@
           "type": "boolean",
           "description": "Send \"backup-failed\" events: the database backup failed or its copy to the second folder failed (default on)",
           "example": true
+        },
+        "channel-ready": {
+          "type": "boolean",
+          "description": "Send \"channel-ready\" notices: a video tagged to one of our channels was exported, ready to post (channel, video, managers, planned time; once per video and channel) (default on)",
+          "example": true
+        },
+        "channel-outlier": {
+          "type": "boolean",
+          "description": "Send \"channel-outlier\" notices: a competitor scan found a new outlier (channel, title, views, ×median, link; once per video; a channel's first scan tells nothing) (default on)",
+          "example": true
+        },
+        "channel-digest": {
+          "type": "boolean",
+          "description": "Send \"channel-digest\": once a day from about 08:00, today's planned posts not yet posted, by channel (default off)",
+          "example": false
         }
       }
     },

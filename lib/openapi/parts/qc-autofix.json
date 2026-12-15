@@ -148,7 +148,7 @@
             }
           }
         ],
-        "description": "runs.qc_rounds: the all-frames, all-clips and speed rounds (each with the frames/clips it looked at), the auto-fix state (working / done / stopped, credits spent, why it stopped) and the shots kept as they are.",
+        "description": "runs.qc_rounds: the all-frames, all-clips and speed rounds (each with the frames/clips it looked at), the auto-fix state (working / done / stopped, credits spent, why it stopped) and the shots kept as they are. A member (or a member API token) reaches only the videos they made or that are tagged to a channel they manage; any other answers 404 as if it were not there. The owner and the owner's tokens reach every video.",
         "responses": {
           "200": {
             "description": "The rounds and state (and the preview with ?preview).",
@@ -208,7 +208,7 @@
             }
           }
         ],
-        "description": "Run the auto-fix on this run now instead of waiting for its next job (e.g. right after turning it on). Answers at once (202); the rounds and the fixes go on in the background. Only at the frame review (fixes frames) or after the clips are made (fixes clips).",
+        "description": "Run the auto-fix on this run now instead of waiting for its next job (e.g. right after turning it on). Answers at once (202); the rounds and the fixes go on in the background. Only at the frame review (fixes frames) or after the clips are made (fixes clips). A member (or a member API token) reaches only the videos they made or that are tagged to a channel they manage; any other answers 404 as if it were not there. The owner and the owner's tokens reach every video.",
         "responses": {
           "202": {
             "description": "Started.",
@@ -286,7 +286,7 @@
             }
           }
         ],
-        "description": "Mark a shot to keep (the auto-fix never regenerates it, whatever the QC says) or let it be fixed again. Free. With restoreMotion: true, put back the motion text the motion plan rewrote (free). Keeping a shot (keep true) also sweeps the run again when the auto-fix is on and the run is at its frame review or ready: a sweep that stopped on that shot carries on, which may approve the frames (autopilot, or an import row's Auto approve: runs.qc_rounds.autoApprove) or queue paid fixes of other red shots.",
+        "description": "Mark a shot to keep (the auto-fix never regenerates it, whatever the QC says) or let it be fixed again. Free. With restoreMotion: true, put back the motion text the motion plan rewrote (free). Keeping a shot (keep true) also sweeps the run again when the auto-fix is on and the run is at its frame review or ready: a sweep that stopped on that shot carries on, which may approve the frames (autopilot, or an import row's Auto approve: runs.qc_rounds.autoApprove) or queue paid fixes of other red shots. A member (or a member API token) reaches only the videos they made or that are tagged to a channel they manage; any other answers 404 as if it were not there. The owner and the owner's tokens reach every video.",
         "requestBody": {
           "required": true,
           "content": {

@@ -346,6 +346,49 @@ export const videoTargets = pgTable(
 );
 
 /**
+ * A guess that a post found by a scan of one of our channels is an app video
+ * tagged to that channel (lib/channels/suggest.ts, scored by lib/channels/match.ts):
+ * "Suggested: <video> [Confirm] [Not this]" on the channel page. Confirm links the
+ * post (the tag becomes published) and the post's other guesses go; Not this keeps
+ * the row as 'dismissed' so the same pair is never suggested again.
+ */
+export const postSuggestions = pgTable(
+  'post_suggestions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    channelVideoId: uuid('channel_video_id')
+      .notNull()
+      .references(() => channelVideos.id, { onDelete: 'cascade' }),
+    runId: uuid('run_id')
+      .notNull()
+      .references(() => runs.id, { onDelete: 'cascade' }),
+    targetId: uuid('target_id').references(() => videoTargets.id, { onDelete: 'set null' }),
+    /** 0–1: planned time near the post's date, length near the export's, words in common. */
+    score: real('score').notNull(),
+    /** Why, in words ("posted 1 day after its planned time", …). */
+    reasons: jsonb('reasons').$type<string[]>().notNull().default([]),
+    /** 'open' | 'dismissed' */
+    status: text('status').$type<'open' | 'dismissed'>().notNull().default('open'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('post_suggestions_video_run_uidx').on(t.channelVideoId, t.runId),
+    index('post_suggestions_run_idx').on(t.runId),
+  ],
+);
+
+/**
+ * Channel notices already sent (lib/channels/notices.ts), one row per key, so
+ * each goes out once: "ready:<target id>", "outlier:<channel video id>",
+ * "digest:<brand id>:<day>". Claimed by insert before sending (the app and the
+ * worker never both send it).
+ */
+export const channelNotices = pgTable('channel_notices', {
+  key: text('key').primaryKey(),
+  sentAt: timestamp('sent_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
  * A character whose identity must survive across every shot in a run.
  * `identityFrameUrl` is the whole consistency mechanism: a single good frame,
  * fed back as a reference image. No embeddings, no fine-tuning.

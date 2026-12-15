@@ -36,7 +36,11 @@ export type AccountEventKind =
   | 'qc-done' // the auto-fix made every frame and clip pass
   // API tokens (account = "token:<id>:alert|cap:<day>"):
   | 'api-token' // a token passed its paid-call alert level or hit its daily cap
-  | 'backup-failed'; // the database backup failed (or its copy to the second folder)
+  | 'backup-failed' // the database backup failed (or its copy to the second folder)
+  // Channels (account = "channel:<key>", lib/channels/notices.ts; each sent once ever):
+  | 'channel-ready' // a video tagged to one of our channels is ready to post
+  | 'channel-outlier' // a competitor's scan found a new outlier
+  | 'channel-digest'; // the day's posts still to go out (once a day)
 
 export interface AccountEvent {
   at: number;
@@ -65,6 +69,9 @@ export const EVENT_KINDS: AccountEventKind[] = [
   'qc-done',
   'api-token',
   'backup-failed',
+  'channel-ready',
+  'channel-outlier',
+  'channel-digest',
 ];
 
 /** On unless turned off: the ones that need a person. */
@@ -87,6 +94,9 @@ export const DEFAULT_KINDS: Record<AccountEventKind, boolean> = {
   'qc-done': false,
   'api-token': true,
   'backup-failed': true,
+  'channel-ready': true,
+  'channel-outlier': true,
+  'channel-digest': false,
 };
 
 export interface NotifySettings {
@@ -214,6 +224,9 @@ const ICON: Record<AccountEventKind, string> = {
   'qc-done': '✔',
   'api-token': '💳',
   'backup-failed': '🗄',
+  'channel-ready': '📣',
+  'channel-outlier': '🔥',
+  'channel-digest': '🗓',
 };
 
 /** The account in words: a kind ("browser:flow") or an account id. */
@@ -221,6 +234,7 @@ function who(account: string): string {
   if (account.startsWith('run:')) return 'Video';
   if (account.startsWith('token:')) return 'API token';
   if (account.startsWith('backup:')) return 'Backup';
+  if (account.startsWith('channel:')) return 'Channels';
   if (/^browser:[a-z]+$/.test(account)) return accountLabel(account).replace(/ #\d+$/, '');
   if (account === 'codex') return 'ChatGPT · direct';
   if (account === 'claude') return 'Claude · plan';

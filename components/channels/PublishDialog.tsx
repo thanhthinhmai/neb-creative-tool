@@ -6,6 +6,8 @@ import { useRouter } from 'next/navigation';
 import { Button, Field, Input, Modal, Select, Spinner, toast } from '@/components/ui';
 import { PLATFORM_LABEL, videoIdFromUrl, type Platform } from '@/lib/channels/platform';
 import { send } from './shared';
+import { DuplicateNotes } from './ChannelPicker';
+import { duplicateText, duplicateWarnings, type TargetStatus } from '@/lib/channels/rules';
 
 interface OwnChannel {
   id: string;
@@ -52,6 +54,19 @@ export function PublishDialog({
   const [likes, setLikes] = useState('');
   const [comments, setComments] = useState('');
   const [busy, setBusy] = useState(false);
+  // Where the video already is (its tags): posting it on another channel of that platform warns.
+  const [tags, setTags] = useState<{ channelId: string; status: TargetStatus }[]>([]);
+
+  useEffect(() => {
+    let alive = true;
+    void fetch(`/api/video-targets?runId=${encodeURIComponent(runId)}`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : { targets: [] }))
+      .then((j) => alive && setTags(((j.targets ?? []) as { channelId: string; status: TargetStatus }[]).map((t) => ({ channelId: t.channelId, status: t.status }))))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [runId]);
 
   useEffect(() => {
     let alive = true;
@@ -80,6 +95,19 @@ export function PublishDialog({
     const match = p && (list?.find((c) => c.platform === p && prefer.includes(c.id)) ?? list?.find((c) => c.platform === p));
     if (match && list?.find((c) => c.id === channelId)?.platform !== p) setChannelId(match.id);
   }
+
+  const picked = list?.find((c) => c.id === channelId);
+  const warnings = picked
+    ? duplicateWarnings(
+        [{ id: picked.id, platform: picked.platform, label: picked.handle }],
+        tags
+          .filter((t) => t.channelId !== picked.id)
+          .flatMap((t) => {
+            const c = list?.find((x) => x.id === t.channelId);
+            return c ? [{ channel: { id: c.id, platform: c.platform, label: c.handle }, status: t.status }] : [];
+          }),
+      ).map(duplicateText)
+    : [];
 
   async function save() {
     setBusy(true);
@@ -163,6 +191,7 @@ export function PublishDialog({
             </Field>
           </div>
           <p className="text-caption text-ink-3">The numbers are read from the post when the site allows it; type them only when it does not (Instagram, Facebook).</p>
+          <DuplicateNotes texts={warnings} />
         </div>
       )}
     </Modal>

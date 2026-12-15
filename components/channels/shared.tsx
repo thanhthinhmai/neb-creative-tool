@@ -42,7 +42,10 @@ export function useScan(id: string) {
     if (!ok) return toast.error(String(j.error ?? 'Could not scan the channel.'));
     const added = Number(j.added ?? 0);
     const outliers = Number(j.outliers ?? 0);
-    toast.success(`Scanned ${j.videos} videos${added ? `, ${added} new` : ''}${outliers ? ` · ${outliers} outlier${outliers === 1 ? '' : 's'}` : ''}.`);
+    const suggested = Number(j.suggestions ?? 0);
+    toast.success(
+      `Scanned ${j.videos} videos${added ? `, ${added} new` : ''}${outliers ? ` · ${outliers} outlier${outliers === 1 ? '' : 's'}` : ''}${suggested ? ` · ${suggested} post${suggested === 1 ? '' : 's'} to confirm` : ''}.`,
+    );
   }
   return { scanning, scan };
 }

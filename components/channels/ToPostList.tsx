@@ -108,6 +108,11 @@ function Row({ item: i, channelId, channelName, now }: { item: ToPostItem; chann
         <p className={`text-caption ${overdue ? 'text-warn' : 'text-ink-3'}`} suppressHydrationWarning>
           {i.plannedAt ? `${overdue ? 'Was planned for' : 'Planned for'} ${when(i.plannedAt)}` : 'No time planned'}
         </p>
+        {i.alsoOn.length > 0 && (
+          <p className="text-caption text-warn" title="The same video on another of our channels of this platform">
+            also on {i.alsoOn.map((a) => `${a.label}${a.status === 'published' ? ' (posted)' : ' (to post)'}`).join(', ')}
+          </p>
+        )}
         {i.caption && <p className="mt-1 line-clamp-3 whitespace-pre-line break-words text-[13.5px] text-ink-2">{i.caption}</p>}
         {i.hashtags && <p className="mt-0.5 break-words text-[13px] text-accent">{i.hashtags}</p>}
         <div className="mt-1 flex flex-wrap gap-1">

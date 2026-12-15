@@ -3,7 +3,9 @@
  * on and how it is written, video ids from links, scores against the median,
  * one stats row per video per day, merging and ordering what a scan reads;
  * videos tagged to our channels (lib/channels/rules.ts): the import's channel
- * column, who sees what, a tag's status changes, hashtags and planned times.
+ * column, who sees what, a tag's status changes, hashtags and planned times;
+ * part B: matching scanned posts to app videos, notices sent once, weeks of the
+ * calendar and the report, the same video twice on one platform.
  *   npx tsx scripts/check-channels.ts      (npm run check:channels)
  */
 import { ChannelLinkError, cleanVideoUrl, detectChannel, listingUrls, videoIdFromUrl } from '../lib/channels/platform';
@@ -26,6 +28,11 @@ import {
   type TargetChip,
 } from '../lib/channels/rules';
 import { readImport, SAMPLE_CSV } from '../lib/social/importFile';
+import { duplicateText, duplicateWarnings, type DupChannel } from '../lib/channels/rules';
+import { MATCH_MIN, scoreMatch, suggestMatches, wordOverlap, words, type MatchCandidate } from '../lib/channels/match';
+import { digestText, localDay, noticeKey, outlierText, pickOutliers, readyText, OUTLIERS_PER_SCAN } from '../lib/channels/noticeText';
+import { byDay, dayKey, readDayKey, shiftAnchor, viewDays, viewRange, viewTitle, weekStart } from '../lib/channels/calendar';
+import { adKindOf, groupPosts, medianOf, readRange, weeklyGains, weeksOf } from '../lib/channels/report';
 
 let failed = 0;
 let passed = 0;
@@ -290,6 +297,112 @@ eq(
   sortChips([chip({ id: 'p', status: 'published' }), chip({ id: 'late', plannedAt: '2026-12-20T00:00:00Z' }), chip({ id: 's', status: 'skipped' }), chip({ id: 'none' }), chip({ id: 'soon', plannedAt: '2026-12-18T00:00:00Z' })]).map((c) => c.id),
   ['soon', 'late', 'none', 'p', 's'],
 );
+
+// ── Part B: auto-matching scanned posts to app videos ──
+eq('words: lower case, 3+ letters, no common words, once', words('Linen Shirt #summer — the BEST linen shirt 2026!'), ['linen', 'shirt', 'summer']);
+eq('words: Vietnamese kept whole', words('Áo sơ mi linen mùa hè'), ['linen', 'mùa']);
+eq('overlap share of the smaller set', wordOverlap('linen shirt', 'Linen shirt for men — new drop').share, 1);
+eq('overlap none', wordOverlap('cat video', 'linen shirt').common, []);
+const D = (s: string) => new Date(s);
+const cand = (x: Partial<MatchCandidate>): MatchCandidate => ({ runId: 'r1', targetId: 't1', plannedAt: D('2026-12-18T10:00:00Z'), durationS: 21, text: 'Linen shirt summer', ...x });
+const post = { publishedAt: D('2026-12-18T12:00:00Z'), durationS: 21.3, title: 'Linen shirt for summer #linen' };
+const best = scoreMatch(post, cand({}))!;
+eq('same day, same length, same words: high', best.score > 0.9, true);
+eq('reasons say why', best.reasons, ['posted on its planned day', 'length 21s vs 21s', '3 words in common (linen, shirt, summer)']);
+eq('outside ±3 days: never', scoreMatch({ ...post, publishedAt: D('2026-12-22T12:00:00Z') }, cand({})), null);
+eq('2 days later still scores', (scoreMatch({ ...post, publishedAt: D('2026-12-20T10:00:00Z') }, cand({}))?.score ?? 0) >= MATCH_MIN, true);
+eq('reason: days after', scoreMatch({ ...post, publishedAt: D('2026-12-20T10:00:00Z') }, cand({}))!.reasons[0], 'posted 2 days after its planned time');
+eq('length far off adds nothing', scoreMatch({ ...post, title: '' }, cand({ durationS: 60 }))!.score, scoreMatch({ ...post, title: '', durationS: null }, cand({ durationS: 60 }))!.score);
+eq('closer date wins', scoreMatch(post, cand({}))!.score > scoreMatch({ ...post, publishedAt: D('2026-12-20T12:00:00Z') }, cand({}))!.score, true);
+eq('no planned time: words and length alone can suggest', (scoreMatch(post, cand({ plannedAt: null }))?.score ?? 0) >= MATCH_MIN, true);
+eq('no planned time and nothing in common: not suggested', suggestMatches({ ...post, title: 'cat' }, [cand({ plannedAt: null, durationS: 90 })]), []);
+eq(
+  'best first, each run once, at most 2',
+  suggestMatches(post, [
+    cand({ runId: 'far', plannedAt: D('2026-12-20T20:00:00Z'), text: 'other' }),
+    cand({ runId: 'r1', targetId: 'a' }),
+    cand({ runId: 'r1', targetId: 'b', plannedAt: D('2026-12-17T10:00:00Z') }),
+    cand({ runId: 'mid', plannedAt: D('2026-12-19T10:00:00Z') }),
+  ]).map((m) => [m.runId, m.targetId]),
+  [['r1', 'a'], ['mid', 't1']],
+);
+
+// ── Part B: notices sent once ──
+eq('ready key per tag', noticeKey.ready('t1'), 'ready:t1');
+eq('outlier key per video', noticeKey.outlier('v9'), 'outlier:v9');
+eq('digest key per brand per day', noticeKey.digest('b1', localDay(new Date(2026, 11, 18, 23, 30))), 'digest:b1:2026-12-18');
+eq('keys differ by kind', new Set([noticeKey.ready('x'), noticeKey.outlier('x')]).size, 2);
+const tt = { platform: 'tiktok' as const, handle: '@brand', name: null };
+eq(
+  'ready text',
+  readyText({ channel: tt, video: 'Linen shirt', managers: ['alice', 'bob'], plannedAt: null, link: '/channels/c1' }),
+  'Ready to post on TikTok @brand: “Linen shirt” (managers: alice, bob) · no time planned. /channels/c1',
+);
+eq('ready text, no manager', readyText({ channel: tt, video: 'A', managers: [], plannedAt: null, link: '/x' }).includes('(no manager yet)'), true);
+eq(
+  'outlier text',
+  outlierText({ channel: { platform: 'youtube', handle: '@rival', name: 'Rival' }, title: 'Big hit', views: 120000, score: 6.27, url: 'https://youtu.be/x' }),
+  'New outlier on YouTube Rival (@rival): “Big hit” — 120K views, ×6.2 median. https://youtu.be/x',
+);
+eq('digest: nothing planned, nothing sent', digestText([], '/c'), null);
+eq('digest groups by channel', digestText([{ channel: tt, video: 'B', plannedAt: new Date(2026, 11, 18, 15, 0) }, { channel: tt, video: 'A', plannedAt: new Date(2026, 11, 18, 10, 0) }], '/c'), 'To post today (2) — TikTok @brand: 10:00 “A”, 15:00 “B”. /c');
+const scanAt = new Date('2026-12-15T12:00:00Z');
+const o = (id: string, score: number, daysAgo: number) => ({ id, score, at: new Date(scanAt.getTime() - daysAgo * 86_400_000) });
+eq('first scan: remembered, nothing sent', pickOutliers([o('a', 5, 1)], new Set(), scanAt, true), { send: [], remember: [o('a', 5, 1)] });
+eq('told before: never again', pickOutliers([o('a', 5, 1)], new Set(['a']), scanAt, false), { send: [], remember: [] });
+eq('old outlier: remembered, not sent', pickOutliers([o('old', 9, 40), o('new', 4, 2)], new Set(), scanAt, false).send.map((x) => x.id), ['new']);
+eq('best first, capped', pickOutliers(Array.from({ length: 8 }, (_, i) => o(`v${i}`, i, 1)), new Set(), scanAt, false).send.length, OUTLIERS_PER_SCAN);
+eq('past the cap: remembered', pickOutliers(Array.from({ length: 8 }, (_, i) => o(`v${i}`, i, 1)), new Set(), scanAt, false).remember.length, 8 - OUTLIERS_PER_SCAN);
+
+// ── Part B: weeks (calendar and report) ──
+eq('week starts Monday', dayKey(weekStart(new Date(2026, 11, 20, 18))), '2026-12-14');
+eq('Monday is its own week', dayKey(weekStart(new Date(2026, 11, 14, 0, 5))), '2026-12-14');
+eq('week view: 7 days Mon–Sun', viewDays('week', new Date(2026, 11, 17)).map(dayKey), ['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18', '2026-12-19', '2026-12-20']);
+const m = viewDays('month', new Date(2026, 11, 17));
+eq('month view: whole weeks', [m.length % 7, dayKey(m[0]), dayKey(m[m.length - 1])], [0, '2026-11-30', '2027-01-03']);
+eq('range end is the day after', dayKey(viewRange('week', new Date(2026, 11, 17)).to), '2026-12-21');
+eq('next month', dayKey(shiftAnchor('month', new Date(2026, 11, 31), 1)), '2027-01-01');
+eq('previous week', dayKey(shiftAnchor('week', new Date(2026, 11, 17), -1)), '2026-12-10');
+eq('week title across years', viewTitle('week', new Date(2026, 11, 30)), '28 Dec 2026 – 3 Jan 2027');
+eq('day key read', readDayKey('2026-02-30'), null);
+const local = (y: number, mo: number, d: number, h: number) => new Date(y, mo, d, h).toISOString();
+const grouped = byDay([{ plannedAt: local(2026, 11, 18, 15) }, { plannedAt: null }, { plannedAt: local(2026, 11, 18, 9) }, { plannedAt: local(2026, 11, 19, 1) }]);
+eq('by local day, in time order, no time left out', [...grouped.entries()].map(([k, v]) => [k, v.length]), [['2026-12-18', 2], ['2026-12-19', 1]]);
+eq('first of the day first', new Date(grouped.get('2026-12-18')![0].plannedAt!).getHours(), 9);
+eq('report weeks', weeksOf(new Date(2026, 11, 1), new Date(2026, 11, 15, 12)), ['2026-11-30', '2026-12-07', '2026-12-14']);
+const gains = weeklyGains(
+  [
+    // older video: counting starts at its last row before the range
+    { since: new Date(2026, 10, 1), stats: [{ at: new Date(2026, 10, 30, 9), views: 1000 }, { at: new Date(2026, 11, 2, 9), views: 1500 }, { at: new Date(2026, 11, 9, 9), views: 1400 }, { at: new Date(2026, 11, 10, 9), views: 2000 }] },
+    // new in the range: its first row counts in full
+    { since: new Date(2026, 11, 8), stats: [{ at: new Date(2026, 11, 8, 9), views: 300 }, { at: new Date(2026, 11, 14, 9), views: 800 }] },
+    // older, first seen in the range: its first row is only the start
+    { since: new Date(2026, 9, 1), stats: [{ at: new Date(2026, 11, 3, 9), views: 50000 }, { at: new Date(2026, 11, 4, 9), views: 50100 }] },
+  ],
+  new Date(2026, 11, 1),
+  new Date(2026, 11, 15, 12),
+);
+eq('views gained by week (falls count as nothing)', [...gains.entries()], [['2026-11-30', 600], ['2026-12-07', 900], ['2026-12-14', 500]]);
+eq('median odd/even', [medianOf([3, null, 1, 2]), medianOf([1, 2, 3, 10]), medianOf([])], [2, 3, null]);
+eq(
+  'grouped posts',
+  groupPosts([{ key: 'UGC', views: 100 }, { key: 'Social', views: 50 }, { key: 'UGC', views: 300 }, { key: 'Social', views: null }]),
+  [{ key: 'UGC', posts: 2, totalViews: 400, medianViews: 200 }, { key: 'Social', posts: 2, totalViews: 50, medianViews: 50 }],
+);
+eq('ad kind', [adKindOf('ugc', 'social'), adKindOf(null, 'nova'), adKindOf(null, 'upload')], ['UGC', 'VSL (script)', 'Edit video']);
+eq('range read', [readRange('7'), readRange('90'), readRange('12'), readRange(undefined)], [7, 90, 30, 30]);
+
+// ── Part B: the same video twice on one platform ──
+const ch = (id: string, platform: DupChannel['platform'], label: string): DupChannel => ({ id, platform, label });
+const x = ch('x', 'tiktok', '@x');
+const y = ch('y', 'tiktok', '@y');
+const yt = ch('z', 'youtube', '@z');
+eq('posted on @x, tagging @y', duplicateWarnings([y], [{ channel: x, status: 'published' }]).map(duplicateText), ['This video is already on TikTok @x — post it again on @y?']);
+eq('planned for @x, tagging @y', duplicateWarnings([y], [{ channel: x, status: 'planned' }]).map(duplicateText), ['This video is already planned for TikTok @x — post it again on @y?']);
+eq('other platform: fine', duplicateWarnings([yt], [{ channel: x, status: 'published' }]), []);
+eq('skipped does not count', duplicateWarnings([y], [{ channel: x, status: 'skipped' }]), []);
+eq('already tagged there: nothing new', duplicateWarnings([x], [{ channel: x, status: 'planned' }]), []);
+eq('two new on one platform', duplicateWarnings([x, yt, y], []).map((w) => [w.on.id, w.again.id]), [['x', 'y']]);
 
 console.log(`${passed} passed, ${failed} failed.`);
 if (failed) process.exit(1);

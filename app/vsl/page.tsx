@@ -6,6 +6,8 @@ import { currentBrand } from '@/lib/db/brand';
 import { runs as runsTable } from '@/lib/db/schema';
 import { VslWizard } from '@/components/VslWizard';
 import { RunCard } from '@/components/RunCard';
+import { currentUser } from '@/lib/auth/server';
+import { visibleRunSql, viewerOf } from '@/lib/channels/access';
 
 export const dynamic = 'force-dynamic';
 
@@ -23,7 +25,8 @@ export default async function VslPage() {
           .select()
           .from(runsTable)
           // Social clones (voiceId "social") and Edit video uploads ("upload") are runs too: they live on their own pages, not here.
-          .where(and(eq(runsTable.brandId, brand.id), notInArray(runsTable.voiceId, ['social', 'upload'])))
+          // A member: theirs and the ones tagged to the channels they manage (lib/channels/access.ts).
+          .where(and(eq(runsTable.brandId, brand.id), notInArray(runsTable.voiceId, ['social', 'upload']), visibleRunSql(viewerOf(await currentUser()), 'runs')))
           .orderBy(desc(runsTable.createdAt))
           .limit(10)
       : [];

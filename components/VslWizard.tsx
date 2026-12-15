@@ -22,6 +22,7 @@ import {
 import { costLabel } from '@/lib/domain/pricing';
 import { ModelPicker, useModelOptions, type ModelOption } from './ModelPicker';
 import { useDocPrefill } from '@/components/flo/useDocPrefill';
+import { ChannelsField } from '@/components/channels/ChannelPicker';
 
 type StepId = 1 | 2 | 3 | 4;
 const STEPS: { id: StepId; label: string }[] = [
@@ -72,6 +73,8 @@ export function VslWizard() {
   // plans connected on the Accounts page.
   const [imageModel, setImageModel] = useState('default');
   const [videoModel, setVideoModel] = useState('default');
+  // Which of our channels it is meant for (as on /create): tags on the run (Channels, video_targets).
+  const [channelIds, setChannelIds] = useState<string[]>([]);
   const { image: imageModels, video: videoModels } = useModelOptions();
   // Images in the brand library NOT to attach to this run. The library is per
   // brand, and one brand can sell several products: attaching every image put
@@ -165,6 +168,7 @@ export function VslWizard() {
           pace,
           imageProvider: imageModel === 'default' ? null : imageModel,
           videoProvider: videoModel === 'default' ? null : videoModel,
+          channelIds,
         }),
       });
       if (!res.ok) throw new Error(await errorText(res));
@@ -266,6 +270,11 @@ export function VslWizard() {
               totalRefs={refs.length}
               onBack={() => setStep(3)}
             />
+          )}
+          {step === 4 && (
+            <div className="mt-5 border-t border-black/[0.06] pt-4">
+              <ChannelsField value={channelIds} onChange={setChannelIds} />
+            </div>
           )}
         </div>
       </section>

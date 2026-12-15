@@ -7,7 +7,7 @@ import { motionWarnings } from '@/lib/domain/motion';
 import { imageModelLabel, pickerModelLabel, videoModelLabel } from '@/lib/domain/modelLabel';
 import { VendorErrorNote } from './VendorErrorNote';
 import { FrameQcNote, ModelChoice, QcNote, withPick, type ModelPick } from './QcNote';
-import { PublishedOn } from './channels/PublishedOn';
+import { RunChannels } from './channels/PublishedOn';
 import type { ClipQc, ClipVersion, FrameQc, FrameVersion, PromptSuggestion } from '@/lib/social/clipQcTypes';
 import type { ClipPost } from '@/lib/social/templateTypes';
 import { FrameHistory } from './FrameHistory';
@@ -450,8 +450,8 @@ export function RunProgress({ runId }: { runId: string }) {
         </div>
       )}
 
-      {/* Where this video was published (/channels). */}
-      {run.status === 'ready' && <PublishedOn runId={run.id} />}
+      {/* The channels it is meant for and where it went out (/channels), with Channels… to change them. */}
+      <RunChannels runId={run.id} name={run.name} ready={run.status === 'ready'} />
 
       {/* Part of an A/B hook test: switch between its openings. */}
       {social && <VariantSwitch runId={run.id} />}

@@ -213,3 +213,48 @@ export function sortChips<T extends Pick<TargetChip, 'status' | 'plannedAt' | 'c
       a.channel.localeCompare(b.channel),
   );
 }
+
+// ── The same video twice on one platform ────────────────────────────────────
+
+export interface DupChannel {
+  id: string;
+  platform: Platform;
+  /** The handle, or the name when there is one (as people say it). */
+  label: string;
+}
+
+export interface DupWarning {
+  platform: Platform;
+  /** Where it already is (tagged to post, or posted). */
+  on: DupChannel;
+  onStatus: 'planned' | 'published';
+  /** Where it would go again. */
+  again: DupChannel;
+}
+
+/**
+ * Tagging a video for (or marking it posted on) `adding`, when it is already
+ * tagged or posted on `existing` — or two of `adding` are on one platform: one
+ * warning per (new channel, channel it is already on) on the same platform.
+ * Skipped tags do not count. Platforms are often unhappy with the same video
+ * twice; this warns, it never refuses.
+ */
+export function duplicateWarnings(adding: DupChannel[], existing: { channel: DupChannel; status: TargetStatus }[]): DupWarning[] {
+  const out: DupWarning[] = [];
+  const have = existing.filter((e) => e.status !== 'skipped');
+  const haveIds = new Set(have.map((e) => e.channel.id));
+  const fresh = adding.filter((a, i) => !haveIds.has(a.id) && adding.findIndex((x) => x.id === a.id) === i);
+  for (let i = 0; i < fresh.length; i++) {
+    const a = fresh[i];
+    for (const e of have)
+      if (e.channel.platform === a.platform && e.channel.id !== a.id) out.push({ platform: a.platform, on: e.channel, onStatus: e.status === 'published' ? 'published' : 'planned', again: a });
+    // Two new ones on one platform: the second is the "again".
+    for (const b of fresh.slice(0, i)) if (b.platform === a.platform) out.push({ platform: a.platform, on: b, onStatus: 'planned', again: a });
+  }
+  return out;
+}
+
+/** "This video is already on TikTok @x — post it again on @y?" */
+export function duplicateText(w: DupWarning): string {
+  return `This video is already ${w.onStatus === 'published' ? 'on' : 'planned for'} ${PLATFORM_LABEL[w.platform]} ${w.on.label} — post it again on ${w.again.label}?`;
+}

@@ -10,7 +10,13 @@ import { ago, compact } from '@/lib/channels/format';
 import type { ChannelSummary } from '@/lib/channels/store';
 import { EditChannelDialog, ManagersDialog, ManagersLine, MORE_ICON, PlatformBadge, send, useScan, type Manager } from './shared';
 
-export type ChannelCard = ChannelSummary & { canChange: boolean; managers: Manager[]; managed: boolean };
+export type ChannelCard = ChannelSummary & {
+  canChange: boolean;
+  managers: Manager[];
+  managed: boolean;
+  /** Ours: posts with a suggested app video to confirm. */
+  suggestions?: number;
+};
 
 const CHANNEL_ICON = (
   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -126,6 +132,13 @@ function Channel({ c, users }: { c: ChannelCard; users: Manager[] | null }) {
           <div className="mb-1 flex flex-wrap items-center gap-1.5">
             <PlatformBadge platform={c.platform} />
             {c.outliers > 0 && <Badge tone="accent">{c.outliers} outlier{c.outliers === 1 ? '' : 's'}</Badge>}
+            {(c.suggestions ?? 0) > 0 && (
+              <Link href={href} title="Posts the scan found that are probably app videos tagged to this channel: open it to confirm">
+                <Badge tone="warn">
+                  {c.suggestions} to confirm
+                </Badge>
+              </Link>
+            )}
           </div>
           <Link href={href} className="line-clamp-1 break-all text-[15px] font-medium text-ink hover:underline" title={title}>
             {title}

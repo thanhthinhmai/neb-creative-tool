@@ -6,7 +6,33 @@ import { useRouter } from 'next/navigation';
 import { Badge, Button, Field, Input, Modal, Select, Spinner, Textarea, toast } from '@/components/ui';
 import { PLATFORM_LABEL, type Platform } from '@/lib/channels/platform';
 import { compact } from '@/lib/channels/format';
+import { duplicateText, duplicateWarnings, type DupChannel, type TargetStatus } from '@/lib/channels/rules';
 import { send } from './shared';
+
+const dup = (c: Pick<OwnChannel, 'id' | 'platform' | 'handle'>): DupChannel => ({ id: c.id, platform: c.platform, label: c.handle });
+
+/** The warnings of a video going on two of our channels of one platform: shown, never blocking. */
+export function DuplicateNotes({ texts, className }: { texts: string[]; className?: string }) {
+  const list = [...new Set(texts)];
+  if (!list.length) return null;
+  return (
+    <div className={`rounded-control border border-warn-line bg-warn-soft px-3 py-2 text-[13px] text-warn ${className ?? ''}`} role="status">
+      {list.map((t) => (
+        <p key={t}>{t}</p>
+      ))}
+      <p className="mt-0.5 text-caption">Platforms may hold back a video posted twice. You can still go ahead.</p>
+    </div>
+  );
+}
+
+/** Warnings for ticking `picked` (in order) when the video is already on `existing`. */
+export function pickWarnings(channels: OwnChannel[] | null, picked: string[], existing: { channelId: string; status: TargetStatus }[] = []): string[] {
+  if (!channels) return [];
+  const byId = new Map(channels.map((c) => [c.id, c]));
+  const adding = picked.map((id) => byId.get(id)).filter((c): c is OwnChannel => Boolean(c)).map(dup);
+  const have = existing.filter((e) => byId.has(e.channelId)).map((e) => ({ channel: dup(byId.get(e.channelId)!), status: e.status }));
+  return duplicateWarnings(adding, have).map(duplicateText);
+}
 
 /**
  * Which of our channels a video is meant for (video_targets): the multi-select
@@ -63,6 +89,7 @@ export function ChannelMultiSelect({
   onChange,
   compactList,
   disabled,
+  existing,
 }: {
   channels: OwnChannel[] | null;
   value: string[];
@@ -70,6 +97,8 @@ export function ChannelMultiSelect({
   /** Chips in a row (forms) rather than one per line. */
   compactList?: boolean;
   disabled?: boolean;
+  /** Where the video already is (tagged / posted): ticking another channel of that platform warns. */
+  existing?: { channelId: string; status: TargetStatus }[];
 }) {
   if (channels === null)
     return (
@@ -79,27 +108,31 @@ export function ChannelMultiSelect({
     );
   if (!channels.length) return <NoChannels />;
   const toggle = (id: string, on: boolean) => onChange(on ? [...value.filter((x) => x !== id), id] : value.filter((x) => x !== id));
+  const warnings = pickWarnings(channels, value, existing);
   return (
-    <div className={compactList ? 'flex flex-wrap gap-2' : 'flex flex-col gap-1'} role="group" aria-label="Channels">
-      {channels.map((c) => {
-        const on = value.includes(c.id);
-        return (
-          <label
-            key={c.id}
-            className={
-              compactList
-                ? `inline-flex cursor-pointer items-center gap-2 rounded-control border px-2.5 py-1.5 text-[13px] ${on ? 'border-accent bg-accent/5 text-ink' : 'border-line text-ink-2 hover:border-line-strong'}`
-                : 'flex cursor-pointer items-center gap-2.5 rounded-control px-2 py-1.5 text-[14px] hover:bg-subtle'
-            }
-            title={c.managed ? 'You manage this channel' : undefined}
-          >
-            <input type="checkbox" checked={on} disabled={disabled} onChange={(e) => toggle(c.id, e.target.checked)} className="size-4 accent-[var(--color-accent)]" />
-            <span className="min-w-0 truncate">{channelLabel(c)}</span>
-            {c.managed && <span className="text-caption text-ink-3">mine</span>}
-          </label>
-        );
-      })}
-    </div>
+    <>
+      <div className={compactList ? 'flex flex-wrap gap-2' : 'flex flex-col gap-1'} role="group" aria-label="Channels">
+        {channels.map((c) => {
+          const on = value.includes(c.id);
+          return (
+            <label
+              key={c.id}
+              className={
+                compactList
+                  ? `inline-flex cursor-pointer items-center gap-2 rounded-control border px-2.5 py-1.5 text-[13px] ${on ? 'border-accent bg-accent/5 text-ink' : 'border-line text-ink-2 hover:border-line-strong'}`
+                  : 'flex cursor-pointer items-center gap-2.5 rounded-control px-2 py-1.5 text-[14px] hover:bg-subtle'
+              }
+              title={c.managed ? 'You manage this channel' : undefined}
+            >
+              <input type="checkbox" checked={on} disabled={disabled} onChange={(e) => toggle(c.id, e.target.checked)} className="size-4 accent-[var(--color-accent)]" />
+              <span className="min-w-0 truncate">{channelLabel(c)}</span>
+              {c.managed && <span className="text-caption text-ink-3">mine</span>}
+            </label>
+          );
+        })}
+      </div>
+      <DuplicateNotes texts={warnings} className="mt-2" />
+    </>
   );
 }
 
@@ -133,7 +166,20 @@ type Draft = { on: boolean; caption: string; hashtags: string; plannedAt: string
  * A channel it is already posted on stays ticked (unlink the post on the
  * channel page to change that).
  */
-export function TargetsDialog({ runId, name, channels: given, onClose }: { runId: string; name: string; channels?: OwnChannel[]; onClose: () => void }) {
+export function TargetsDialog({
+  runId,
+  name,
+  channels: given,
+  onClose,
+  onSaved,
+}: {
+  runId: string;
+  name: string;
+  channels?: OwnChannel[];
+  onClose: () => void;
+  /** After a save (the run page reloads its list; other pages refresh). */
+  onSaved?: () => void;
+}) {
   const router = useRouter();
   const channels = useOwnChannels(given);
   const [drafts, setDrafts] = useState<Record<string, Draft> | null>(null);
@@ -171,10 +217,23 @@ export function TargetsDialog({ runId, name, channels: given, onClose }: { runId
     const kept = Array.isArray(j.kept) ? j.kept.length : 0;
     toast.success(kept ? `Saved. ${kept} channel${kept === 1 ? '' : 's'} it is already posted on stayed.` : 'Saved.');
     onClose();
+    onSaved?.();
     router.refresh();
   }
 
   const loading = channels === null || drafts === null;
+  // Ticking a channel of a platform it is already on (or two new ones of one platform): warned, never refused.
+  const warnings = drafts
+    ? pickWarnings(
+        channels,
+        Object.entries(drafts)
+          .filter(([, d]) => d.on && !d.status)
+          .map(([id]) => id),
+        Object.entries(drafts)
+          .filter(([, d]) => d.on && d.status)
+          .map(([channelId, d]) => ({ channelId, status: d.status! })),
+      )
+    : [];
   return (
     <Modal
       open
@@ -232,6 +291,7 @@ export function TargetsDialog({ runId, name, channels: given, onClose }: { runId
               </div>
             );
           })}
+          <DuplicateNotes texts={warnings} />
           <p className="text-caption text-ink-3">Nothing is posted by the app: this is the plan. When it goes out, use Mark as published… (or Mark as posted… on the channel page).</p>
         </div>
       )}
@@ -248,11 +308,25 @@ export function TagChannelsDialog({ runIds, channels: given, onClose }: { runIds
   // channel id → 'add' | 'remove' (absent = left as it is)
   const [pick, setPick] = useState<Record<string, 'add' | 'remove'>>({});
   const [busy, setBusy] = useState(false);
+  // The duplicate warnings shown for this pick: Apply again goes ahead.
+  const [warned, setWarned] = useState<{ key: string; texts: string[] } | null>(null);
   const n = runIds.length;
   const add = Object.keys(pick).filter((k) => pick[k] === 'add');
   const remove = Object.keys(pick).filter((k) => pick[k] === 'remove');
+  const pickKey = JSON.stringify([add, remove]);
+  const shownWarnings = warned?.key === pickKey ? warned.texts : [];
   async function save() {
     setBusy(true);
+    // First: would any of them be on two of our channels of one platform? Warned once, never refused.
+    if (add.length && warned?.key !== pickKey) {
+      const dry = await send('/api/video-targets', 'POST', { runIds, add, remove, dryRun: true });
+      const texts = dry.ok && Array.isArray(dry.j.duplicates) ? (dry.j.duplicates as { text: string }[]).map((d) => d.text) : [];
+      if (texts.length) {
+        setBusy(false);
+        setWarned({ key: pickKey, texts });
+        return;
+      }
+    }
     const { ok, j } = await send('/api/video-targets', 'POST', { runIds, add, remove });
     setBusy(false);
     if (!ok) return toast.error(String(j.error ?? 'Could not tag.'));
@@ -273,7 +347,7 @@ export function TagChannelsDialog({ runIds, channels: given, onClose }: { runIds
             Cancel
           </Button>
           <Button variant="primary" disabled={busy || (!add.length && !remove.length)} onClick={() => void save()}>
-            {busy ? 'Tagging…' : 'Apply'}
+            {busy ? 'Tagging…' : shownWarnings.length ? 'Tag anyway' : 'Apply'}
           </Button>
         </>
       }
@@ -313,6 +387,7 @@ export function TagChannelsDialog({ runIds, channels: given, onClose }: { runIds
               </div>
             </div>
           ))}
+          <DuplicateNotes texts={shownWarnings} className="mt-2" />
         </div>
       )}
     </Modal>

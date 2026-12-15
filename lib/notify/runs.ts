@@ -42,6 +42,8 @@ export async function notifyRun(
     void emitRunEvent(kind, { id: runId, name, status: run?.status ?? 'unknown', brandId: run?.brandId }, detail, extra);
     const text = `“${name}” ${TEXT[kind]}${detail ? `: ${detail.slice(0, 200)}` : '.'} ${link(runId, kind)}`;
     await notifyEvent({ at: Date.now(), account: `run:${runId}`, kind, text });
+    // Exported: each of our channels it is tagged to hears it is ready to post there (once per tag).
+    if (kind === 'video-ready') await (await import('../channels/notices')).notifyTargetsReady(runId);
   } catch {
     /* a notice must never fail a run */
   }

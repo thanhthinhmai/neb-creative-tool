@@ -5,6 +5,8 @@ import { db } from '@/lib/db';
 import { shareBaseUrl } from '@/lib/webhooks';
 import { currentBrand } from '@/lib/db/brand';
 import { runs } from '@/lib/db/schema';
+import { requestViewer } from '@/lib/api/guard';
+import { visibleRunIds } from '@/lib/channels/access';
 
 /**
  * Share videos for review: { ids } → one link showing them all
@@ -13,7 +15,9 @@ import { runs } from '@/lib/db/schema';
  */
 export async function POST(req: Request) {
   const body = await req.json().catch(() => ({}));
-  const ids = (Array.isArray(body?.ids) ? body.ids : []).filter((v: unknown): v is string => typeof v === 'string').slice(0, 30);
+  const asked = (Array.isArray(body?.ids) ? body.ids : []).filter((v: unknown): v is string => typeof v === 'string').slice(0, 30);
+  // Only videos this person may see (a member: theirs and their channels').
+  const ids = await visibleRunIds(await requestViewer(), asked);
   if (!ids.length) return NextResponse.json({ error: 'Pick the videos to share.' }, { status: 400 });
   const brand = await currentBrand();
   if (!brand) return NextResponse.json({ error: 'not found' }, { status: 404 });

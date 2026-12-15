@@ -9,6 +9,7 @@ import { LISTABLE, PLATFORM_LABEL, type ChannelKind, type Platform } from '@/lib
 import { ago, compact, shortDate } from '@/lib/channels/format';
 import type { ChannelVideoItem, VideoSort } from '@/lib/channels/store';
 import type { ToPostItem } from '@/lib/channels/targets';
+import type { SuggestionItem } from '@/lib/channels/suggest';
 import { EditChannelDialog, ManagersDialog, ManagersLine, MORE_ICON, send, useScan, type Manager } from './shared';
 import { ToPostList } from './ToPostList';
 
@@ -48,6 +49,7 @@ export function ChannelDetail({
   sort,
   users,
   toPost,
+  suggestions = {},
 }: {
   channel: ChannelInfo;
   videos: ChannelVideoItem[];
@@ -55,6 +57,8 @@ export function ChannelDetail({
   sort: VideoSort;
   users: Manager[] | null;
   toPost: ToPostItem[];
+  /** Ours: by post id, the app videos it probably is (best first). */
+  suggestions?: Record<string, SuggestionItem[]>;
 }) {
   const router = useRouter();
   const { scanning, scan } = useScan(c.id);
@@ -64,6 +68,7 @@ export function ChannelDetail({
   const listable = LISTABLE[c.platform];
   const own = c.kind === 'own';
   const outliers = videos.filter((v) => v.outlier).length;
+  const toConfirm = videos.filter((v) => !v.run && suggestions[v.id]?.length).length;
   const facts = [
     `${PLATFORM_LABEL[c.platform]} · ${c.handle}`,
     c.followers != null ? `${compact(c.followers)} followers` : null,
@@ -131,6 +136,7 @@ export function ChannelDetail({
         <p className="text-[13.5px] text-ink-3">
           {videos.length} video{videos.length === 1 ? '' : 's'}
           {outliers ? ` · ${outliers} outlier${outliers === 1 ? '' : 's'} (3× the median or more)` : ''}
+          {toConfirm ? ` · ${toConfirm} with a suggested app video to confirm` : ''}
         </p>
         <Segmented size="sm" options={SORTS} value={sort} onChange={(s) => router.push(s === 'recent' ? `/channels/${c.id}` : `/channels/${c.id}?sort=${s}`)} />
       </div>
@@ -165,7 +171,7 @@ export function ChannelDetail({
             </thead>
             <tbody>
               {videos.map((v) => (
-                <VideoRow key={v.id} v={v} channel={c} runs={runs} />
+                <VideoRow key={v.id} v={v} channel={c} runs={runs} suggested={v.run ? [] : (suggestions[v.id] ?? [])} />
               ))}
             </tbody>
           </Table>
@@ -218,7 +224,7 @@ function Thumb({ src }: { src: string | null }) {
 
 const duration = (s: number | null) => (s == null ? null : s >= 60 ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}` : `${Math.round(s)}s`);
 
-function VideoRow({ v, channel: c, runs }: { v: ChannelVideoItem; channel: ChannelInfo; runs: RunChoice[] }) {
+function VideoRow({ v, channel: c, runs, suggested }: { v: ChannelVideoItem; channel: ChannelInfo; runs: RunChoice[]; suggested: SuggestionItem[] }) {
   const router = useRouter();
   const [editing, setEditing] = useState(false);
   const [linking, setLinking] = useState(false);
@@ -281,6 +287,8 @@ function VideoRow({ v, channel: c, runs }: { v: ChannelVideoItem; channel: Chann
             <Link href={`/runs/${v.run.id}`} className="inline-block max-w-[180px] truncate align-middle text-[13.5px] text-ink hover:underline" title={v.run.name}>
               {v.run.name}
             </Link>
+          ) : suggested.length ? (
+            <Suggestion s={suggested[0]} more={suggested.length - 1} onOther={() => setLinking(true)} />
           ) : (
             <Button size="sm" variant="ghost" onClick={() => setLinking(true)}>
               Link to app video
@@ -315,6 +323,46 @@ function VideoRow({ v, channel: c, runs }: { v: ChannelVideoItem; channel: Chann
         {linking && <LinkRunDialog video={v} runs={runs} onClose={() => setLinking(false)} />}
       </Td>
     </tr>
+  );
+}
+
+/**
+ * "Suggested: <video> [Confirm] [Not this]": the scan's guess of which app video
+ * this post is (a video tagged to this channel, planned near its date, of about
+ * its length, with words in common). Confirm links it like Link to app video.
+ */
+function Suggestion({ s, more, onOther }: { s: SuggestionItem; more: number; onOther: () => void }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  async function act(action: 'confirm' | 'dismiss') {
+    setBusy(true);
+    const { ok, j } = await send(`/api/post-suggestions/${s.id}`, 'POST', { action });
+    setBusy(false);
+    if (!ok) return toast.error(String(j.error ?? 'Could not save.'));
+    toast.success(action === 'confirm' ? `Linked to "${s.runName}": it is posted on this channel now.` : 'Not suggested again.');
+    router.refresh();
+  }
+  return (
+    <div className="max-w-[230px] whitespace-normal" title={s.reasons.join(' · ')}>
+      <p className="text-caption text-ink-3">
+        Suggested{more > 0 ? ` (1 of ${more + 1})` : ''}:{' '}
+        <Link href={`/runs/${s.runId}`} className="text-ink hover:underline">
+          {s.runName}
+        </Link>
+      </p>
+      {s.reasons.length > 0 && <p className="line-clamp-2 text-caption text-ink-4">{s.reasons.join(' · ')}</p>}
+      <div className="mt-1 flex flex-wrap gap-1">
+        <Button size="sm" variant="primary" disabled={busy} onClick={() => void act('confirm')}>
+          Confirm
+        </Button>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act('dismiss')}>
+          Not this
+        </Button>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={onOther}>
+          Other…
+        </Button>
+      </div>
+    </div>
   );
 }
 

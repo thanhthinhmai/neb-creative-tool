@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Badge, Button, Card, CardHeader, Checkbox, Input, confirmDialog, toast } from '@/components/ui';
 
-type Kind = 'needs-login' | 'all-resting' | 'proxy-down' | 'ip-change' | 'strike' | 'rest' | 'switch' | 'pace' | 'success' | 'manual' | 'frames-ready' | 'video-ready' | 'run-failed' | 'clips-ready' | 'qc-stopped' | 'qc-done' | 'api-token' | 'backup-failed';
+type Kind = 'needs-login' | 'all-resting' | 'proxy-down' | 'ip-change' | 'strike' | 'rest' | 'switch' | 'pace' | 'success' | 'manual' | 'frames-ready' | 'video-ready' | 'run-failed' | 'clips-ready' | 'qc-stopped' | 'qc-done' | 'api-token' | 'backup-failed' | 'channel-ready' | 'channel-outlier' | 'channel-digest';
 
 interface Settings {
   telegram: { token: string; chatId: string } | null;
@@ -32,6 +32,9 @@ const KINDS: { kind: Kind; label: string }[] = [
   { kind: 'qc-done', label: 'The QC auto-fix made every frame and clip pass' },
   { kind: 'api-token', label: 'API token spending (alert level or daily cap reached)' },
   { kind: 'backup-failed', label: 'The database backup failed' },
+  { kind: 'channel-ready', label: 'A video tagged to one of our channels is ready to post (once per video and channel)' },
+  { kind: 'channel-outlier', label: 'A competitor has a new outlier (once per video)' },
+  { kind: 'channel-digest', label: 'Daily: today’s posts not yet posted, by channel (around 8:00)' },
 ];
 
 /**
@@ -112,6 +115,7 @@ export function NotifySection() {
     { title: 'Videos', kinds: ['frames-ready', 'video-ready', 'run-failed', 'clips-ready', 'qc-stopped', 'qc-done'] },
     { title: 'API tokens', kinds: ['api-token'] },
     { title: 'Backup', kinds: ['backup-failed'] },
+    { title: 'Channels', kinds: ['channel-ready', 'channel-outlier', 'channel-digest'] },
   ];
   const labelOf = (k: Kind) => KINDS.find((x) => x.kind === k)?.label ?? k;
 

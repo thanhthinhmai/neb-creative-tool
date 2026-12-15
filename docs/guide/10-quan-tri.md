@@ -33,6 +33,12 @@ Menu của mỗi người: đặt lại mật khẩu, đổi vai trò, đăng xu
 
 **Notifications** → điền "Bot token" (tạo bằng @BotFather) và "Chat id" (lấy từ @userinfobot) → chọn sự kiện ở "Send when" (ví dụ tài khoản cần đăng nhập lại, video đã xuất) → **Save** → **Send test**. Mỗi loại thông báo gửi tối đa 1 lần/giờ.
 
+Nhóm **Channels** (xem [Channels](09-kenh.md), mục Thông báo Telegram):
+
+- **A video tagged to one of our channels is ready to post**: video gắn kênh đã xuất xong (mặc định bật). Mỗi video trên mỗi kênh chỉ báo một lần.
+- **A competitor has a new outlier**: lần quét kênh đối thủ thấy outlier mới (mặc định bật). Mỗi video chỉ báo một lần.
+- **Daily: today’s posts not yet posted**: mỗi sáng (khoảng 8 giờ) báo các video hẹn đăng hôm nay mà chưa đăng, theo từng kênh (mặc định tắt).
+
 ## Sao lưu
 
 Tab **Backup** có hai phần:

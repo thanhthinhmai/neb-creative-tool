@@ -6,7 +6,7 @@ import { socialInBrand } from '@/lib/api/guard';
 import { brandRun } from '@/lib/channels/store';
 import { errorResponse, idList, readBody, targetFields } from '@/lib/channels/input';
 import { projectVisible, runVisible, viewerOf } from '@/lib/channels/access';
-import { setVideoTargets, tagMany, targetsOf } from '@/lib/channels/targets';
+import { duplicatesFor, setVideoTargets, tagMany, targetsOf } from '@/lib/channels/targets';
 
 /**
  * Which of our channels a video is meant for (video_targets), with what posting
@@ -15,7 +15,8 @@ import { setVideoTargets, tagMany, targetsOf } from '@/lib/channels/targets';
  *   GET  ?runId= | ?projectId=          the video's tags
  *   PUT  { runId | projectId, targets: [{ channelId, caption?, hashtags?, plannedAt? }] }
  *        sets its tags to exactly these (a published tag not listed is kept: `kept`)
- *   POST { runIds: [], add: [channelIds], remove: [channelIds] }   tag / untag several videos
+ *   POST { runIds: [], add: [channelIds], remove: [channelIds], dryRun? }   tag / untag several videos
+ *        (dryRun: only the duplicate warnings — videos already on another of our channels of that platform)
  */
 
 type Of = { runId: string } | { projectId: string };
@@ -77,6 +78,8 @@ export async function POST(req: Request) {
   const viewer = viewerOf(user);
   const ok: string[] = [];
   for (const id of runIds) if ((await brandRun(brand.id, id)) && (await runVisible(viewer, id))) ok.push(id);
+  // Asked first: which would be on two of our channels of one platform (a warning, never a refusal). Nothing changes.
+  if (body.dryRun === true) return NextResponse.json({ ok: true, videos: ok.length, duplicates: await duplicatesFor(brand.id, ok, add) });
   const r = await tagMany(brand.id, ok, add, remove, user?.id ?? null);
   return NextResponse.json({ ok: true, videos: ok.length, ...r });
 }

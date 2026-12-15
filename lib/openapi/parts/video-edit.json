@@ -105,7 +105,7 @@
         ],
         "summary": "Get one edit: status, preview, shots and chat",
         "operationId": "EditVideo_get",
-        "description": "The edit's status and preview (the latest render of the current state, not an export version), its length now and the source's, whether speech was found, what Undo would undo, the latest export, the shots as last built (one per segment of its run: start, end, first frame, on-screen text) and the chat with the agent, oldest first.",
+        "description": "The edit's status and preview (the latest render of the current state, not an export version), its length now and the source's, whether speech was found, what Undo would undo, the latest export, the shots as last built (one per segment of its run: start, end, first frame, on-screen text) and the chat with the agent, oldest first. An edit of a library video follows that video's rule: a member (or a member API token) reaches it only when they made the edit, made the video, or the video is tagged to a channel they manage; any other answers 404. Uploads with no library video behind them, and the owner, are not limited.",
         "security": [
           {
             "session": []
@@ -163,7 +163,7 @@
         ],
         "summary": "Rename an edit",
         "operationId": "EditVideo_rename",
-        "description": "Body { name } (at most 120 characters).",
+        "description": "Body { name } (at most 120 characters). An edit of a library video follows that video's rule: a member (or a member API token) reaches it only when they made the edit, made the video, or the video is tagged to a channel they manage; any other answers 404. Uploads with no library video behind them, and the owner, are not limited.",
         "requestBody": {
           "required": true,
           "content": {
@@ -241,7 +241,7 @@
         ],
         "summary": "Delete an edit",
         "operationId": "EditVideo_delete",
-        "description": "Deletes the edit, its run (segments, exports) and its chat. The uploaded file and rendered files stay in storage. Refused while the video is still being analysed.",
+        "description": "Deletes the edit, its run (segments, exports) and its chat. The uploaded file and rendered files stay in storage. Refused while the video is still being analysed. An edit of a library video follows that video's rule: a member (or a member API token) reaches it only when they made the edit, made the video, or the video is tagged to a channel they manage; any other answers 404. Uploads with no library video behind them, and the owner, are not limited.",
         "security": [
           {
             "session": []
@@ -311,7 +311,7 @@
         ],
         "summary": "Send a message to the video editor agent and stream its reply",
         "operationId": "EditVideo_chat",
-        "description": "Stores the user message on the edit's chat and streams the reply as Server-Sent Events (\"data: <JSON>\\n\\n\"): \"turn\", \"backend\", then \"text\" and \"activity\" interleaved, then \"done\" or \"error\"; when the turn changed the edit, then \"building\" and \"preview\" { url } once the new preview is rendered. Up to 800 s.\n\nBackend as the AI Copywriter's: the Claude · plan through the Agent SDK when signed in, else the Anthropic API key (paid per turn). Tools (no shell, files or web): show_timeline, look_at_shots (frame strips of the shots as they now look), delete_shots, move_shot, trim_shot, split_shot, set_speed, hide_burned_text (zoom that pushes a band of burned-in text out of the frame), set_text, set_captions, set_sound, ai_edit_shot, undo_ai_edit, undo, export_video, send_to_telegram. All are local ffmpeg and free except ai_edit_shot: Kling O1 video edit on fal for 3–10 s of the shot's source, charged FAL_VIDEO_EDIT_USD (default 0.168) × price-sheet markup per second in brand credits, refunded when the vendor call fails; the agent is told to state the price and wait for a yes. Every change keeps the state before it (30 steps) for undo.\n\nStop: POST /api/flo/chat/stop with the edit's conversationId, or drop the request; words already streamed are stored with \"_(stopped)_\" appended, and changes already made are kept and shown.",
+        "description": "Stores the user message on the edit's chat and streams the reply as Server-Sent Events (\"data: <JSON>\\n\\n\"): \"turn\", \"backend\", then \"text\" and \"activity\" interleaved, then \"done\" or \"error\"; when the turn changed the edit, then \"building\" and \"preview\" { url } once the new preview is rendered. Up to 800 s.\n\nBackend as the AI Copywriter's: the Claude · plan through the Agent SDK when signed in, else the Anthropic API key (paid per turn). Tools (no shell, files or web): show_timeline, look_at_shots (frame strips of the shots as they now look), delete_shots, move_shot, trim_shot, split_shot, set_speed, hide_burned_text (zoom that pushes a band of burned-in text out of the frame), set_text, set_captions, set_sound, ai_edit_shot, undo_ai_edit, undo, export_video, send_to_telegram. All are local ffmpeg and free except ai_edit_shot: Kling O1 video edit on fal for 3–10 s of the shot's source, charged FAL_VIDEO_EDIT_USD (default 0.168) × price-sheet markup per second in brand credits, refunded when the vendor call fails; the agent is told to state the price and wait for a yes. Every change keeps the state before it (30 steps) for undo.\n\nStop: POST /api/flo/chat/stop with the edit's conversationId, or drop the request; words already streamed are stored with \"_(stopped)_\" appended, and changes already made are kept and shown. An edit of a library video follows that video's rule: a member (or a member API token) reaches it only when they made the edit, made the video, or the video is tagged to a channel they manage; any other answers 404. Uploads with no library video behind them, and the owner, are not limited.",
         "requestBody": {
           "required": true,
           "content": {
@@ -401,7 +401,7 @@
         ],
         "summary": "Undo, render, re-render the preview, or erase areas",
         "operationId": "EditVideo_action",
-        "description": "Body { action }: \"undo\" puts back the state before the last change and renders the preview again → { undone, url }; \"export\" rebuilds the run and renders the final MP4 as an export version → { url, durationS }; \"preview\" renders the preview again → { url }; \"still\" with { shot } (from 1) gives a 720-wide still of the source in that shot, to draw erase areas on → { url, t, shot }; \"erase\" with { areas } (boxes as fractions 0–1 of the frame, x/y = top-left, at most 6, each at most 60 % of the width and height; [] = stop erasing) erases them from every shot with LaMa on this machine, frame by frame, then renders the preview, in the background → 202 { started, estimateS } at once (slow: about 2 s per frame of the edit per area; GET shows `erasing` progress, `previewBuilding` until the new preview is up and `previewError` if it failed). Local ffmpeg and model, free. Up to 800 s.",
+        "description": "Body { action }: \"undo\" puts back the state before the last change and renders the preview again → { undone, url }; \"export\" rebuilds the run and renders the final MP4 as an export version → { url, durationS }; \"preview\" renders the preview again → { url }; \"still\" with { shot } (from 1) gives a 720-wide still of the source in that shot, to draw erase areas on → { url, t, shot }; \"erase\" with { areas } (boxes as fractions 0–1 of the frame, x/y = top-left, at most 6, each at most 60 % of the width and height; [] = stop erasing) erases them from every shot with LaMa on this machine, frame by frame, then renders the preview, in the background → 202 { started, estimateS } at once (slow: about 2 s per frame of the edit per area; GET shows `erasing` progress, `previewBuilding` until the new preview is up and `previewError` if it failed). Local ffmpeg and model, free. Up to 800 s. An edit of a library video follows that video's rule: a member (or a member API token) reaches it only when they made the edit, made the video, or the video is tagged to a channel they manage; any other answers 404. Uploads with no library video behind them, and the owner, are not limited.",
         "requestBody": {
           "required": true,
           "content": {

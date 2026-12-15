@@ -61,6 +61,37 @@ export async function projectVisible(viewer: Viewer, projectId: string): Promise
   return rows.length > 0;
 }
 
+/**
+ * Can this viewer open this Social project (its /social page, its API)? Its
+ * own rule (theirs, or tagged on the project), or — once it is a run — the run's
+ * (tags added on the run later sit on the run only).
+ */
+export async function socialVisible(viewer: Viewer, p: { id: string; runId: string | null }): Promise<boolean> {
+  if (seesAll(viewer)) return true;
+  if (await projectVisible(viewer, p.id)) return true;
+  return p.runId ? runVisible(viewer, p.runId) : false;
+}
+
+/** The ids among these runs that this viewer may see (all of them for the owner). */
+export async function visibleRunIds(viewer: Viewer, ids: string[]): Promise<string[]> {
+  const list = [...new Set(ids.filter((x) => /^[0-9a-f-]{36}$/i.test(x)))];
+  if (seesAll(viewer) || !list.length) return list;
+  const res = await db.execute(sql`select r.id from runs r where r.id in (${sql.join(list.map((x) => sql`${x}`), sql`, `)}) and ${visibleRunSql(viewer)}`);
+  const rows = ((res as unknown as { rows?: { id: string }[] }).rows ?? (res as unknown as { id: string }[])).map((r) => String(r.id));
+  return list.filter((x) => rows.includes(x));
+}
+
+/**
+ * Can this viewer open an Edit video project? One made from a library video
+ * follows that video's rule (or is theirs); an upload with no video behind it
+ * stays as it was (everyone signed in).
+ */
+export async function editVisible(viewer: Viewer, e: { runId: string | null; createdBy: string | null }): Promise<boolean> {
+  if (seesAll(viewer) || !e.runId) return true;
+  if (e.createdBy && e.createdBy === viewer!.id) return true;
+  return runVisible(viewer, e.runId);
+}
+
 /** A channel of the brand that this viewer may see, or null (as if it were not there). */
 export async function visibleChannel(brandId: string, id: string, viewer: Viewer) {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return null;

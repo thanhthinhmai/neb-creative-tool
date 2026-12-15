@@ -2,7 +2,7 @@
   "tags": [
     {
       "name": "Channels",
-      "description": "The brand's social channels (/channels): our own and competitors' on TikTok, YouTube (Shorts and videos), Instagram and Facebook, and the videos on them with their views, likes and comments over time (one stats row per video per day). Channels are read with yt-dlp, never signed in: TikTok and YouTube list their latest 40 videos; Instagram and Facebook show a profile's videos only to a signed-in account, so their scans fail with a message and videos are added by link (numbers read when the site allows it, else typed in). Each video gets score = views ÷ the median views of the channel's latest 40 videos; 3× or more is an outlier. A schedule in the app server scans up to 3 channels not scanned for 24 h every 30 minutes (env CHANNEL_SCAN=off turns it off). Nothing is ever posted to a platform. Our channels have managers (app users, set by the owner): a member sees on /channels the channels of ours they manage and every competitor, and in the library only the videos they made or that are tagged to a channel they manage. Videos are tagged with the channels they are meant for (video_targets: one row per video and channel, with caption, hashtags, planned time and status planned / published / skipped): at creation (POST /api/social, templates use, batches, imports: channelIds) or later (/api/video-targets). Linking a channel video to an app video (Mark as published, Mark as posted, Link to app video) makes that tag published; unlinking or removing the post puts it back to planned."
+      "description": "The brand's social channels (/channels): our own and competitors' on TikTok, YouTube (Shorts and videos), Instagram and Facebook, and the videos on them with their views, likes and comments over time (one stats row per video per day). Channels are read with yt-dlp, never signed in: TikTok and YouTube list their latest 40 videos; Instagram and Facebook show a profile's videos only to a signed-in account, so their scans fail with a message and videos are added by link (numbers read when the site allows it, else typed in). Each video gets score = views ÷ the median views of the channel's latest 40 videos; 3× or more is an outlier. A schedule in the app server scans up to 3 channels not scanned for 24 h every 30 minutes (env CHANNEL_SCAN=off turns it off). Nothing is ever posted to a platform. Our channels have managers (app users, set by the owner): a member sees on /channels the channels of ours they manage and every competitor, and in the library only the videos they made or that are tagged to a channel they manage. Videos are tagged with the channels they are meant for (video_targets: one row per video and channel, with caption, hashtags, planned time and status planned / published / skipped): at creation (POST /api/social, templates use, batches, imports: channelIds) or later (/api/video-targets). Linking a channel video to an app video (Mark as published, Mark as posted, Link to app video) makes that tag published; unlinking or removing the post puts it back to planned. Part B: /channels/calendar plans the tags by time (GET /api/video-targets/calendar); a scan of one of our channels suggests which app video each new post is (post_suggestions: Confirm links it, Not this is remembered — POST /api/post-suggestions/{id}); /channels/report sums views gained per week from the daily stats rows (GET /api/channels/report); tagging a video for, or marking it posted on, a second channel of the same platform warns (never refuses). Telegram/webhook notices (Settings › Notifications, group Channels): a tagged video ready to post, a competitor's new outlier, an optional daily digest; each sent once. A member can open by direct link (pages and API) only the videos they made or that are tagged to a channel they manage."
     }
   ],
   "paths": {
@@ -329,7 +329,7 @@
     "/api/channels/{id}/scan": {
       "post": {
         "summary": "Scan a channel now",
-        "description": "Reads the channel's latest 40 videos (YouTube: the Shorts and Videos tabs merged, newest first; Shorts are read one by one for their numbers, so this takes up to a minute or two) and stores them: a video already listed keeps its app video link, its source and any number the site did not give this time. Today's stats row of each video is written (updated if there is one), scores and outliers are worked out again, and the channel's median, followers (when given) and last scan are set. A scan already running for the channel is waited for, not started twice. Anyone signed in may scan. Same visibility as GET /api/channels.",
+        "description": "Reads the channel's latest 40 videos (YouTube: the Shorts and Videos tabs merged, newest first; Shorts are read one by one for their numbers, so this takes up to a minute or two) and stores them: a video already listed keeps its app video link, its source and any number the site did not give this time. Today's stats row of each video is written (updated if there is one), scores and outliers are worked out again, and the channel's median, followers (when given) and last scan are set. A scan already running for the channel is waited for, not started twice. Anyone signed in may scan. Same visibility as GET /api/channels. After the scan, a channel of ours matches its recent posts not linked to an app video against the videos tagged to it and still to post (planned time within ±3 days of the post, length near the export, words in common): suggestions are shown on the channel page. A competitor's new outliers are sent as notices (not on its first scan).",
         "operationId": "Channels_scan",
         "tags": [
           "Channels"
@@ -1222,7 +1222,7 @@
       },
       "post": {
         "summary": "Tag or untag several videos",
-        "description": "Adds the videos to channels (add) and takes them off others (remove): the library's Tag channels. A published tag is never removed (counted in kept). Videos not of the brand, or not visible to a member, are skipped. At most 200 videos.",
+        "description": "Adds the videos to channels (add) and takes them off others (remove): the library's Tag channels. A published tag is never removed (counted in kept). Videos not of the brand, or not visible to a member, are skipped. At most 200 videos. With dryRun: true nothing changes: the answer lists `duplicates`, the videos that would then be on two of our channels of one platform (already tagged or posted on another), with the warning to show; the library asks this first and shows the warnings before applying.",
         "operationId": "VideoTargets_tagMany",
         "tags": [
           "Channels"
@@ -1259,6 +1259,11 @@
                       "format": "uuid"
                     },
                     "description": "Our channels to untag them from."
+                  },
+                  "dryRun": {
+                    "type": "boolean",
+                    "description": "Only answer the duplicate warnings; change nothing.",
+                    "example": false
                   }
                 }
               }
@@ -1267,11 +1272,18 @@
         },
         "responses": {
           "200": {
-            "description": "Done.",
+            "description": "Done (or, with dryRun, the warnings).",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/VideoTargetsTagResponseDto"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/VideoTargetsTagResponseDto"
+                    },
+                    {
+                      "$ref": "#/components/schemas/VideoTargetsDryRunResponseDto"
+                    }
+                  ]
                 }
               }
             }
@@ -1471,6 +1483,270 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/video-targets/calendar": {
+      "get": {
+        "summary": "The posting calendar",
+        "description": "Our channels' tags planned in [from, to) — any status, so posted and skipped ones show where they were planned — and, under `unscheduled`, the ones still to post with no time. `channels` lists the channels this person may see (the owner: all of ours; a member: the ones they manage), each with `colour`: its place among all our channels (the calendar's colour). At most 62 days at once.",
+        "operationId": "VideoTargets_calendar",
+        "tags": [
+          "Channels"
+        ],
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "description": "Start (ISO date-time).",
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "example": "2026-12-14T00:00:00+07:00"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "description": "End, not included (ISO date-time).",
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "example": "2026-12-21T00:00:00+07:00"
+            }
+          },
+          {
+            "name": "channelId",
+            "in": "query",
+            "required": false,
+            "description": "Only this channel.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "mine",
+            "in": "query",
+            "required": false,
+            "description": "1: only the channels this person manages.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The calendar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "from/to missing, backwards, or more than 62 days apart.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/post-suggestions/{id}": {
+      "post": {
+        "summary": "Confirm or dismiss a suggested app video for a post",
+        "description": "A scan of one of our channels suggests which app video a new post is (a video tagged to the channel and still to post there). confirm links the post to it exactly as Link to app video does (PATCH /api/channel-videos/{id} runId): its tag on the channel becomes published, and the guesses this settles are dropped. dismiss (Not this) remembers the pair: never suggested again. The channel must be one this person sees and the video one they may see.",
+        "operationId": "PostSuggestions_act",
+        "tags": [
+          "Channels"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "post_suggestions.id",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "post_suggestions.id",
+              "example": "7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "confirm",
+                      "dismiss"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ok"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "postId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "channel_videos.id (confirm)",
+                      "example": "7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
+                    },
+                    "runId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "runs.id (confirm)",
+                      "example": "7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "action is not confirm or dismiss.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such suggestion (or it is settled already) that this person may see.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The post is already linked to an app video.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/channels/report": {
+      "get": {
+        "summary": "Performance report of our channels",
+        "description": "Over the last 7, 30 or 90 days: views gained per channel per week (from the daily stats rows), posts and their median views, the top posts, and the posts linked to app videos by ad kind, template and product. A member gets the channels of ours they manage.",
+        "operationId": "Channels_report",
+        "tags": [
+          "Channels"
+        ],
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "description": "7, 30 or 90 (default 30).",
+            "schema": {
+              "type": "integer",
+              "enum": [
+                7,
+                30,
+                90
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The report.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelReportResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No brand yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
                 }
               }
             }
@@ -1749,6 +2025,11 @@
           "type": "integer",
           "nullable": true,
           "example": 15400
+        },
+        "suggestions": {
+          "type": "integer",
+          "description": "Ours only: posts that now have a suggested app video to confirm (after this scan matched the new posts).",
+          "example": 1
         }
       }
     },
@@ -2632,7 +2913,8 @@
         "hashtags",
         "plannedAt",
         "run",
-        "project"
+        "project",
+        "alsoOn"
       ],
       "properties": {
         "id": {
@@ -2717,6 +2999,30 @@
               "type": "string"
             }
           }
+        },
+        "alsoOn": {
+          "type": "array",
+          "description": "Our other channels on the same platform this video is tagged to (to post) or posted on: the list shows \"also on @x\".",
+          "items": {
+            "type": "object",
+            "required": [
+              "label",
+              "status"
+            ],
+            "properties": {
+              "label": {
+                "type": "string",
+                "example": "@brand.vn"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "planned",
+                  "published"
+                ]
+              }
+            }
+          }
         }
       }
     },
@@ -2731,6 +3037,501 @@
           "items": {
             "$ref": "#/components/schemas/ToPostItemDto"
           }
+        }
+      }
+    },
+    "VideoTargetsDryRunResponseDto": {
+      "type": "object",
+      "required": [
+        "ok",
+        "videos",
+        "duplicates"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "example": true
+        },
+        "videos": {
+          "type": "integer",
+          "description": "Videos of the brand this person may see, among runIds.",
+          "example": 3
+        },
+        "duplicates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "runId",
+              "text"
+            ],
+            "properties": {
+              "runId": {
+                "type": "string",
+                "format": "uuid",
+                "description": "runs.id",
+                "example": "7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
+              },
+              "text": {
+                "type": "string",
+                "example": "This video is already on TikTok @brand — post it again on @brand.vn?"
+              }
+            }
+          }
+        }
+      }
+    },
+    "CalendarItemDto": {
+      "type": "object",
+      "required": [
+        "id",
+        "channelId",
+        "status",
+        "plannedAt",
+        "caption",
+        "hashtags",
+        "run",
+        "project",
+        "post"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "video_targets.id",
+          "example": "7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
+        },
+        "channelId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "channels.id",
+          "example": "7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "planned",
+            "published",
+            "skipped"
+          ]
+        },
+        "plannedAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true
+        },
+        "caption": {
+          "type": "string",
+          "nullable": true
+        },
+        "hashtags": {
+          "type": "string",
+          "nullable": true,
+          "example": "#summer #linen"
+        },
+        "run": {
+          "type": "object",
+          "nullable": true,
+          "required": [
+            "id",
+            "name",
+            "status",
+            "frame"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid",
+              "description": "runs.id",
+              "example": "7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
+            },
+            "name": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "description": "The run status (ready = made)."
+            },
+            "frame": {
+              "type": "string",
+              "nullable": true,
+              "description": "Its first frame."
+            }
+          }
+        },
+        "project": {
+          "type": "object",
+          "nullable": true,
+          "required": [
+            "id",
+            "name"
+          ],
+          "description": "A project not made into a video yet.",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid",
+              "description": "social_projects.id",
+              "example": "7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
+            },
+            "name": {
+              "type": "string"
+            }
+          }
+        },
+        "post": {
+          "type": "object",
+          "nullable": true,
+          "required": [
+            "url",
+            "views"
+          ],
+          "description": "The linked post, once published.",
+          "properties": {
+            "url": {
+              "type": "string"
+            },
+            "views": {
+              "type": "integer",
+              "nullable": true
+            }
+          }
+        }
+      }
+    },
+    "CalendarChannelDto": {
+      "type": "object",
+      "required": [
+        "id",
+        "platform",
+        "handle",
+        "name",
+        "managed",
+        "colour"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "channels.id",
+          "example": "7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
+        },
+        "platform": {
+          "type": "string",
+          "enum": [
+            "tiktok",
+            "youtube",
+            "instagram",
+            "facebook"
+          ]
+        },
+        "handle": {
+          "type": "string",
+          "example": "@brand"
+        },
+        "name": {
+          "type": "string",
+          "nullable": true
+        },
+        "managed": {
+          "type": "boolean",
+          "description": "This person manages it."
+        },
+        "colour": {
+          "type": "integer",
+          "description": "Its place among all our channels, oldest first: the calendar colour slot.",
+          "example": 0
+        }
+      }
+    },
+    "CalendarResponseDto": {
+      "type": "object",
+      "required": [
+        "channels",
+        "items",
+        "unscheduled"
+      ],
+      "properties": {
+        "channels": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/CalendarChannelDto"
+          }
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/CalendarItemDto"
+          }
+        },
+        "unscheduled": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/CalendarItemDto"
+          }
+        }
+      }
+    },
+    "ChannelReportGroupDto": {
+      "type": "object",
+      "required": [
+        "key",
+        "posts",
+        "totalViews",
+        "medianViews"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "example": "UGC"
+        },
+        "posts": {
+          "type": "integer"
+        },
+        "totalViews": {
+          "type": "integer"
+        },
+        "medianViews": {
+          "type": "integer",
+          "nullable": true
+        }
+      }
+    },
+    "ChannelReportChannelDto": {
+      "type": "object",
+      "required": [
+        "id",
+        "platform",
+        "handle",
+        "name",
+        "colour",
+        "weeks",
+        "gained",
+        "posts",
+        "medianViews"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "channels.id",
+          "example": "7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
+        },
+        "platform": {
+          "type": "string",
+          "enum": [
+            "tiktok",
+            "youtube",
+            "instagram",
+            "facebook"
+          ]
+        },
+        "handle": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "nullable": true
+        },
+        "colour": {
+          "type": "integer"
+        },
+        "weeks": {
+          "type": "array",
+          "description": "Views gained by week (Monday), oldest first: the rise between consecutive daily stats rows, counted in the week of the later row; a video that came out in the range counts its first row in full.",
+          "items": {
+            "type": "object",
+            "required": [
+              "week",
+              "views"
+            ],
+            "properties": {
+              "week": {
+                "type": "string",
+                "example": "2026-12-14"
+              },
+              "views": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        "gained": {
+          "type": "integer",
+          "description": "Views gained over the range."
+        },
+        "posts": {
+          "type": "integer",
+          "description": "Posts that came out in the range."
+        },
+        "medianViews": {
+          "type": "integer",
+          "nullable": true,
+          "description": "Their median views now."
+        }
+      }
+    },
+    "ChannelReportTopPostDto": {
+      "type": "object",
+      "required": [
+        "id",
+        "url",
+        "title",
+        "publishedAt",
+        "views",
+        "score",
+        "channel",
+        "run"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "channel_videos.id",
+          "example": "7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
+        },
+        "url": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "publishedAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true
+        },
+        "views": {
+          "type": "integer",
+          "nullable": true
+        },
+        "score": {
+          "type": "number",
+          "nullable": true
+        },
+        "channel": {
+          "type": "object",
+          "required": [
+            "id",
+            "platform",
+            "handle",
+            "name"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid",
+              "description": "channels.id",
+              "example": "7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
+            },
+            "platform": {
+              "type": "string"
+            },
+            "handle": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string",
+              "nullable": true
+            }
+          }
+        },
+        "run": {
+          "type": "object",
+          "nullable": true,
+          "required": [
+            "id",
+            "name"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid",
+              "description": "runs.id",
+              "example": "7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
+            },
+            "name": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "ChannelReportResponseDto": {
+      "type": "object",
+      "required": [
+        "days",
+        "from",
+        "to",
+        "weeks",
+        "channels",
+        "top",
+        "linked",
+        "byKind",
+        "byTemplate",
+        "byProduct"
+      ],
+      "properties": {
+        "days": {
+          "type": "integer",
+          "enum": [
+            7,
+            30,
+            90
+          ]
+        },
+        "from": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "to": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "weeks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The Mondays of the weeks the range touches."
+        },
+        "channels": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ChannelReportChannelDto"
+          }
+        },
+        "top": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ChannelReportTopPostDto"
+          },
+          "description": "The 10 most viewed posts that came out in the range."
+        },
+        "linked": {
+          "type": "integer",
+          "description": "Posts of the range linked to an app video."
+        },
+        "byKind": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ChannelReportGroupDto"
+          },
+          "description": "Linked posts by ad kind: Social, UGC, VSL, VSL (script), Edit video."
+        },
+        "byTemplate": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ChannelReportGroupDto"
+          },
+          "description": "By the template the video was made from (\"No template\")."
+        },
+        "byProduct": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ChannelReportGroupDto"
+          },
+          "description": "By the product named when it was made (\"No product named\")."
         }
       }
     }

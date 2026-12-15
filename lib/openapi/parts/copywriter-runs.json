@@ -792,7 +792,7 @@
         ],
         "summary": "Get a run with its shots, prices and costs",
         "operationId": "Runs_get",
-        "description": "First sweeps stranded work (at most every 30 s across requests): a run left \"running\" by a dead worker past the grace period is marked failed with the message \"The worker stopped while this video was being made (closed or crashed). Press Retry to continue — what was already made is kept.\", and its spend settled; stranded jobs are marked failed. Then returns the run, its segments by index, the current price sheet, the cost so far per shot (regenerate_segment jobs and redraws; {} when it cannot be computed), and where the run belongs in the UI. Only a run of the current brand is answered; any other id is 404.",
+        "description": "First sweeps stranded work (at most every 30 s across requests): a run left \"running\" by a dead worker past the grace period is marked failed with the message \"The worker stopped while this video was being made (closed or crashed). Press Retry to continue — what was already made is kept.\", and its spend settled; stranded jobs are marked failed. Then returns the run, its segments by index, the current price sheet, the cost so far per shot (regenerate_segment jobs and redraws; {} when it cannot be computed), and where the run belongs in the UI. Only a run of the current brand is answered; any other id is 404. A member (or a member API token) reaches only the videos they made or that are tagged to a channel they manage; any other answers 404 as if it were not there. The owner and the owner's tokens reach every video.",
         "parameters": [
           {
             "name": "id",
@@ -850,7 +850,7 @@
         ],
         "summary": "Stop a run",
         "operationId": "Runs_stop",
-        "description": "Does not delete anything; stops a run that is still in progress. A run waiting at the review (awaiting_frame_review or awaiting_prompt_review) has no worker, so it is closed here: shots left working go back to needs_review, the status becomes \"cancelled\" with finishedAt set, and what the vendors already billed is settled. Any other unfinished run is set to \"cancelled\" directly (conditional on it not having finished meanwhile); cancellation is cooperative — the worker notices between stages. A finished run (ready, failed or cancelled) is not touched: 409. An unknown id or a run of another brand is 404.",
+        "description": "Does not delete anything; stops a run that is still in progress. A run waiting at the review (awaiting_frame_review or awaiting_prompt_review) has no worker, so it is closed here: shots left working go back to needs_review, the status becomes \"cancelled\" with finishedAt set, and what the vendors already billed is settled. Any other unfinished run is set to \"cancelled\" directly (conditional on it not having finished meanwhile); cancellation is cooperative — the worker notices between stages. A finished run (ready, failed or cancelled) is not touched: 409. An unknown id or a run of another brand is 404. A member (or a member API token) reaches only the videos they made or that are tagged to a channel they manage; any other answers 404 as if it were not there. The owner and the owner's tokens reach every video.",
         "parameters": [
           {
             "name": "id",
@@ -918,7 +918,7 @@
         ],
         "summary": "Switch the run's video model",
         "operationId": "Runs_setVideoModel",
-        "description": "Stores another video model on the run. Clips made from now on (the videos after the frame review, a Regenerate, an auto-fix) use it; clips already made are kept. The model must be one /api/video-models offers and be ready, and a real video model needs the run to draw real frames. Not allowed on a failed or cancelled run (retry it first).",
+        "description": "Stores another video model on the run. Clips made from now on (the videos after the frame review, a Regenerate, an auto-fix) use it; clips already made are kept. The model must be one /api/video-models offers and be ready, and a real video model needs the run to draw real frames. Not allowed on a failed or cancelled run (retry it first). A member (or a member API token) reaches only the videos they made or that are tagged to a channel they manage; any other answers 404 as if it were not there. The owner and the owner's tokens reach every video.",
         "parameters": [
           {
             "name": "id",
@@ -1008,7 +1008,7 @@
         ],
         "summary": "Approve the frame review and let the worker go on",
         "operationId": "Runs_approve",
-        "description": "For a run in awaiting_frame_review the status becomes \"approved\": the worker resumes it and makes the clips, which is the expensive, paid part (video vendor per generated second). For a legacy awaiting_prompt_review run the status becomes \"approved_plan\": the worker draws the frames (paid image calls) and stops at the frame review again. The update is conditional on the status, so a double click cannot queue it twice.",
+        "description": "For a run in awaiting_frame_review the status becomes \"approved\": the worker resumes it and makes the clips, which is the expensive, paid part (video vendor per generated second). For a legacy awaiting_prompt_review run the status becomes \"approved_plan\": the worker draws the frames (paid image calls) and stops at the frame review again. The update is conditional on the status, so a double click cannot queue it twice. A member (or a member API token) reaches only the videos they made or that are tagged to a channel they manage; any other answers 404 as if it were not there. The owner and the owner's tokens reach every video.",
         "parameters": [
           {
             "name": "id",
@@ -1078,7 +1078,7 @@
         ],
         "summary": "Retry a failed or stopped video",
         "operationId": "Runs_retry",
-        "description": "Hands a failed or cancelled run back to the worker, keeping every frame and clip already made. Shots left frame_working or video_working go back to needs_review; error and finishedAt are cleared. When every shot has a frame and the run was already past the frame review (its videos stage started or a clip exists), the status becomes \"approved\" and only the missing clips are made (paid video generation). Otherwise it becomes \"approved_plan\": only the missing frames are drawn (paid image calls) and the run stops at the frame review again. A clip whose vendor job had started when the run died is made again.",
+        "description": "Hands a failed or cancelled run back to the worker, keeping every frame and clip already made. Shots left frame_working or video_working go back to needs_review; error and finishedAt are cleared. When every shot has a frame and the run was already past the frame review (its videos stage started or a clip exists), the status becomes \"approved\" and only the missing clips are made (paid video generation). Otherwise it becomes \"approved_plan\": only the missing frames are drawn (paid image calls) and the run stops at the frame review again. A clip whose vendor job had started when the run died is made again. A member (or a member API token) reaches only the videos they made or that are tagged to a channel they manage; any other answers 404 as if it were not there. The owner and the owner's tokens reach every video.",
         "parameters": [
           {
             "name": "id",
@@ -1148,7 +1148,7 @@
         ],
         "summary": "List a video's exports and formats",
         "operationId": "Runs_listExports",
-        "description": "Returns every kept export (export_versions) newest first with which one is current (projects.exportUrl), each export format (9:16, 4:5, 1:1, 16:9) with how the clips would fit it and its newest export, the latest render_export job when it is queued or running, and its error when it failed.",
+        "description": "Returns every kept export (export_versions) newest first with which one is current (projects.exportUrl), each export format (9:16, 4:5, 1:1, 16:9) with how the clips would fit it and its newest export, the latest render_export job when it is queued or running, and its error when it failed. A member (or a member API token) reaches only the videos they made or that are tagged to a channel they manage; any other answers 404 as if it were not there. The owner and the owner's tokens reach every video.",
         "parameters": [
           {
             "name": "id",
@@ -1206,7 +1206,7 @@
         ],
         "summary": "Render other formats of a video",
         "operationId": "Runs_renderExports",
-        "description": "Queues one render_export job for the worker that renders the requested formats from the same clips (local ffmpeg: crop to fill, or a blurred fill when the format is much wider). Free: no vendor is called and nothing is charged (chargedCredits 0). With own: true the video's own format is exported again first; otherwise only the other formats are rendered and the current export is left as it is. Ratios that are not export formats or equal the video's own format are dropped.",
+        "description": "Queues one render_export job for the worker that renders the requested formats from the same clips (local ffmpeg: crop to fill, or a blurred fill when the format is much wider). Free: no vendor is called and nothing is charged (chargedCredits 0). With own: true the video's own format is exported again first; otherwise only the other formats are rendered and the current export is left as it is. Ratios that are not export formats or equal the video's own format are dropped. A member (or a member API token) reaches only the videos they made or that are tagged to a channel they manage; any other answers 404 as if it were not there. The owner and the owner's tokens reach every video.",
         "parameters": [
           {
             "name": "id",
@@ -1284,7 +1284,7 @@
         ],
         "summary": "Make an earlier export the current one",
         "operationId": "Runs_restoreExport",
-        "description": "Points the project's current export (what the editor, library, download and review link show) at an earlier export in the video's own format: exportUrl, exportSpeed and exportedAt are copied from that version, so an edit made after it still shows the file as out of date. Nothing is rendered.",
+        "description": "Points the project's current export (what the editor, library, download and review link show) at an earlier export in the video's own format: exportUrl, exportSpeed and exportedAt are copied from that version, so an edit made after it still shows the file as out of date. Nothing is rendered. A member (or a member API token) reaches only the videos they made or that are tagged to a channel they manage; any other answers 404 as if it were not there. The owner and the owner's tokens reach every video.",
         "parameters": [
           {
             "name": "id",
@@ -1364,7 +1364,7 @@
         ],
         "summary": "Download one kept export",
         "operationId": "Runs_downloadExport",
-        "description": "Streams the MP4 file of one export version, read from local storage, as an attachment named after the video and, for another format, the format: \"Name · 4x5.mp4\". Sent with cache-control: no-store.",
+        "description": "Streams the MP4 file of one export version, read from local storage, as an attachment named after the video and, for another format, the format: \"Name · 4x5.mp4\". Sent with cache-control: no-store. A member (or a member API token) reaches only the videos they made or that are tagged to a channel they manage; any other answers 404 as if it were not there. The owner and the owner's tokens reach every video.",
         "parameters": [
           {
             "name": "id",
@@ -1455,7 +1455,7 @@
         ],
         "summary": "Get what the QC checks are told about a Social run",
         "operationId": "Runs_getQcNotes",
-        "description": "Reads the Social project of the run (social_projects.runId) and its template: the product facts kept on the clone, the template-wide notes and the per-shot notes kept on the template. These are passed to the automatic frame and clip checks. For a run of the current brand with no Social project returns { social: false }; an unknown id or a run of another brand is 404.",
+        "description": "Reads the Social project of the run (social_projects.runId) and its template: the product facts kept on the clone, the template-wide notes and the per-shot notes kept on the template. These are passed to the automatic frame and clip checks. For a run of the current brand with no Social project returns { social: false }; an unknown id or a run of another brand is 404. A member (or a member API token) reaches only the videos they made or that are tagged to a channel they manage; any other answers 404 as if it were not there. The owner and the owner's tokens reach every video.",
         "parameters": [
           {
             "name": "id",
@@ -1513,7 +1513,7 @@
         ],
         "summary": "Edit the QC notes of a Social run",
         "operationId": "Runs_updateQcNotes",
-        "description": "Free; nothing is redrawn or checked again. productFacts is written on the clone (social_projects). templateNotes and shot notes are written on the template (social_templates), so every later clone of the template gets them. Fields that are not strings are ignored. The whole body is checked before anything is written, so a rejected request saves nothing. A body with none of productFacts, templateNotes or shot.notes as a string is 400 \"Nothing to change.\".",
+        "description": "Free; nothing is redrawn or checked again. productFacts is written on the clone (social_projects). templateNotes and shot notes are written on the template (social_templates), so every later clone of the template gets them. Fields that are not strings are ignored. The whole body is checked before anything is written, so a rejected request saves nothing. A body with none of productFacts, templateNotes or shot.notes as a string is 400 \"Nothing to change.\". A member (or a member API token) reaches only the videos they made or that are tagged to a channel they manage; any other answers 404 as if it were not there. The owner and the owner's tokens reach every video.",
         "parameters": [
           {
             "name": "id",
@@ -1603,7 +1603,7 @@
         ],
         "summary": "Transcribe the run's sound again",
         "operationId": "Runs_transcribe",
-        "description": "Sends the run's sound (audioUrl; a video file is sent as its audio track only) to ElevenLabs Scribe speech-to-text — a paid call of a few cents on the ELEVENLABS_API_KEY, needs its speech_to_text permission — and stores the text and word timings in runs.soundTranscript. Does not change captions (runs.words).",
+        "description": "Sends the run's sound (audioUrl; a video file is sent as its audio track only) to ElevenLabs Scribe speech-to-text — a paid call of a few cents on the ELEVENLABS_API_KEY, needs its speech_to_text permission — and stores the text and word timings in runs.soundTranscript. Does not change captions (runs.words). A member (or a member API token) reaches only the videos they made or that are tagged to a channel they manage; any other answers 404 as if it were not there. The owner and the owner's tokens reach every video.",
         "parameters": [
           {
             "name": "id",
@@ -1683,7 +1683,7 @@
         ],
         "summary": "Get the A/B hook test of a video",
         "operationId": "Runs_getVariants",
-        "description": "Returns the runs of the test the run belongs to (runs sharing its variantGroup; A is the original), the current opening (first shot's on-screen text, first spoken line, first shot description), what a variant with a redrawn first shot would cost, and the most variants per request (5).",
+        "description": "Returns the runs of the test the run belongs to (runs sharing its variantGroup; A is the original), the current opening (first shot's on-screen text, first spoken line, first shot description), what a variant with a redrawn first shot would cost, and the most variants per request (5). A member (or a member API token) reaches only the videos they made or that are tagged to a channel they manage; any other answers 404 as if it were not there. The owner and the owner's tokens reach every video.",
         "parameters": [
           {
             "name": "id",
@@ -1741,7 +1741,7 @@
         ],
         "summary": "Suggest openings or make hook variants",
         "operationId": "Runs_variants",
-        "description": "action \"suggest\": one structured Claude call (Claude · plan via the Agent SDK when that backend is used, else the Anthropic API — a paid call) that writes n alternative openings, each a different angle, from the product, its facts, the brief and the script. Nothing is generated or stored. In mock mode returns placeholder ideas.\n\naction \"create\": only for a Social video (voiceId \"social\") whose status is ready or awaiting_frame_review. The original becomes \"A\" of the test; each variant is a new run labelled B, C… that copies the run, its characters, segments, editor project and Social project, reusing every frame and clip (nothing paid twice). Per variant: a new overlay replaces the first shot's on-screen text; a new line is read again by the ElevenLabs voice (paid TTS for that line; the others come from the voice cache) and the run's sound is replaced; redrawFirstShot clears the first shot and sets the run to \"approved_plan\", so the worker draws that frame (paid image call) and stops at the frame review — its clip is made only after approval. A variant with no redraw made from a ready video is queued for a free local export. The creator is recorded as the signed-in user.",
+        "description": "action \"suggest\": one structured Claude call (Claude · plan via the Agent SDK when that backend is used, else the Anthropic API — a paid call) that writes n alternative openings, each a different angle, from the product, its facts, the brief and the script. Nothing is generated or stored. In mock mode returns placeholder ideas.\n\naction \"create\": only for a Social video (voiceId \"social\") whose status is ready or awaiting_frame_review. The original becomes \"A\" of the test; each variant is a new run labelled B, C… that copies the run, its characters, segments, editor project and Social project, reusing every frame and clip (nothing paid twice). Per variant: a new overlay replaces the first shot's on-screen text; a new line is read again by the ElevenLabs voice (paid TTS for that line; the others come from the voice cache) and the run's sound is replaced; redrawFirstShot clears the first shot and sets the run to \"approved_plan\", so the worker draws that frame (paid image call) and stops at the frame review — its clip is made only after approval. A variant with no redraw made from a ready video is queued for a free local export. The creator is recorded as the signed-in user. A member (or a member API token) reaches only the videos they made or that are tagged to a channel they manage; any other answers 404 as if it were not there. The owner and the owner's tokens reach every video.",
         "parameters": [
           {
             "name": "id",
@@ -1831,7 +1831,7 @@
         ],
         "summary": "Edit a voiced clone's lines and re-read them",
         "operationId": "Runs_updateVoice",
-        "description": "Applies the edited lines (by index into runs.voiceLines) and optionally another voice, then reads the lines with the ElevenLabs voice and places each on its reference mark as one soundtrack of the run's length. Only changed lines cost a TTS call; unchanged takes come from the voice cache (a new voice reads every line again). Writes audioUrl, voiceLines, voiceLinesVoiceId, script (the lines joined) and, when the run had captions, words. Then transcribes the new sound (ElevenLabs speech-to-text, a few cents); a transcription failure is reported in transcriptError, not as an error. The video must be exported again to carry the new sound.",
+        "description": "Applies the edited lines (by index into runs.voiceLines) and optionally another voice, then reads the lines with the ElevenLabs voice and places each on its reference mark as one soundtrack of the run's length. Only changed lines cost a TTS call; unchanged takes come from the voice cache (a new voice reads every line again). Writes audioUrl, voiceLines, voiceLinesVoiceId, script (the lines joined) and, when the run had captions, words. Then transcribes the new sound (ElevenLabs speech-to-text, a few cents); a transcription failure is reported in transcriptError, not as an error. The video must be exported again to carry the new sound. A member (or a member API token) reaches only the videos they made or that are tagged to a channel they manage; any other answers 404 as if it were not there. The owner and the owner's tokens reach every video.",
         "parameters": [
           {
             "name": "id",
@@ -1921,7 +1921,7 @@
         ],
         "summary": "Download the run's frames as a ZIP",
         "operationId": "Runs_downloadFrames",
-        "description": "Every shot's start frame and end frame (when it has one) in one ZIP, named \"01-start.png\", \"01-end.png\"... in shot order. With all=1 the earlier drawings of each frame (its redraw history) are included too, under \"history/\". Frames on another host or mock frames are left out. 404 when the run has no frame to download.",
+        "description": "Every shot's start frame and end frame (when it has one) in one ZIP, named \"01-start.png\", \"01-end.png\"... in shot order. With all=1 the earlier drawings of each frame (its redraw history) are included too, under \"history/\". Frames on another host or mock frames are left out. 404 when the run has no frame to download. A member (or a member API token) reaches only the videos they made or that are tagged to a channel they manage; any other answers 404 as if it were not there. The owner and the owner's tokens reach every video.",
         "parameters": [
           {
             "name": "id",
@@ -3657,9 +3657,15 @@
         },
         "videoLengths": {
           "type": "array",
-          "items": { "type": "number" },
+          "items": {
+            "type": "number"
+          },
           "description": "The clip lengths a paid video model really makes; a clip is made and billed at the next one up (8 s asked on Grok via Seedvis = 10 s). Absent = made as asked.",
-          "example": [6, 10, 15]
+          "example": [
+            6,
+            10,
+            15
+          ]
         },
         "llm": {
           "type": "object",
@@ -3959,6 +3965,14 @@
           "type": "string",
           "description": "Video model, \"vendor\" or \"vendor:model\"; omit for the environment default",
           "example": "flow:Veo 3.1 - Fast"
+        },
+        "channelIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "description": "Our channels the video is meant for (the script wizard's Channels field): tags on the run (video_targets). Channels that are not ours are dropped."
         }
       },
       "required": [

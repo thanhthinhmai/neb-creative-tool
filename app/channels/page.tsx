@@ -5,8 +5,9 @@ import { mayChange } from '@/lib/library/creator';
 import { listChannels } from '@/lib/channels/store';
 import { managedOf, managerChoices, managersOf, viewerOf } from '@/lib/channels/access';
 import { channelVisible } from '@/lib/channels/rules';
+import { suggestionCounts } from '@/lib/channels/suggest';
 import { ChannelsGrid, type ChannelCard } from '@/components/channels/ChannelsGrid';
-import { Notice, PageHeader, PageShell, PageTabs } from '@/components/ui';
+import { Button, Notice, PageHeader, PageShell, PageTabs } from '@/components/ui';
 
 export const dynamic = 'force-dynamic';
 
@@ -31,7 +32,15 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Pro
       const managed = await managedOf(viewer);
       const list = (await listChannels(brand.id)).filter((c) => channelVisible(viewer, c, managed));
       const managers = await managersOf(list.map((c) => c.id));
-      cards = list.map((c) => ({ ...c, canChange: mayChange(user, c.createdBy), managers: managers.get(c.id) ?? [], managed: managed.includes(c.id) }));
+      // Ours: posts a scan found that are probably app videos waiting to go out there (lib/channels/suggest.ts).
+      const suggested = await suggestionCounts(list.filter((c) => c.kind === 'own').map((c) => c.id));
+      cards = list.map((c) => ({
+        ...c,
+        canChange: mayChange(user, c.createdBy),
+        managers: managers.get(c.id) ?? [],
+        managed: managed.includes(c.id),
+        suggestions: suggested.get(c.id) ?? 0,
+      }));
       // Only the owner sets managers: the people to pick from.
       if (user?.role === 'owner') users = (await managerChoices()).map((u) => ({ id: u.id, username: u.username }));
     }
@@ -46,6 +55,16 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Pro
         eyebrow="Library"
         title="Channels"
         description="Your TikTok, YouTube, Instagram and Facebook channels and your competitors': every video's views over time, and the ones that did far better than usual."
+        actions={
+          <>
+            <Button variant="secondary" href="/channels/calendar">
+              Calendar
+            </Button>
+            <Button variant="secondary" href="/channels/report">
+              Report
+            </Button>
+          </>
+        }
       />
       {dbError && (
         <Notice tone="warn" className="mb-4">

@@ -281,7 +281,7 @@
     "/api/videos/folder": {
       "post": {
         "summary": "File videos in a folder",
-        "description": "Sets runs.folder_id on the given videos of the current brand (ids of other brands, or not uuids, are skipped). folderId null takes them out of any folder. Anyone signed in may file videos; it changes nothing but the folder.",
+        "description": "Sets runs.folder_id on the given videos of the current brand (ids of other brands, or not uuids, are skipped). folderId null takes them out of any folder. Anyone signed in may file videos; it changes nothing but the folder. A member (or a member API token) reaches only the videos they made or that are tagged to a channel they manage; any other answers 404 as if it were not there. The owner and the owner's tokens reach every video.",
         "operationId": "Videos_file",
         "tags": [
           "Folders"

@@ -133,7 +133,7 @@ export async function rescoreChannel(channelId: string): Promise<{ medianViews: 
   return { medianViews, outliers };
 }
 
-export type ScanResult = { ok: true; videos: number; added: number; outliers: number; medianViews: number | null } | { ok: false; error: string };
+export type ScanResult = { ok: true; videos: number; added: number; outliers: number; medianViews: number | null; /** Ours: posts with a suggested app video. */ suggestions?: number } | { ok: false; error: string };
 
 // One scan per channel at a time: a second ask waits for the one running.
 const inflight = new Map<string, Promise<ScanResult>>();
@@ -200,7 +200,11 @@ async function doScan(channelId: string): Promise<ScanResult> {
     })
     .where(eq(channels.id, c.id));
   const { medianViews, outliers } = await rescoreChannel(c.id);
-  return { ok: true, videos: saved.length, added: saved.filter((s) => !before.has(s.platformId)).length, outliers, medianViews };
+  // Ours: the new posts matched to the videos waiting to go out there; competitors': new outliers told about.
+  let suggestions: number | undefined;
+  if (c.kind === 'own') suggestions = await (await import('./suggest')).suggestForChannel(c.id);
+  else await (await import('./notices')).notifyNewOutliers(c.id, !c.lastScanAt);
+  return { ok: true, videos: saved.length, added: saved.filter((s) => !before.has(s.platformId)).length, outliers, medianViews, ...(suggestions !== undefined ? { suggestions } : {}) };
 }
 
 export interface VideoInput {

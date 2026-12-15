@@ -15,6 +15,8 @@ import { currentUser } from '@/lib/auth/server';
 import { visibleRunSql, viewerOf } from '@/lib/channels/access';
 import { withIdempotency } from '@/lib/api/idempotency';
 import { viaClaudeCode } from '@/lib/claudeCode/structured';
+import { idList } from '@/lib/channels/input';
+import { tagVideo } from '@/lib/channels/targets';
 
 export async function GET() {
   const brand = await currentBrand();
@@ -159,6 +161,10 @@ async function postHandler(req: Request) {
   // Queued, not started. A separate worker claims it — so a crashed web process
   // cannot strand a run that has already been paid for.
   await db.update(runs).set({ status: 'queued' }).where(eq(runs.id, created.id));
+
+  // The channels it is meant for (the script wizard's Channels field): tags on the run. Ours only; others are dropped.
+  const channelIds = idList(body?.channelIds).slice(0, 20);
+  if (channelIds.length) await tagVideo(brand.id, { runId: created.id }, channelIds, (await currentUser())?.id ?? null);
 
   return NextResponse.json({ id: created.id, estimate: quote.estimate });
 }
