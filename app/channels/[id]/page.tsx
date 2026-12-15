@@ -1,11 +1,13 @@
 import { notFound } from 'next/navigation';
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import { db, describeDbError } from '@/lib/db';
 import { currentBrand } from '@/lib/db/brand';
 import { runs } from '@/lib/db/schema';
 import { currentUser } from '@/lib/auth/server';
 import { mayChange } from '@/lib/library/creator';
-import { getChannel, listChannelVideos, type ChannelVideoItem, type VideoSort } from '@/lib/channels/store';
+import { listChannelVideos, type ChannelRow, type ChannelVideoItem, type VideoSort } from '@/lib/channels/store';
+import { managerChoices, managersOf, visibleChannel, visibleRunSql, viewerOf } from '@/lib/channels/access';
+import { toPost, type ToPostItem } from '@/lib/channels/targets';
 import type { ChannelKind, Platform } from '@/lib/channels/platform';
 import { ChannelDetail } from '@/components/channels/ChannelDetail';
 import { Notice, PageHeader, PageShell } from '@/components/ui';
@@ -15,28 +17,49 @@ export const dynamic = 'force-dynamic';
 /**
  * One channel: its videos with their numbers over time and ×median score.
  * Our channels link each post to the app video it is; competitors' outliers
- * go to Video Ads with "Clone this".
+ * go to Video Ads with "Clone this". Ours also list what is still to post
+ * there (videos tagged to it) and who manages it. A member reaches only the
+ * channels of ours they manage (else: not found) and every competitor.
  */
 export default async function ChannelPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ sort?: string }> }) {
   const { id } = await params;
   const sp = await searchParams;
   const sort: VideoSort = sp.sort === 'views' || sp.sort === 'score' ? sp.sort : 'recent';
   let dbError: string | null = null;
-  let data: { channel: NonNullable<Awaited<ReturnType<typeof getChannel>>>; videos: ChannelVideoItem[]; runs: { id: string; name: string }[] } | null = null;
+  let data: {
+    channel: ChannelRow;
+    videos: ChannelVideoItem[];
+    runs: { id: string; name: string }[];
+    toPost: ToPostItem[];
+    managers: { id: string; username: string }[];
+    users: { id: string; username: string }[] | null;
+  } | null = null;
+  const user = await currentUser();
+  const viewer = viewerOf(user);
   let missing = false;
   try {
     const brand = await currentBrand();
-    const channel = brand ? await getChannel(brand.id, id) : null;
+    const channel = brand ? await visibleChannel(brand.id, id, viewer) : null;
     if (!channel) missing = true;
     else {
-      const [videos, runList] = await Promise.all([
+      const own = channel.kind === 'own';
+      const [videos, runList, waiting, managers, users] = await Promise.all([
         listChannelVideos(channel.id, sort),
-        // App videos to link a post to: the latest of the brand.
-        channel.kind === 'own'
-          ? db.select({ id: runs.id, name: runs.name }).from(runs).where(eq(runs.brandId, channel.brandId)).orderBy(desc(runs.createdAt)).limit(300)
+        // App videos to link a post to: the latest of the brand that this person sees.
+        own
+          ? db
+              .select({ id: runs.id, name: runs.name })
+              .from(runs)
+              .where(and(eq(runs.brandId, channel.brandId), visibleRunSql(viewer, 'runs')))
+              .orderBy(desc(runs.createdAt))
+              .limit(300)
           : Promise.resolve([]),
+        own ? toPost(channel.id) : Promise.resolve([]),
+        own ? managersOf([channel.id]).then((m) => m.get(channel.id) ?? []) : Promise.resolve([]),
+        // Only the owner sets managers: the people to pick from.
+        own && user?.role === 'owner' ? managerChoices().then((l) => l.map((u) => ({ id: u.id, username: u.username }))) : Promise.resolve(null),
       ]);
-      data = { channel, videos, runs: runList };
+      data = { channel, videos, runs: runList, toPost: waiting, managers, users };
     }
   } catch (err) {
     dbError = describeDbError(err);
@@ -50,7 +73,6 @@ export default async function ChannelPage({ params, searchParams }: { params: Pr
       </PageShell>
     );
   const c = data.channel;
-  const user = await currentUser();
   return (
     <PageShell width="wide">
       <ChannelDetail
@@ -67,7 +89,10 @@ export default async function ChannelPage({ params, searchParams }: { params: Pr
           lastScanAt: c.lastScanAt?.toISOString() ?? null,
           lastScanError: c.lastScanError,
           canChange: mayChange(user, c.createdBy),
+          managers: data.managers,
         }}
+        users={data.users}
+        toPost={data.toPost}
         videos={data.videos}
         runs={data.runs}
         sort={sort}

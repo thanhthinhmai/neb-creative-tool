@@ -3,13 +3,36 @@
 import { useEffect, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Checkbox, Input, Segmented, Select } from '@/components/ui';
+import { PLATFORM_LABEL, type Platform } from '@/lib/channels/platform';
+
+export interface ChannelOption {
+  id: string;
+  platform: Platform;
+  handle: string;
+  name: string | null;
+  /** The person looking manages it. */
+  managed: boolean;
+}
 
 /**
  * Search and filters of the video library, kept in the address (shareable,
  * Back works). Typing searches after a short pause; every change goes back
- * to page 1.
+ * to page 1. The channel filters (which of our channels a video is meant
+ * for, and whether it went out there) are in the address too.
  */
-export function VideosFilters(props: { q: string; status: string; range: string; sort: string; mine: boolean }) {
+export function VideosFilters(props: {
+  q: string;
+  status: string;
+  range: string;
+  from: string | null;
+  to: string | null;
+  sort: string;
+  mine: boolean;
+  channel: string | null;
+  myChannels: boolean;
+  posting: string;
+  channels: ChannelOption[];
+}) {
   const router = useRouter();
   const path = usePathname();
   const params = useSearchParams();
@@ -19,8 +42,14 @@ export function VideosFilters(props: { q: string; status: string; range: string;
   const go = (patch: Record<string, string | null>) => {
     const next = new URLSearchParams(params.toString());
     for (const [k, v] of Object.entries(patch)) {
-      if (v === null || v === '' || (k === 'status' && v === 'all') || (k === 'range' && v === 'all') || (k === 'sort' && v === 'newest')) next.delete(k);
+      if (v === null || v === '' || (k === 'status' && v === 'all') || (k === 'range' && v === 'all') || (k === 'sort' && v === 'newest') || (k === 'posting' && v === 'all'))
+        next.delete(k);
       else next.set(k, v);
+    }
+    // Dates belong to the custom range only.
+    if (next.get('range') !== 'custom') {
+      next.delete('from');
+      next.delete('to');
     }
     next.delete('page');
     const s = next.toString();
@@ -75,8 +104,16 @@ export function VideosFilters(props: { q: string; status: string; range: string;
           <option value="today">Today</option>
           <option value="week">Last 7 days</option>
           <option value="month">Last 31 days</option>
+          <option value="custom">From – to…</option>
         </Select>
       </div>
+      {props.range === 'custom' && (
+        <span className="flex items-center gap-1.5 text-[13px] text-ink-3">
+          <Input type="date" controlSize="sm" value={props.from ?? ''} max={props.to ?? undefined} onChange={(e) => go({ from: e.target.value || null })} aria-label="From" className="w-[150px]" />
+          –
+          <Input type="date" controlSize="sm" value={props.to ?? ''} min={props.from ?? undefined} onChange={(e) => go({ to: e.target.value || null })} aria-label="To" className="w-[150px]" />
+        </span>
+      )}
       <div className="w-36">
         <Select controlSize="sm" value={props.sort} onChange={(e) => go({ sort: e.target.value })} aria-label="Sort">
           <option value="newest">Newest first</option>
@@ -85,6 +122,35 @@ export function VideosFilters(props: { q: string; status: string; range: string;
         </Select>
       </div>
       <Checkbox label="Only mine" checked={props.mine} onChange={(e) => go({ mine: e.target.checked ? '1' : null })} />
+      {props.channels.length > 0 && (
+        <div className="flex basis-full flex-wrap items-center gap-2">
+          <div className="w-52">
+            <Select controlSize="sm" value={props.channel ?? ''} onChange={(e) => go({ channel: e.target.value || null })} aria-label="Channel">
+              <option value="">Any channel</option>
+              {props.channels.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {`${PLATFORM_LABEL[c.platform]} · ${c.name || c.handle}${c.managed ? ' (mine)' : ''}`}
+                </option>
+              ))}
+              <option value="none">No channel</option>
+            </Select>
+          </div>
+          <Segmented
+            size="sm"
+            value={props.posting}
+            onChange={(v) => go({ posting: v })}
+            options={[
+              { id: 'all', label: 'All' },
+              { id: 'planned', label: 'To post' },
+              { id: 'published', label: 'Posted' },
+              { id: 'skipped', label: 'Skipped' },
+            ]}
+          />
+          {props.channels.some((c) => c.managed) && (
+            <Checkbox label="My channels" checked={props.myChannels} onChange={(e) => go({ mych: e.target.checked ? '1' : null })} />
+          )}
+        </div>
+      )}
     </div>
   );
 }

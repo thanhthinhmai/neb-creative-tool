@@ -9,6 +9,8 @@ import { saveProductPhoto } from '@/lib/social/project';
 import { estimateBatch, MAX_BATCH, startBatch } from '@/lib/social/batch';
 import { withIdempotency } from '@/lib/api/idempotency';
 import { formFiles, readUploads, readForm } from '@/lib/api/fetchUrl';
+import { idList } from '@/lib/channels/input';
+import { ownChannelIds } from '@/lib/channels/targets';
 
 /**
  * Batches: one template, many products (lib/social/batch.ts).
@@ -16,7 +18,8 @@ import { formFiles, readUploads, readForm } from '@/lib/api/fetchUrl';
  *   GET  ?estimate=<templateId>&n=<products>   what it will cost (nothing starts)
  *   GET                                       the brand's batches, newest first
  *   POST multipart: templateId, name, confirmTotal (the estimate the user saw), options (JSON),
- *        items (JSON [{ productName, link?, facts? }]), photos_<index> files per product
+ *        items (JSON [{ productName, link?, facts?, channelIds? }]), photos_<index> files per product
+ *        (channelIds: our channels the video is meant for — tags on its project, carried to its run)
  *        → 202 { batchId }. Refused when the estimate changed since it was shown.
  */
 
@@ -57,7 +60,7 @@ async function postHandler(req: Request) {
   const template = await templateInBrand(templateId);
   if (!template) return notFound('This template no longer exists.');
 
-  let items: { productName?: string; link?: string; facts?: string }[] = [];
+  let items: { productName?: string; link?: string; facts?: string; channelIds?: unknown }[] = [];
   try {
     items = JSON.parse(String(form.get('items') ?? '[]'));
   } catch {
@@ -82,7 +85,7 @@ async function postHandler(req: Request) {
   }
 
   // Every product and file checked before any photo is saved (startBatch's own checks, made here first).
-  const checked: { productName: string; link: string | null; facts: string | null; files: File[] }[] = [];
+  const checked: { productName: string; link: string | null; facts: string | null; channelIds: string[]; files: File[] }[] = [];
   for (const [i, raw] of items.entries()) {
     const it = raw && typeof raw === 'object' ? raw : {};
     // Files or http(s) URLs (downloaded with the same 15MB limit).
@@ -99,10 +102,13 @@ async function postHandler(req: Request) {
     const link = typeof it.link === 'string' && /^https?:\/\//.test(it.link.trim()) ? it.link.trim() : null;
     if (!productName && !link) return NextResponse.json({ error: `Product ${i + 1}: give a name or a link.` }, { status: 400 });
     if (!files.length && !link) return NextResponse.json({ error: `Product ${i + 1} (${productName}): add photos or a product link.` }, { status: 400 });
-    checked.push({ productName, link, facts: typeof it.facts === 'string' ? it.facts.slice(0, 2000) : null, files });
+    const asked = idList(it.channelIds);
+    const channelIds = await ownChannelIds(brand.id, asked);
+    if (channelIds.length < asked.length) return NextResponse.json({ error: `Product ${i + 1}: a channel is not one of Our channels — reload the page.` }, { status: 400 });
+    checked.push({ productName, link, facts: typeof it.facts === 'string' ? it.facts.slice(0, 2000) : null, channelIds, files });
   }
 
-  const prepared: { productName: string; link: string | null; facts: string | null; photos: { url: string }[] }[] = [];
+  const prepared: { productName: string; link: string | null; facts: string | null; channelIds: string[]; photos: { url: string }[] }[] = [];
   for (const { files, ...it } of checked) {
     const photos: { url: string }[] = [];
     for (const f of files) photos.push({ url: await saveProductPhoto(Buffer.from(await f.arrayBuffer()), f.name) });

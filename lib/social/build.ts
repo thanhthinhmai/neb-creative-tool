@@ -1,3 +1,4 @@
+import { carryTargets } from '../channels/targets';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -775,6 +776,8 @@ export async function createRunFromTemplate(
 
 /** Who made the run: whoever made its project, else the signed-in user. Never throws. */
 async function creditMaker(runId: string, projectId: string): Promise<void> {
+  // The channels the project was tagged for are the run's now (lib/channels/targets.ts).
+  await carryTargets(projectId, runId);
   const [p] = await db.select({ createdBy: socialProjects.createdBy }).from(socialProjects).where(eq(socialProjects.id, projectId)).catch(() => []);
   if (p?.createdBy) await db.update(runs).set({ createdBy: p.createdBy }).where(eq(runs.id, runId)).catch(() => {});
   else await stampCreator('run', runId);

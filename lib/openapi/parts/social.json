@@ -179,6 +179,14 @@
                       "captions",
                       "none"
                     ]
+                  },
+                  "channelIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "description": "Our channels (channels.id, kind own) the video is meant for: tags on the project, carried to its run (video_targets). Repeat the field, or comma-separate. Others are ignored."
                   }
                 },
                 "required": [
@@ -381,7 +389,7 @@
         ],
         "operationId": "Social_deleteProject",
         "summary": "Delete a Video Ads project",
-        "description": "Deletes the social_projects row (its plan, analysis and voice lines). A run made from it is kept (runs list, editor), and so are templates saved from it, which carry their own copy of the recipe. Refused while the project is really being prepared (status downloading, analyzing, planning or adapting, and either worked on in this process or updated less than 3 minutes ago). Files under public/ are not removed.",
+        "description": "Deletes the social_projects row (its plan, analysis and voice lines). A run made from it is kept (runs list, editor), and so are templates saved from it, which carry their own copy of the recipe. Refused while the project is really being prepared (status downloading, analyzing, planning or adapting, and either worked on in this process or updated less than 3 minutes ago). Files under public/ are not removed. Its channel tags that never reached a run are removed with it.",
         "parameters": [
           {
             "name": "id",
@@ -1357,7 +1365,7 @@
                   },
                   "items": {
                     "type": "string",
-                    "description": "Required. JSON array, 1-20 products: [{ productName?, link?, facts? }]. Each needs a name or a link, and photos or a link.",
+                    "description": "Required. JSON array, 1-20 products: [{ productName?, link?, facts?, channelIds? }]. Each needs a name or a link, and photos or a link. channelIds: our channels that product's video is meant for (400 when one is not ours).",
                     "example": "[{\"productName\":\"Tigers jersey\",\"facts\":\"Patch on the LEFT sleeve.\"},{\"link\":\"https://shop.example.com/products/lions-jersey\"}]"
                   },
                   "photos_0": {
@@ -2000,6 +2008,14 @@
                     "type": "string",
                     "description": "What the user states about the product.",
                     "example": "Patch on the RIGHT sleeve."
+                  },
+                  "channelIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "description": "Our channels (channels.id, kind own) the video is meant for: tags on the project, carried to its run (video_targets). Repeat the field, or comma-separate. Others are ignored."
                   }
                 },
                 "required": [
@@ -2057,7 +2073,7 @@
     "/api/social/imports/parse": {
       "post": {
         "summary": "Read an import file (nothing starts)",
-        "description": "Reads a CSV (comma, semicolon or tab) or Excel .xlsx file (its first sheet; .xls refused), max 5MB. The first row is the headers, matched loosely in English or Vietnamese: Video link / Link video mẫu, Product name / Tên sản phẩm, Product link / Link sản phẩm, Photo links / Ảnh, Kind / Loại, Video name / Tên video, Notes / Ghi chú, Facts / Thông tin, Image model / Model ảnh, Video model / Model video, Auto approve / Tự duyệt (yes/no, có/không). Model cells are matched against the pickers' lists: an id, the full label or its end (\"Nano Banana 2.1\", \"Omni 1.2 Flash\"); empty or \"default\" = the import's choice; a name that fits several, an unknown one or a model not ready now (account not signed in) is a row problem. Answers every row with what is wrong in it, and problems with the file as a whole (a missing column, unused columns, more than 100 rows). Nothing is saved.",
+        "description": "Reads a CSV (comma, semicolon or tab) or Excel .xlsx file (its first sheet; .xls refused), max 5MB. The first row is the headers, matched loosely in English or Vietnamese: Video link / Link video mẫu, Product name / Tên sản phẩm, Product link / Link sản phẩm, Photo links / Ảnh, Kind / Loại, Video name / Tên video, Notes / Ghi chú, Facts / Thông tin, Image model / Model ảnh, Video model / Model video, Auto approve / Tự duyệt (yes/no, có/không). Model cells are matched against the pickers' lists: an id, the full label or its end (\"Nano Banana 2.1\", \"Omni 1.2 Flash\"); empty or \"default\" = the import's choice; a name that fits several, an unknown one or a model not ready now (account not signed in) is a row problem. Answers every row with what is wrong in it, and problems with the file as a whole (a missing column, unused columns, more than 100 rows). Nothing is saved. A Channel column (Kênh) names our channels by handle or link, several separated by |; unknown or ambiguous ones are row problems.",
         "operationId": "SocialImports_parse",
         "tags": [
           "Video Ads Batches"
@@ -2770,9 +2786,15 @@
         },
         "videoLengths": {
           "type": "array",
-          "items": { "type": "number" },
+          "items": {
+            "type": "number"
+          },
           "description": "The clip lengths a paid video model really makes; a clip is made and billed at the next one up (8 s asked on Grok via Seedvis = 10 s). Absent = made as asked.",
-          "example": [6, 10, 15]
+          "example": [
+            6,
+            10,
+            15
+          ]
         }
       }
     },
@@ -3137,6 +3159,14 @@
             "captions",
             "none"
           ]
+        },
+        "channelIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "description": "Our channels (channels.id, kind own) the video is meant for: tags on the project, carried to its run (video_targets). Repeat the field, or comma-separate. Others are ignored."
         }
       },
       "required": [
@@ -3571,7 +3601,7 @@
         },
         "items": {
           "type": "string",
-          "description": "Required. JSON array, 1-20 products: [{ productName?, link?, facts? }]. Each needs a name or a link, and photos or a link.",
+          "description": "Required. JSON array, 1-20 products: [{ productName?, link?, facts?, channelIds? }]. Each needs a name or a link, and photos or a link. channelIds: our channels that product's video is meant for (400 when one is not ours).",
           "example": "[{\"productName\":\"Tigers jersey\",\"facts\":\"Patch on the LEFT sleeve.\"},{\"link\":\"https://shop.example.com/products/lions-jersey\"}]"
         },
         "photos_0": {
@@ -4190,6 +4220,14 @@
           "type": "string",
           "description": "What the user states about the product.",
           "example": "Patch on the RIGHT sleeve."
+        },
+        "channelIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "description": "Our channels (channels.id, kind own) the video is meant for: tags on the project, carried to its run (video_targets). Repeat the field, or comma-separate. Others are ignored."
         }
       },
       "required": [
@@ -4230,7 +4268,9 @@
         "videoModel",
         "autoApprove",
         "imageModelText",
-        "videoModelText"
+        "videoModelText",
+        "channelText",
+        "channelIds"
       ],
       "properties": {
         "line": {
@@ -4312,6 +4352,19 @@
         "videoModelText": {
           "type": "string",
           "description": "Video model as written in the file."
+        },
+        "channelText": {
+          "type": "string",
+          "description": "The Channel column as written (handles or links, several separated by |).",
+          "example": "@ourbrand | https://www.youtube.com/@ourbrand"
+        },
+        "channelIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "description": "Our channels it matched; one that matched none (or several) is a problem of the row."
         }
       }
     },
@@ -4416,6 +4469,14 @@
                 "type": "boolean",
                 "nullable": true,
                 "description": "Press Approve for the user as soon as it could be pressed (runs.qc_rounds.autoApprove): every frame drawn, none being redrawn, the auto-fix and QC agent finished, stopped or off — also with a frame still flagged by its check. Frames all green with the auto-fix on take the autopilot's frame path first (the QC agent's look when Settings › QC & auto-fix has it, then approve). The clips are then made and paid for. null = options.autoApprove."
+              },
+              "channelIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "description": "As the parse matched them: the video is tagged for those of our channels (400 when one is not ours)."
               }
             }
           }

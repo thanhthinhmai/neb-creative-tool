@@ -5,6 +5,7 @@ import { estimateTemplate } from './build';
 import { startFromTemplate } from './template';
 import { isWorking, track } from './background';
 import { emitBatchDone } from '../webhooks/events';
+import { tagVideo } from '../channels/targets';
 
 /**
  * One template, many products (/create/batch). Each product becomes its own
@@ -36,7 +37,7 @@ export async function startBatch(args: {
   brandId: string;
   templateId: string;
   name: string;
-  items: { productName: string; link?: string | null; photos?: { url: string }[]; facts?: string | null }[];
+  items: { productName: string; link?: string | null; photos?: { url: string }[]; facts?: string | null; channelIds?: string[] }[];
   options: Record<string, string | null>;
   estimateTotal: number;
   createdBy: string | null;
@@ -46,6 +47,7 @@ export async function startBatch(args: {
     link: i.link?.trim() || null,
     photos: i.photos ?? [],
     facts: i.facts?.trim() || null,
+    channelIds: i.channelIds ?? [],
     projectId: null,
     status: 'queued',
     error: null,
@@ -153,6 +155,8 @@ export async function processBatch(batchId: string): Promise<void> {
         });
         projectId = started.projectId;
         await db.update(socialProjects).set({ batchId, createdBy: batch.createdBy }).where(eq(socialProjects.id, projectId));
+        // The channels this product's video is meant for: tags on the project, carried to its run.
+        if (item.channelIds?.length) await tagVideo(batch.brandId, { projectId }, item.channelIds, batch.createdBy);
         await setItem(batchId, i, { projectId });
       }
       const done = await waitForProject(projectId);
@@ -226,6 +230,7 @@ export async function startImport(args: {
     imageModel: string | null;
     videoModel: string | null;
     autoApprove: boolean | null;
+    channelIds?: string[];
   }[];
   options: Record<string, string | null>;
   createdBy: string | null;
@@ -243,6 +248,7 @@ export async function startImport(args: {
     imageModel: r.imageModel,
     videoModel: r.videoModel,
     autoApprove: r.autoApprove,
+    channelIds: r.channelIds ?? [],
     projectId: null,
     status: 'queued',
     error: null,
@@ -312,6 +318,8 @@ async function importItem(batch: typeof videoBatches.$inferSelect, i: number, it
         })
         .returning({ id: socialProjects.id });
       projectId = project.id;
+      // The row's channel column: tags on the project, carried to its run.
+      if (item.channelIds?.length) await tagVideo(batch.brandId, { projectId }, item.channelIds, batch.createdBy);
       await setItem(batchId, i, { projectId, productName, photos, facts });
       const { analyzeProject } = await import('./project');
       track(projectId, () => analyzeProject(projectId!));

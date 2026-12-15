@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { currentBrand } from '@/lib/db/brand';
 import { getVideos } from '@/lib/library/videos';
+import { currentUser } from '@/lib/auth/server';
+import { viewerOf } from '@/lib/channels/access';
 import { fileName, localBytes } from '@/lib/library/download';
 import { zip } from '@/lib/static/zip';
 import { and, desc, eq, inArray } from 'drizzle-orm';
@@ -21,7 +23,8 @@ export async function POST(req: Request) {
   if (!ids.length) return NextResponse.json({ error: 'Pick the videos to download.' }, { status: 400 });
   const brand = await currentBrand();
   if (!brand) return NextResponse.json({ error: 'not found' }, { status: 404 });
-  const videos = await getVideos(brand.id, ids);
+  // A member zips only what their library shows them (lib/channels/access.ts).
+  const videos = await getVideos(brand.id, ids, viewerOf(await currentUser()));
   const files: { name: string; data: Buffer }[] = [];
   const skipped: string[] = [];
   const used = new Map<string, number>();

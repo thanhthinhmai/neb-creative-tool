@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import {
   bigint,
   boolean,
@@ -6,6 +7,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   real,
   text,
   timestamp,
@@ -281,6 +283,66 @@ export const channelVideoStats = pgTable(
     comments: bigint('comments', { mode: 'number' }),
   },
   (t) => [index('channel_video_stats_video_at_idx').on(t.videoId, t.at)],
+);
+
+/**
+ * Who manages one of our channels (lib/channels/access.ts): a member sees in
+ * the library the videos tagged to the channels they manage (and their own),
+ * and on /channels only those of our channels. Set by the owner.
+ */
+export const channelManagers = pgTable(
+  'channel_managers',
+  {
+    channelId: uuid('channel_id')
+      .notNull()
+      .references(() => channels.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references((): AnyPgColumn => appUsers.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.channelId, t.userId] }), index('channel_managers_user_idx').on(t.userId)],
+);
+
+/**
+ * A video meant for one of our channels (lib/channels/targets.ts): one row per
+ * (video, channel). Tagged at creation on the project (project_id; run_id is
+ * filled when the project becomes a run) or later on the run. Carries what
+ * posting will need (caption, hashtags, planned time) and whether it went out:
+ * 'planned' → 'published' when a post on that channel is linked to the run
+ * (channel_video_id), back to 'planned' when it is unlinked; 'skipped' by hand.
+ */
+export const videoTargets = pgTable(
+  'video_targets',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    brandId: uuid('brand_id')
+      .notNull()
+      .references(() => brands.id, { onDelete: 'cascade' }),
+    channelId: uuid('channel_id')
+      .notNull()
+      .references(() => channels.id, { onDelete: 'cascade' }),
+    runId: uuid('run_id').references(() => runs.id, { onDelete: 'cascade' }),
+    /** The Social project it was tagged on before it had a run; a project deleted leaves the run's tag (set null). */
+    projectId: uuid('project_id').references((): AnyPgColumn => socialProjects.id, { onDelete: 'set null' }),
+    caption: text('caption'),
+    /** As typed, e.g. "#summer #linen" (normalized: one space between tags, each with its #). */
+    hashtags: text('hashtags'),
+    plannedAt: timestamp('planned_at', { withTimezone: true }),
+    /** 'planned' | 'published' | 'skipped' */
+    status: text('status').$type<'planned' | 'published' | 'skipped'>().notNull().default('planned'),
+    /** The post on the channel that it is, once linked (Mark as published / Mark as posted). */
+    channelVideoId: uuid('channel_video_id').references(() => channelVideos.id, { onDelete: 'set null' }),
+    createdBy: uuid('created_by'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('video_targets_run_channel_uidx').on(t.runId, t.channelId).where(sql`run_id is not null`),
+    uniqueIndex('video_targets_project_channel_uidx').on(t.projectId, t.channelId).where(sql`project_id is not null`),
+    index('video_targets_channel_idx').on(t.channelId, t.status),
+    index('video_targets_brand_planned_idx').on(t.brandId, t.plannedAt),
+  ],
 );
 
 /**
@@ -877,6 +939,8 @@ export interface BatchItem {
   videoModel?: string | null;
   /** Import only: press Approve for the user as soon as it can be pressed (runs.qc_rounds.autoApprove); null = the import's own. */
   autoApprove?: boolean | null;
+  /** Our channels (channels.id) the video is meant for: tagged on its project when it is made (video_targets). */
+  channelIds?: string[];
 }
 
 /**

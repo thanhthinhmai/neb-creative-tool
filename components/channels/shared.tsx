@@ -89,3 +89,69 @@ export function EditChannelDialog({ channel, onClose }: { channel: { id: string;
     </Modal>
   );
 }
+
+export interface Manager {
+  id: string;
+  username: string;
+}
+
+/** "Managed by anna, binh" / "No manager yet" under one of our channels. */
+export function ManagersLine({ managers, className }: { managers: Manager[]; className?: string }) {
+  return (
+    <p className={`truncate text-caption text-ink-3 ${className ?? ''}`} title="Members see this channel, and the videos tagged to it, only when they manage it.">
+      {managers.length ? `Managed by ${managers.map((m) => m.username).join(', ')}` : 'No manager yet (only the owner sees it)'}
+    </p>
+  );
+}
+
+/** The owner picks who manages one of our channels (PUT /api/channels/:id/managers). */
+export function ManagersDialog({ channel, users, onClose }: { channel: { id: string; name: string | null; handle: string; managers: Manager[] }; users: Manager[]; onClose: () => void }) {
+  const router = useRouter();
+  const [picked, setPicked] = useState<string[]>(channel.managers.map((m) => m.id));
+  const [busy, setBusy] = useState(false);
+  async function save() {
+    setBusy(true);
+    const { ok, j } = await send(`/api/channels/${channel.id}/managers`, 'PUT', { userIds: picked });
+    setBusy(false);
+    if (!ok) return toast.error(String(j.error ?? 'Could not save.'));
+    toast.success('Managers saved.');
+    onClose();
+    router.refresh();
+  }
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="Managers"
+      description={`Who manages ${channel.name || channel.handle}. A member sees this channel and the videos tagged to it only when they manage it.`}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="primary" disabled={busy} onClick={() => void save()}>
+            {busy ? 'Saving…' : 'Save'}
+          </Button>
+        </>
+      }
+    >
+      {users.length ? (
+        <div className="flex max-h-[50vh] flex-col gap-1 overflow-y-auto">
+          {users.map((u) => (
+            <label key={u.id} className="flex cursor-pointer items-center gap-2.5 rounded-control px-2 py-1.5 text-[14px] hover:bg-subtle">
+              <input
+                type="checkbox"
+                checked={picked.includes(u.id)}
+                onChange={(e) => setPicked((cur) => (e.target.checked ? [...cur, u.id] : cur.filter((x) => x !== u.id)))}
+                className="size-4 accent-[var(--color-accent)]"
+              />
+              <span className="min-w-0 truncate">{u.username}</span>
+            </label>
+          ))}
+        </div>
+      ) : (
+        <p className="text-secondary text-ink-3">No one to pick yet: add members in Settings › Users.</p>
+      )}
+    </Modal>
+  );
+}

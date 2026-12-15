@@ -6,15 +6,24 @@ Tìm lại video đã làm, biến video tốt thành template để làm cho s�
 
 [Videos](/videos) chứa mọi video: đang làm, chờ duyệt, đã xong.
 
-- Lọc theo trạng thái (**Needs review** = đang chờ bạn duyệt, **Working** = đang làm), thời gian, hoặc **Only mine** (chỉ video của tôi).
+- Lọc theo trạng thái (**Needs review** = đang chờ bạn duyệt, **Working** = đang làm), thời gian (**Today**, **Last 7 days**, **Last 31 days**, hoặc **From – to…** để chọn từ ngày nào đến ngày nào), hoặc **Only mine** (chỉ video của tôi).
+- Lọc theo kênh (khi đã có kênh ở tab **Our channels** của [Channels](09-kenh.md)): chọn một kênh, hoặc **No channel** (video chưa gắn kênh nào); **My channels** (các kênh bạn quản lý); và tình trạng đăng: **All**, **To post** (chưa đăng), **Posted** (đã đăng), **Skipped** (bỏ qua). Các bộ lọc nằm trên địa chỉ trang, nên gửi link cho người khác là họ thấy đúng danh sách đó.
 - Bản nháp chưa tạo xong có nút **Continue**.
+- Thẻ video hiện các kênh mà video được gắn, kèm tình trạng: ví dụ "TikTok @x · to post · 18 Dec 10:00" (chưa đăng, kèm giờ dự kiến), "posted · 25K views" (đã đăng, kèm lượt xem). Bấm vào để mở trang của kênh.
 - Trên mỗi thẻ: **Open editor**, **Download**, và menu ⋯:
   - **Remake for another product**: làm lại video này cho sản phẩm khác.
   - **☆ Save as template**: lưu thành template.
   - **Share for review** / **Copy review link** / **Stop sharing**.
-  - **Mark as published…**: ghi lại video đã đăng lên kênh nào, để theo dõi lượt xem (xem [Channels](09-kenh.md)).
+  - **Channels…**: gắn video với các kênh của mình mà nó sẽ đăng lên, và với mỗi kênh ghi caption, hashtag, ngày giờ dự kiến đăng. Kênh mà video đã đăng thì không bỏ gắn được.
+  - **Mark as published…**: ghi lại video đã đăng lên kênh nào, để theo dõi lượt xem (xem [Channels](09-kenh.md)). Kênh đã gắn mà chưa đăng được chọn sẵn.
   - **Move to folder**, Rename, Delete. Video xoá vào thùng rác và bị xoá hẳn sau 1 tuần.
-- Đánh dấu nhiều thẻ để tải ZIP, chia sẻ, chuyển thư mục hoặc xoá cùng lúc.
+- Đánh dấu nhiều thẻ để tải ZIP, chia sẻ, chuyển thư mục (**Move to folder**), gắn kênh (**Tag channels**: với mỗi kênh chọn **Tag** hoặc **Untag**) hoặc xoá cùng lúc.
+
+### Ai thấy video nào
+
+- Chủ tài khoản (owner) thấy mọi video.
+- Thành viên (member) chỉ thấy video do mình làm, và video được gắn với kênh mình quản lý. Ai quản lý kênh nào do owner chọn ở [Channels](09-kenh.md). Số video trong [Folders](/folders) cũng đếm theo đúng những video người đó thấy.
+- Ai cũng gắn kênh được, cho những video mình thấy.
 
 ## Templates: dùng lại video thắng
 

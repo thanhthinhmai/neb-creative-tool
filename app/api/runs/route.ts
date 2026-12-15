@@ -11,6 +11,8 @@ import { getStyle, EXPLAINER_AUTO, EXPLAINER_OFF, CHARACTER_OFF } from '@/lib/do
 import { getVoice, SPEED_OPTIONS } from '@/lib/domain/voices';
 import { PACES, type Pace } from '@/lib/domain/segmenter';
 import { stampCreator } from '@/lib/library/creator';
+import { currentUser } from '@/lib/auth/server';
+import { visibleRunSql, viewerOf } from '@/lib/channels/access';
 import { withIdempotency } from '@/lib/api/idempotency';
 import { viaClaudeCode } from '@/lib/claudeCode/structured';
 
@@ -22,7 +24,8 @@ export async function GET() {
     .select()
     .from(runs)
     // Script ads only: Social clones (voiceId "social") and Edit video uploads ("upload") have their own pages.
-    .where(and(eq(runs.brandId, brand.id), notInArray(runs.voiceId, ['social', 'upload'])))
+    // A member: theirs and the ones tagged to the channels they manage (lib/channels/access.ts).
+    .where(and(eq(runs.brandId, brand.id), notInArray(runs.voiceId, ['social', 'upload']), visibleRunSql(viewerOf(await currentUser()), 'runs')))
     .orderBy(desc(runs.createdAt))
     .limit(25);
 

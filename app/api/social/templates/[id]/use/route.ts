@@ -6,6 +6,9 @@ import { and, eq } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import { socialTemplates } from '@/lib/db/schema';
 import { stampCreator } from '@/lib/library/creator';
+import { currentUser } from '@/lib/auth/server';
+import { formIds } from '@/lib/channels/input';
+import { tagVideo } from '@/lib/channels/targets';
 import { withIdempotency } from '@/lib/api/idempotency';
 import { formFiles, readUploads, readForm } from '@/lib/api/fetchUrl';
 
@@ -76,6 +79,9 @@ async function postHandler(req: Request, ctx: { params: Promise<{ id: string }> 
       productFacts: pick('productFacts'),
     });
     await stampCreator('project', projectId);
+    // The channels it is meant for (/create's Channels field): tags on the project, carried to its run.
+    const channelIds = formIds(form, 'channelIds');
+    if (channelIds.length) await tagVideo(brand.id, { projectId }, channelIds, (await currentUser())?.id ?? null);
     return NextResponse.json({ projectId }, { status: 202 });
   } catch (err) {
     return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 400 });

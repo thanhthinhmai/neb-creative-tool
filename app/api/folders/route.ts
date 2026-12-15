@@ -3,13 +3,16 @@ import { db } from '@/lib/db';
 import { currentBrand } from '@/lib/db/brand';
 import { folders } from '@/lib/db/schema';
 import { currentUser } from '@/lib/auth/server';
+import { viewerOf } from '@/lib/channels/access';
 import { cleanFolderName, listFolders, nameTaken, unfiledCount } from '@/lib/library/folders';
 
 /** The brand's library folders, with how many videos each holds, and how many are in none. */
 export async function GET() {
   const brand = await currentBrand();
   if (!brand) return NextResponse.json({ folders: [], unfiled: 0 });
-  const [list, unfiled] = await Promise.all([listFolders(brand.id), unfiledCount(brand.id)]);
+  // Counts of the videos this person's library shows (a member: theirs and their channels').
+  const viewer = viewerOf(await currentUser());
+  const [list, unfiled] = await Promise.all([listFolders(brand.id, viewer), unfiledCount(brand.id, viewer)]);
   return NextResponse.json({ folders: list, unfiled });
 }
 

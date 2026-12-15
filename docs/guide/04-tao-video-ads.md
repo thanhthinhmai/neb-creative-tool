@@ -30,7 +30,7 @@ Mở [Video Ads](/create). Trang **New video ad** có 5 tab. Bảng **Summary** 
 
 Chưa biết chọn video mẫu nào: bấm **"Find a reference by views — scan a channel →"**, dán link kênh hoặc profile (YouTube, TikTok…) rồi bấm **Scan**. App liệt kê các video mới nhất của kênh, video có lượt xem gấp nhiều lần mức thường của kênh đứng đầu (số **3×** trở lên tô màu). Bấm **Use** để lấy video đó làm mẫu. App chỉ đọc danh sách công khai, không đăng nhập, không tải gì về; trang nào bắt đăng nhập mới xem được danh sách thì app báo lại.
 
-Cần làm nhiều video một lúc: dùng link **"Many videos at once — import a CSV or Excel file →"**.
+Cần làm nhiều video một lúc: dùng link **"Many videos at once — import a CSV or Excel file →"**. File có thể có thêm cột **Channel** (hoặc **Kênh**): kênh của mình mà video sẽ đăng lên, ghi handle (ví dụ `@ourbrand`) hoặc link kênh, nhiều kênh cách nhau bằng dấu `|`. Kênh không có trong tab **Our channels** của [Channels](09-kenh.md) bị báo lỗi ngay ở dòng đó. File mẫu (**Download a sample file**) đã có cột này. Làm một template cho nhiều sản phẩm (batch) thì chọn **Channels** cho cả batch, và đổi riêng từng sản phẩm bằng **Channels: its own…**.
 
 ### 2. Product: sản phẩm của bạn
 
@@ -39,6 +39,7 @@ Cần làm nhiều video một lúc: dùng link **"Many videos at once — impor
 - **Product facts**: mỗi dòng một sự thật, kể cả những gì sản phẩm **không** có (ví dụ "không có vòi xịt").
 - **Angle / brief**: góc bán hàng muốn nhấn (có thể dán từ [AI Copywriter](03-ai-copywriter.md)).
 - **Talent**: người sẽ thay người trong video mẫu.
+- **Channels** (không bắt buộc): tick các kênh của mình mà video này sẽ đăng lên. Kênh bạn quản lý đứng đầu, ghi **mine**. Sau này vẫn đổi được ở [Videos](/videos), menu ⋯ → **Channels…**. Xem [Channels](09-kenh.md).
 
 Bấm **Analyse the video →**. App tải video mẫu, lên kế hoạch dựng lại và viết lại lời thoại (khoảng 1–2 phút).
 

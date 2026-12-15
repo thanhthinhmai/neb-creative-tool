@@ -8,7 +8,9 @@ import { AutoRefresh } from '@/components/videos/AutoRefresh';
 import { LISTABLE, PLATFORM_LABEL, type ChannelKind, type Platform } from '@/lib/channels/platform';
 import { ago, compact, shortDate } from '@/lib/channels/format';
 import type { ChannelVideoItem, VideoSort } from '@/lib/channels/store';
-import { EditChannelDialog, MORE_ICON, send, useScan } from './shared';
+import type { ToPostItem } from '@/lib/channels/targets';
+import { EditChannelDialog, ManagersDialog, ManagersLine, MORE_ICON, send, useScan, type Manager } from './shared';
+import { ToPostList } from './ToPostList';
 
 export interface ChannelInfo {
   id: string;
@@ -23,6 +25,8 @@ export interface ChannelInfo {
   lastScanAt: string | null;
   lastScanError: string | null;
   canChange: boolean;
+  /** Who manages it (ours only). */
+  managers: Manager[];
 }
 
 type RunChoice = { id: string; name: string };
@@ -33,12 +37,30 @@ const SORTS: { id: VideoSort; label: string }[] = [
   { id: 'score', label: 'Best score' },
 ];
 
-/** /channels/[id]: the channel's header and its videos with their numbers, score and trend. */
-export function ChannelDetail({ channel: c, videos, runs, sort }: { channel: ChannelInfo; videos: ChannelVideoItem[]; runs: RunChoice[]; sort: VideoSort }) {
+/**
+ * /channels/[id]: the channel's header and its videos with their numbers, score and trend;
+ * ours also show who manages it (`users`: the owner's picker) and what is still to post there.
+ */
+export function ChannelDetail({
+  channel: c,
+  videos,
+  runs,
+  sort,
+  users,
+  toPost,
+}: {
+  channel: ChannelInfo;
+  videos: ChannelVideoItem[];
+  runs: RunChoice[];
+  sort: VideoSort;
+  users: Manager[] | null;
+  toPost: ToPostItem[];
+}) {
   const router = useRouter();
   const { scanning, scan } = useScan(c.id);
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [managing, setManaging] = useState(false);
   const listable = LISTABLE[c.platform];
   const own = c.kind === 'own';
   const outliers = videos.filter((v) => v.outlier).length;
@@ -59,6 +81,7 @@ export function ChannelDetail({ channel: c, videos, runs, sort }: { channel: Cha
           <>
             {facts.join(' · ')}
             {c.note && <span className="mt-1 block text-ink-2">{c.note}</span>}
+            {own && <ManagersLine managers={c.managers} className="mt-1 block" />}
           </>
         }
         actions={
@@ -82,6 +105,7 @@ export function ChannelDetail({ channel: c, videos, runs, sort }: { channel: Cha
               items={[
                 { label: `Open on ${PLATFORM_LABEL[c.platform]}`, onSelect: () => window.open(c.url, '_blank', 'noopener') },
                 { label: 'Name and note…', onSelect: () => setEditing(true), disabled: !c.canChange },
+                own && users ? { label: 'Managers…', onSelect: () => setManaging(true) } : null,
               ]}
             />
           </div>
@@ -100,6 +124,8 @@ export function ChannelDetail({ channel: c, videos, runs, sort }: { channel: Cha
           </Notice>
         )
       )}
+
+      {own && <ToPostList channelId={c.id} channelName={c.name || c.handle} items={toPost} />}
 
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <p className="text-[13.5px] text-ink-3">
@@ -148,6 +174,7 @@ export function ChannelDetail({ channel: c, videos, runs, sort }: { channel: Cha
 
       {adding && <VideoDialog channel={c} runs={runs} onClose={() => setAdding(false)} />}
       {editing && <EditChannelDialog channel={c} onClose={() => setEditing(false)} />}
+      {managing && users && <ManagersDialog channel={c} users={users} onClose={() => setManaging(false)} />}
     </>
   );
 }

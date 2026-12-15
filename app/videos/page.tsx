@@ -7,7 +7,9 @@ import { listVideos, PAGE_SIZE, RESTING, type Kind, type Range, type Sort, type 
 import { makerNames, mayChange } from '@/lib/library/creator';
 import { templateBlockers } from '@/lib/social/templateCheck';
 import { listFolders, type FolderRow } from '@/lib/library/folders';
-import { publishedForRuns, type PublishedPost } from '@/lib/channels/store';
+import { visibleProjectSql, viewerOf } from '@/lib/channels/access';
+import { chipsForRuns, ownChannelChoices } from '@/lib/channels/targets';
+import { POSTING_FILTERS, readDay, type PostingFilter, type TargetChip } from '@/lib/channels/rules';
 import { DraftsList } from '@/components/videos/DraftsList';
 import { VideosGrid, type VideoCard } from '@/components/videos/VideosGrid';
 import { VideosFilters } from '@/components/videos/VideosFilters';
@@ -41,7 +43,23 @@ const STATUS: Record<string, { label: string; tone: VideoCard['statusTone'] }> =
 };
 const WORKING = { label: 'Working', tone: 'accent' as const };
 
-type Params = { kind?: string; q?: string; status?: string; range?: string; sort?: string; page?: string; mine?: string; folder?: string };
+type Params = {
+  kind?: string;
+  q?: string;
+  status?: string;
+  range?: string;
+  sort?: string;
+  page?: string;
+  mine?: string;
+  folder?: string;
+  /** range=custom: YYYY-MM-DD */
+  from?: string;
+  to?: string;
+  /** One of our channels (id) or "none"; mych=1: the channels I manage; posting: planned / published / skipped. */
+  channel?: string;
+  mych?: string;
+  posting?: string;
+};
 
 const pick = <T extends string>(v: string | undefined, list: readonly T[], fallback: T): T => (list.includes(v as T) ? (v as T) : fallback);
 
@@ -49,13 +67,22 @@ export default async function VideosPage({ searchParams }: { searchParams: Promi
   const sp = await searchParams;
   const kind = pick(sp.kind, ['all', 'social', 'ugc', 'vsl', 'edit'] as const, 'all');
   const status = pick(sp.status, ['all', 'ready', 'review', 'working', 'failed'] as const, 'all') as StatusGroup | 'all';
-  const range = pick(sp.range, ['all', 'today', 'week', 'month'] as const, 'all') as Range;
+  const range = pick(sp.range, ['all', 'today', 'week', 'month', 'custom'] as const, 'all') as Range;
+  const from = range === 'custom' ? readDay(sp.from) : null;
+  const to = range === 'custom' ? readDay(sp.to) : null;
+  const channel = sp.channel === 'none' || /^[0-9a-f-]{36}$/i.test(sp.channel ?? '') ? sp.channel! : null;
+  const posting = pick(sp.posting, POSTING_FILTERS, 'all') as PostingFilter;
   const sort = pick(sp.sort, ['newest', 'oldest', 'name'] as const, 'newest') as Sort;
   const q = (sp.q ?? '').slice(0, 100);
   const pageNo = Math.max(1, Number(sp.page) || 1);
 
   const user = await currentUser();
   const mine = sp.mine === '1' && user ? user.id : null;
+  // Who is looking: a member sees theirs and the videos tagged to the channels they manage.
+  const viewer = viewerOf(user);
+  const myChannels = sp.mych === '1' && user ? user.id : null;
+  // A channel filter narrows the made videos; drafts (tagged on their project) are left out then.
+  const byChannel = Boolean(channel || myChannels || posting !== 'all');
   // A folder (from /folders): its id, or "none" for the videos in no folder.
   const folder = sp.folder === 'none' || /^[0-9a-f-]{36}$/i.test(sp.folder ?? '') ? sp.folder! : null;
   let folderList: FolderRow[] = [];
@@ -66,16 +93,18 @@ export default async function VideosPage({ searchParams }: { searchParams: Promi
   const draftCounts: Record<string, number> = {};
   let names = new Map<string, string>();
   let blocked = new Map<string, string | null>();
-  // Where each video was published (/channels: Mark as published…).
-  let published = new Map<string, PublishedPost[]>();
+  // The channels each video is meant for, with its posting state (video_targets), and our channels for the pickers.
+  let chips = new Map<string, TargetChip[]>();
+  let channelList: Awaited<ReturnType<typeof ownChannelChoices>> = [];
   let dbError: string | null = null;
   try {
     const brand = await currentBrand();
     if (brand) {
-      data = await listVideos({ brandId: brand.id, kind, q, status, range, sort, page: pageNo, mine, folder });
-      folderList = await listFolders(brand.id);
+      data = await listVideos({ brandId: brand.id, kind, q, status, range, from, to, sort, page: pageNo, mine, folder, viewer, channel, myChannels, posting });
+      folderList = await listFolders(brand.id, viewer);
+      channelList = await ownChannelChoices(brand.id, viewer);
       // Drafts only on the first page of the plain view (they are not videos yet, nor in folders); Edit video has none.
-      if (pageNo === 1 && !folder && kind !== 'edit' && (status === 'all' || status === 'working')) {
+      if (pageNo === 1 && !folder && !byChannel && kind !== 'edit' && (status === 'all' || status === 'working')) {
         const like = q ? `%${q}%` : null;
         drafts = await db
           .select({
@@ -95,12 +124,13 @@ export default async function VideosPage({ searchParams }: { searchParams: Promi
               kind === 'all' ? undefined : eq(socialProjects.adKind, kind),
               like ? or(ilike(socialProjects.name, like), ilike(socialProjects.productName, like)) : undefined,
               mine ? eq(socialProjects.createdBy, mine) : undefined,
+              visibleProjectSql(viewer, 'social_projects'),
             ),
           )
           .orderBy(desc(socialProjects.createdAt))
           .limit(30);
       }
-      if (!folder && (status === 'all' || status === 'working')) {
+      if (!folder && !byChannel && (status === 'all' || status === 'working')) {
         const like = q ? `%${q}%` : null;
         const perKind = await db
           .select({ kind: socialProjects.adKind, n: count() })
@@ -111,6 +141,7 @@ export default async function VideosPage({ searchParams }: { searchParams: Promi
               isNull(socialProjects.runId),
               like ? or(ilike(socialProjects.name, like), ilike(socialProjects.productName, like)) : undefined,
               mine ? eq(socialProjects.createdBy, mine) : undefined,
+              visibleProjectSql(viewer, 'social_projects'),
             ),
           )
           .groupBy(socialProjects.adKind);
@@ -119,7 +150,7 @@ export default async function VideosPage({ searchParams }: { searchParams: Promi
           draftCounts.all = (draftCounts.all ?? 0) + Number(r.n);
         }
       }
-      published = await publishedForRuns(brand.id, data.rows.map((r) => r.id));
+      chips = await chipsForRuns(brand.id, data.rows.map((r) => r.id));
       names = await makerNames([...data.rows.map((r) => r.createdBy), ...drafts.map((d) => d.createdBy)]);
       // "Save as template" is offered only where the save would not be refused.
       blocked = await templateBlockers(
@@ -133,13 +164,30 @@ export default async function VideosPage({ searchParams }: { searchParams: Promi
 
   const query = (patch: Partial<Params>) => {
     const next = new URLSearchParams();
-    const all = { kind, q, status, range, sort, page: String(pageNo), mine: sp.mine, folder: folder ?? undefined, ...patch };
+    const all = {
+      kind,
+      q,
+      status,
+      range,
+      from: from ?? undefined,
+      to: to ?? undefined,
+      sort,
+      page: String(pageNo),
+      mine: sp.mine,
+      folder: folder ?? undefined,
+      channel: channel ?? undefined,
+      mych: sp.mych,
+      posting,
+      ...patch,
+    };
     for (const [k, v] of Object.entries(all)) {
       if (
         !v ||
         (k === 'kind' && v === 'all') ||
         (k === 'status' && v === 'all') ||
         (k === 'range' && v === 'all') ||
+        (k === 'posting' && v === 'all') ||
+        ((k === 'from' || k === 'to') && (patch.range ?? range) !== 'custom') ||
         (k === 'sort' && v === 'newest') ||
         (k === 'page' && v === '1')
       )
@@ -151,7 +199,7 @@ export default async function VideosPage({ searchParams }: { searchParams: Promi
   };
 
   const rows = data?.rows ?? [];
-  const filtered = Boolean(q || status !== 'all' || range !== 'all' || mine);
+  const filtered = Boolean(q || status !== 'all' || range !== 'all' || mine || byChannel);
   const working = rows.some((r) => !RESTING.has(r.status)) || drafts.some((d) => d.status !== 'ready' && d.status !== 'failed');
 
   const cards: VideoCard[] = rows.map((r) => {
@@ -182,7 +230,7 @@ export default async function VideosPage({ searchParams }: { searchParams: Promi
       maker: r.createdBy ? (names.get(r.createdBy) ?? null) : null,
       canChange: mayChange(user, r.createdBy),
       folderId: r.folderId,
-      published: published.get(r.id) ?? [],
+      chips: chips.get(r.id) ?? [],
     };
   });
   const inFolder = folder === 'none' ? { name: 'Not in a folder' } : folder ? folderList.find((f) => f.id === folder) : null;
@@ -219,7 +267,19 @@ export default async function VideosPage({ searchParams }: { searchParams: Promi
         value={kind}
         tabs={KINDS.map((t) => ({ id: t.id, label: t.label, count: (data?.counts[t.id] ?? 0) + (draftCounts[t.id] ?? 0), href: query({ kind: t.id, page: '1' }) }))}
       />
-      <VideosFilters q={q} status={status} range={range} sort={sort} mine={Boolean(mine)} />
+      <VideosFilters
+        q={q}
+        status={status}
+        range={range}
+        from={from}
+        to={to}
+        sort={sort}
+        mine={Boolean(mine)}
+        channel={channel}
+        myChannels={Boolean(myChannels)}
+        posting={posting}
+        channels={channelList.map((c) => ({ id: c.id, platform: c.platform, handle: c.handle, name: c.name, managed: c.managed }))}
+      />
 
       {drafts.length > 0 && (
         <DraftsList
@@ -241,7 +301,7 @@ export default async function VideosPage({ searchParams }: { searchParams: Promi
           title={filtered ? 'No video matches' : folder ? 'This folder is empty' : 'No videos here yet'}
           action={
             filtered ? (
-              <Button href={query({ q: '', status: 'all', range: 'all', mine: undefined, page: '1' })}>Clear the filters</Button>
+              <Button href={query({ q: '', status: 'all', range: 'all', mine: undefined, channel: undefined, mych: undefined, posting: 'all', page: '1' })}>Clear the filters</Button>
             ) : folder ? (
               <Button href="/videos">Go to all videos</Button>
             ) : (
@@ -258,7 +318,11 @@ export default async function VideosPage({ searchParams }: { searchParams: Promi
               : 'Start from a proven reference video — the creator walks you through it.'}
         </Empty>
       ) : (
-        <VideosGrid items={cards} folders={folderList.map((f) => ({ id: f.id, name: f.name }))} />
+        <VideosGrid
+          items={cards}
+          folders={folderList.map((f) => ({ id: f.id, name: f.name }))}
+          channels={channelList.map((c) => ({ id: c.id, platform: c.platform, handle: c.handle, name: c.name, managed: c.managed }))}
+        />
       )}
 
       {data && data.pages > 1 && (

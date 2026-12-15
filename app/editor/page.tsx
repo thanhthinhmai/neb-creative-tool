@@ -4,6 +4,8 @@ import { db } from '@/lib/db';
 import { currentBrand } from '@/lib/db/brand';
 import { runs } from '@/lib/db/schema';
 import { NotBuilt } from '@/components/ui/NotBuilt';
+import { currentUser } from '@/lib/auth/server';
+import { visibleRunSql, viewerOf } from '@/lib/channels/access';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,7 +20,8 @@ export default async function EditorIndex() {
       ? await db
           .select()
           .from(runs)
-          .where(and(eq(runs.brandId, brand.id), eq(runs.status, 'ready')))
+          // A member: theirs and the ones tagged to the channels they manage (lib/channels/access.ts).
+          .where(and(eq(runs.brandId, brand.id), eq(runs.status, 'ready'), visibleRunSql(viewerOf(await currentUser()), 'runs')))
           .orderBy(desc(runs.createdAt))
           .limit(25)
       : [];

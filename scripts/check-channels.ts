@@ -1,12 +1,31 @@
 /**
  * Checks the pure parts of /channels (lib/channels): which platform a link is
  * on and how it is written, video ids from links, scores against the median,
- * one stats row per video per day, merging and ordering what a scan reads.
+ * one stats row per video per day, merging and ordering what a scan reads;
+ * videos tagged to our channels (lib/channels/rules.ts): the import's channel
+ * column, who sees what, a tag's status changes, hashtags and planned times.
  *   npx tsx scripts/check-channels.ts      (npm run check:channels)
  */
 import { ChannelLinkError, cleanVideoUrl, detectChannel, listingUrls, videoIdFromUrl } from '../lib/channels/platform';
 import { dueForScan, mergeById, newestFirst, planStat, rescore, sameDay } from '../lib/channels/score';
 import { fromRaw } from '../lib/channels/scan';
+import {
+  chipText,
+  channelVisible,
+  cleanCaption,
+  cleanHashtags,
+  dayRange,
+  managedFirst,
+  matchChannelCell,
+  nextStatus,
+  readDay,
+  readPlannedAt,
+  sortChips,
+  videoVisible,
+  type ChannelRef,
+  type TargetChip,
+} from '../lib/channels/rules';
+import { readImport, SAMPLE_CSV } from '../lib/social/importFile';
 
 let failed = 0;
 let passed = 0;
@@ -189,6 +208,88 @@ eq(
 );
 eq('upload_date only', fromRaw({ id: 'x', webpage_url: 'https://youtube.com/watch?v=x', upload_date: '20261201' }, 'youtube')?.publishedAt, new Date(Date.UTC(2026, 11, 1)));
 eq('no id', fromRaw({ title: 'x' }, 'tiktok'), null);
+
+// ── Tags: status changes ──
+eq('link from planned', nextStatus('planned', 'link'), 'published');
+eq('link from skipped', nextStatus('skipped', 'link'), 'published');
+eq('unlink published → planned', nextStatus('published', 'unlink'), 'planned');
+eq('unlink skipped stays skipped', nextStatus('skipped', 'unlink'), 'skipped');
+eq('skip planned', nextStatus('planned', 'skip'), 'skipped');
+eq('skip published refused', nextStatus('published', 'skip'), null);
+eq('plan skipped', nextStatus('skipped', 'plan'), 'planned');
+eq('plan published refused', nextStatus('published', 'plan'), null);
+
+// ── Caption, hashtags, planned time ──
+eq('hashtags normalized', cleanHashtags('summer, #linen  #Summer ##shirt'), '#summer #linen #shirt');
+eq('hashtags empty', cleanHashtags('  , # '), null);
+eq('caption trimmed', cleanCaption('  Hello\r\nworld  '), 'Hello\nworld');
+eq('caption empty', cleanCaption('   '), null);
+eq('caption capped', cleanCaption('x'.repeat(3000))?.length, 2200);
+eq('plannedAt left out', readPlannedAt(undefined), undefined);
+eq('plannedAt cleared', readPlannedAt(''), null);
+eq('plannedAt ISO', (readPlannedAt('2026-12-18T03:00:00.000Z') as Date).toISOString(), '2026-12-18T03:00:00.000Z');
+eq('plannedAt bad', typeof (readPlannedAt('next tuesday') as { error?: string }).error, 'string');
+
+// ── The import's channel column ──
+const own: ChannelRef[] = [
+  { id: 'a', platform: 'tiktok', url: 'https://www.tiktok.com/@ourbrand', handle: '@ourbrand', name: 'Our Brand' },
+  { id: 'b', platform: 'youtube', url: 'https://www.youtube.com/@ourbrand', handle: '@ourbrand', name: null },
+  { id: 'c', platform: 'instagram', url: 'https://www.instagram.com/shopvn/', handle: '@shopvn', name: 'Shop VN' },
+];
+eq('empty cell', matchChannelCell('', own), { ids: [], problems: [] });
+eq('one handle', matchChannelCell('@shopvn', own), { ids: ['c'], problems: [] });
+eq('handle without @, any case', matchChannelCell('ShopVN', own), { ids: ['c'], problems: [] });
+eq('by name', matchChannelCell('Shop VN', own), { ids: ['c'], problems: [] });
+eq('links, several with |', matchChannelCell('https://www.tiktok.com/@OurBrand?lang=en | youtube.com/@ourbrand/shorts', own), { ids: ['a', 'b'], problems: [] });
+eq('platform prefix picks one', matchChannelCell('TikTok @ourbrand|yt:@ourbrand', own), { ids: ['a', 'b'], problems: [] });
+eq('same twice once', matchChannelCell('@shopvn | shopvn', own).ids, ['c']);
+eq('ambiguous handle', matchChannelCell('@ourbrand', own).problems.length, 1);
+eq('ambiguous says how', /fits several/.test(matchChannelCell('@ourbrand', own).problems[0]), true);
+eq('unknown handle', matchChannelCell('@nobody', own), { ids: [], problems: ['unknown channel "@nobody" (not one of Our channels on Channels)'] });
+eq('unknown link', matchChannelCell('https://www.tiktok.com/@rival', own).problems.length, 1);
+eq('video link is a problem', /one video/.test(matchChannelCell('https://www.youtube.com/watch?v=abcdefghijk', own).problems[0] ?? ''), true);
+eq('known and unknown', matchChannelCell('@shopvn | @nobody', own), { ids: ['c'], problems: ['unknown channel "@nobody" (not one of Our channels on Channels)'] });
+
+// The file's Channel column is read (English and Vietnamese header).
+const csv = (header: string, cell: string) =>
+  readImport(Buffer.from(`Video link,Product name,${header}\r\nhttps://www.tiktok.com/@s/video/7300000000000000000,Mug,${cell}\r\n`), 'f.csv').rows[0];
+eq('channel column', csv('Channel', '@shopvn').channelText, '@shopvn');
+eq('kênh column', csv('Kênh', '"@a | @b"').channelText, '@a | @b');
+eq('no channel column', readImport(Buffer.from('Video link,Product name\r\nhttps://www.tiktok.com/@s/video/7300000000000000000,Mug\r\n'), 'f.csv').rows[0].channelText, '');
+eq('sample has the channel column', readImport(Buffer.from(SAMPLE_CSV), 'sample.csv').rows.map((r) => r.channelText), ['@ourbrand', 'https://www.tiktok.com/@ourbrand | https://www.youtube.com/@ourbrand']);
+eq('sample: no unused columns', readImport(Buffer.from(SAMPLE_CSV), 'sample.csv').problems, []);
+
+// ── Who sees what ──
+const owner = { id: 'o', role: 'owner' as const };
+const member = { id: 'm', role: 'member' as const };
+eq('owner sees any video', videoVisible(owner, { createdBy: 'x', channelIds: [] }, []), true);
+eq('no sign-in sees any video', videoVisible(null, { createdBy: null, channelIds: [] }, []), true);
+eq('member sees theirs', videoVisible(member, { createdBy: 'm', channelIds: [] }, []), true);
+eq('member sees their channel’s', videoVisible(member, { createdBy: 'x', channelIds: ['a', 'c'] }, ['c']), true);
+eq('member does not see others’', videoVisible(member, { createdBy: 'x', channelIds: ['a'] }, ['c']), false);
+eq('member does not see untagged old ones', videoVisible(member, { createdBy: null, channelIds: [] }, ['c']), false);
+eq('member sees competitors', channelVisible(member, { id: 'r', kind: 'competitor' }, []), true);
+eq('member sees our channel they manage', channelVisible(member, { id: 'a', kind: 'own' }, ['a']), true);
+eq('member does not see our other channels', channelVisible(member, { id: 'b', kind: 'own' }, ['a']), false);
+eq('owner sees all channels', channelVisible(owner, { id: 'b', kind: 'own' }, []), true);
+eq('managed first', managedFirst([{ id: 'a' }, { id: 'b' }, { id: 'c' }], ['c']).map((c) => [c.id, c.managed]), [['c', true], ['a', false], ['b', false]]);
+
+// ── Library: custom range, chips ──
+eq('day read', readDay('2026-12-01'), '2026-12-01');
+eq('day bad', readDay('12/01/2026'), null);
+const r1 = dayRange('2026-12-10', '2026-12-01');
+eq('range swapped', [r1.start?.getDate(), r1.end?.getDate()], [1, 11]);
+eq('range open end', dayRange('2026-12-10', null).end, null);
+const chip = (x: Partial<TargetChip>): TargetChip => ({ id: '1', channelId: 'a', platform: 'tiktok', channel: '@x', status: 'planned', plannedAt: null, url: null, views: null, ...x });
+const fmt = (n: number | null) => (n == null ? '–' : n >= 1000 ? `${n / 1000}K` : String(n));
+eq('chip to post', chipText(chip({ plannedAt: '2026-12-18T03:00:00Z' }), fmt, () => '18 Dec 10:00'), 'TikTok @x · to post · 18 Dec 10:00');
+eq('chip posted', chipText(chip({ status: 'published', views: 25000 }), fmt, () => ''), 'TikTok @x · posted · 25K views');
+eq('chip skipped', chipText(chip({ status: 'skipped' }), fmt, () => ''), 'TikTok @x · skipped');
+eq(
+  'chips order',
+  sortChips([chip({ id: 'p', status: 'published' }), chip({ id: 'late', plannedAt: '2026-12-20T00:00:00Z' }), chip({ id: 's', status: 'skipped' }), chip({ id: 'none' }), chip({ id: 'soon', plannedAt: '2026-12-18T00:00:00Z' })]).map((c) => c.id),
+  ['soon', 'late', 'none', 'p', 's'],
+);
 
 console.log(`${passed} passed, ${failed} failed.`);
 if (failed) process.exit(1);

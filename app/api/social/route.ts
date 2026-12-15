@@ -12,6 +12,9 @@ import { analyzeProject, saveProductPhoto } from '@/lib/social/project';
 import { validateVideoLink } from '@/lib/social/download';
 import { AD_KINDS, type AdKind } from '@/lib/voice/adapt';
 import { stampCreator } from '@/lib/library/creator';
+import { currentUser } from '@/lib/auth/server';
+import { formIds } from '@/lib/channels/input';
+import { tagVideo } from '@/lib/channels/targets';
 import { withIdempotency } from '@/lib/api/idempotency';
 import { formFile, formFiles, readUploads, readForm } from '@/lib/api/fetchUrl';
 
@@ -129,6 +132,9 @@ async function postHandler(req: Request) {
     })
     .returning();
   await stampCreator('project', project.id);
+  // The channels it is meant for (/create's Channels field): tags on the project, carried to its run.
+  const channelIds = formIds(form, 'channelIds');
+  if (channelIds.length) await tagVideo(brand.id, { projectId: project.id }, channelIds, (await currentUser())?.id ?? null);
 
   // Not awaited: the analysis outlives this request and reports through status.
   // Tracked, so a restart in the middle is noticed and the project can be tried again.

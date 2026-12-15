@@ -2,25 +2,43 @@ import { after, NextResponse } from 'next/server';
 import { and, eq } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import { currentBrand } from '@/lib/db/brand';
-import { channels } from '@/lib/db/schema';
+import { channelManagers, channels } from '@/lib/db/schema';
 import { currentUser } from '@/lib/auth/server';
 import { mayChange } from '@/lib/library/creator';
 import { ChannelLinkError, detectChannel, KINDS, PLATFORM_LABEL, type ChannelKind } from '@/lib/channels/platform';
 import { listChannels, scanChannelNow } from '@/lib/channels/store';
 import { cleanNote, readBody } from '@/lib/channels/input';
+import { managedOf, managersOf, viewerOf } from '@/lib/channels/access';
+import { channelVisible } from '@/lib/channels/rules';
+import { ownChannelChoices } from '@/lib/channels/targets';
 
-/** The brand's channels (?kind=own|competitor), each with its video count, total and median views, last scan. */
+/**
+ * The brand's channels (?kind=own|competitor), each with its video count, total and median views, last scan
+ * and managers. A member gets every competitor and the channels of ours they manage.
+ * ?for=tag: every one of OUR channels, short (id, platform, handle, name, url, managed), the ones the person
+ * manages first: what the Channels pickers list (anyone may tag a video with any of our channels).
+ */
 export async function GET(req: Request) {
   const brand = await currentBrand();
   if (!brand) return NextResponse.json({ channels: [] });
-  const k = new URL(req.url).searchParams.get('kind');
-  const kind = KINDS.includes(k as ChannelKind) ? (k as ChannelKind) : undefined;
+  const sp = new URL(req.url).searchParams;
   const user = await currentUser();
-  const list = await listChannels(brand.id, kind);
-  return NextResponse.json({ channels: list.map((c) => ({ ...c, canChange: mayChange(user, c.createdBy) })) });
+  const viewer = viewerOf(user);
+  if (sp.get('for') === 'tag') return NextResponse.json({ channels: await ownChannelChoices(brand.id, viewer) });
+  const k = sp.get('kind');
+  const kind = KINDS.includes(k as ChannelKind) ? (k as ChannelKind) : undefined;
+  const managed = await managedOf(viewer);
+  const list = (await listChannels(brand.id, kind)).filter((c) => channelVisible(viewer, c, managed));
+  const managers = await managersOf(list.map((c) => c.id));
+  return NextResponse.json({
+    channels: list.map((c) => ({ ...c, canChange: mayChange(user, c.createdBy), managers: managers.get(c.id) ?? [], managed: managed.includes(c.id) })),
+  });
 }
 
-/** Add a channel: { url, kind, note? }. Its first scan starts after the answer (it can take a minute). */
+/**
+ * Add a channel: { url, kind, note? }. Its first scan starts after the answer (it can take a minute).
+ * A member who adds one of our channels becomes its manager (else they could not see it).
+ */
 export async function POST(req: Request) {
   const brand = await currentBrand();
   if (!brand) return NextResponse.json({ error: 'No brand yet.' }, { status: 400 });
@@ -48,6 +66,7 @@ export async function POST(req: Request) {
     .returning();
   // Two adds of the same link at once: the second finds the unique index.
   if (!row) return NextResponse.json({ error: already(kind) }, { status: 409 });
+  if (kind === 'own' && user?.role === 'member') await db.insert(channelManagers).values({ channelId: row.id, userId: user.id }).onConflictDoNothing();
   after(() => scanChannelNow(row.id).then(() => undefined));
   return NextResponse.json(
     { channel: { id: row.id, platform: row.platform, kind: row.kind, url: row.url, handle: row.handle, note: row.note }, scanning: true },

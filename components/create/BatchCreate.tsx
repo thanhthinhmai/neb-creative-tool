@@ -21,6 +21,7 @@ import {
   confirmDialog,
   toast,
 } from '@/components/ui';
+import { ChannelMultiSelect, useOwnChannels } from '@/components/channels/ChannelPicker';
 
 interface Template {
   id: string;
@@ -35,6 +36,8 @@ interface Row {
   link: string;
   facts: string;
   photos: File[];
+  /** This product's channels; null = the batch's. */
+  channels: string[] | null;
 }
 interface BatchRow {
   id: string;
@@ -47,7 +50,7 @@ interface BatchRow {
 }
 
 let next = 1;
-const blank = (): Row => ({ key: next++, productName: '', link: '', facts: '', photos: [] });
+const blank = (): Row => ({ key: next++, productName: '', link: '', facts: '', photos: [], channels: null });
 
 /**
  * One template for many products (/create/batch): a row per product — a link
@@ -63,6 +66,9 @@ export function BatchCreate() {
   const [templateId, setTemplateId] = useState(params.get('template') ?? '');
   const [name, setName] = useState('');
   const [notes, setNotes] = useState('');
+  // Our channels every video is meant for (a product may have its own).
+  const [channelIds, setChannelIds] = useState<string[]>([]);
+  const ownChannels = useOwnChannels();
   const [rows, setRows] = useState<Row[]>([blank(), blank()]);
   const [estimate, setEstimate] = useState<{ perVideo: number; total: number; lines: { label: string; detail: string; credits: number }[] } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -123,7 +129,7 @@ export function BatchCreate() {
     form.set('name', name);
     form.set('confirmTotal', String(estimate.total));
     form.set('options', JSON.stringify({ notes }));
-    form.set('items', JSON.stringify(filled.map((r) => ({ productName: r.productName, link: r.link, facts: r.facts }))));
+    form.set('items', JSON.stringify(filled.map((r) => ({ productName: r.productName, link: r.link, facts: r.facts, channelIds: r.channels ?? channelIds }))));
     filled.forEach((r, i) => r.photos.forEach((f) => form.append(`photos_${i}`, f)));
     const res = await fetch('/api/social/batches', { method: 'POST', body: form }).catch(() => null);
     const j = res ? await res.json().catch(() => ({})) : {};
@@ -182,6 +188,11 @@ export function BatchCreate() {
                     <Textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
                   </Field>
                 </div>
+                <div className="sm:col-span-2">
+                  <Field label="Channels" hint="Optional: which of our channels every video is meant for. A product can have its own below.">
+                    <ChannelMultiSelect channels={ownChannels} value={channelIds} onChange={setChannelIds} compactList />
+                  </Field>
+                </div>
               </div>
             )}
           </Card>
@@ -235,6 +246,22 @@ export function BatchCreate() {
                         <span className="text-ink-3">or use the link’s photos</span>
                       )}
                     </label>
+                    {Boolean(ownChannels?.length) && (
+                      <div className="flex min-w-0 flex-wrap items-center gap-2 text-[13.5px] text-ink-2 sm:col-span-2">
+                        <div className="w-56">
+                          <Select
+                            controlSize="sm"
+                            aria-label={`Channels of product ${i + 1}`}
+                            value={r.channels ? 'own' : 'batch'}
+                            onChange={(e) => update(r.key, { channels: e.target.value === 'own' ? [...channelIds] : null })}
+                          >
+                            <option value="batch">Channels: as the batch</option>
+                            <option value="own">Channels: its own…</option>
+                          </Select>
+                        </div>
+                        {r.channels && <ChannelMultiSelect channels={ownChannels} value={r.channels} onChange={(ids) => update(r.key, { channels: ids })} compactList />}
+                      </div>
+                    )}
                   </div>
                 </div>
               ))}

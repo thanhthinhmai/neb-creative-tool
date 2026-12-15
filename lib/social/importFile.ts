@@ -27,11 +27,14 @@ export interface ImportRow {
   videoModel: string | null;
   /** Press Approve for the user as soon as it can be pressed (the clips are then made); null = the import's own choice. */
   autoApprove: boolean | null;
+  /** Our channels the video is meant for, as written (handles or links, several separated by |), and as matched (channels.id). */
+  channelText: string;
+  channelIds: string[];
 }
 
 export const MAX_IMPORT = 100;
 
-type Field = 'videoLink' | 'productName' | 'productLink' | 'photoLinks' | 'adKind' | 'name' | 'brief' | 'facts' | 'imageModel' | 'videoModel' | 'autoApprove';
+type Field = 'videoLink' | 'productName' | 'productLink' | 'photoLinks' | 'adKind' | 'name' | 'brief' | 'facts' | 'imageModel' | 'videoModel' | 'autoApprove' | 'channel';
 
 /** Header words → field. Compared lower-case, accents and punctuation removed. */
 const HEADERS: Record<Field, string[]> = {
@@ -45,6 +48,7 @@ const HEADERS: Record<Field, string[]> = {
   facts: ['facts', 'product facts', 'details', 'thong tin', 'thong tin san pham', 'mo ta'],
   imageModel: ['image model', 'model image', 'model anh', 'anh model', 'model tao anh', 'model ve anh'],
   videoModel: ['video model', 'model video', 'model tao video', 'model lam video'],
+  channel: ['channel', 'channels', 'kenh', 'cac kenh', 'kenh dang', 'dang len kenh', 'dang kenh'],
   autoApprove: ['auto approve', 'auto approve video', 'autoapprove', 'approve', 'auto', 'tu duyet', 'tu duyet approve video', 'tu dong duyet', 'tu approve', 'duyet tu dong'],
 };
 
@@ -286,6 +290,8 @@ export function readImport(buf: Buffer, fileName: string): { rows: ImportRow[]; 
       imageModel: null,
       videoModel: null,
       autoApprove: yesNo(get('autoApprove')),
+      channelText: get('channel').slice(0, 500),
+      channelIds: [],
     });
   }
   if (rows.length > MAX_IMPORT) problems.push(`${rows.length} rows: at most ${MAX_IMPORT} videos in one import.`);
@@ -307,9 +313,9 @@ export function rowProblems(r: Pick<ImportRow, 'videoLink' | 'productName' | 'pr
 
 /** The sample file offered for download: the headers and two example rows. */
 export const SAMPLE_CSV = [
-  'Video link,Product name,Product link,Photo links,Kind,Video name,Notes,Image model,Video model,Auto approve',
-  'https://www.tiktok.com/@shop/video/7300000000000000000,Linen shirt,https://example.com/products/linen-shirt,,Social,Linen shirt · summer,Light and breathable,Nano Banana 2.1,Omni 1.2 Flash,yes',
-  'https://www.instagram.com/reel/AbCdEf/,Ceramic mug,,https://example.com/mug-1.jpg https://example.com/mug-2.jpg,UGC,,,default,default,no',
+  'Video link,Product name,Product link,Photo links,Kind,Video name,Notes,Image model,Video model,Auto approve,Channel',
+  'https://www.tiktok.com/@shop/video/7300000000000000000,Linen shirt,https://example.com/products/linen-shirt,,Social,Linen shirt · summer,Light and breathable,Nano Banana 2.1,Omni 1.2 Flash,yes,@ourbrand',
+  'https://www.instagram.com/reel/AbCdEf/,Ceramic mug,,https://example.com/mug-1.jpg https://example.com/mug-2.jpg,UGC,,,default,default,no,https://www.tiktok.com/@ourbrand | https://www.youtube.com/@ourbrand',
 ].join('\r\n');
 
 /** A reference link checked the way POST /api/social does: null when fine, else why not. */

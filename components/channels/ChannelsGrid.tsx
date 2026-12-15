@@ -8,9 +8,9 @@ import { AutoRefresh } from '@/components/videos/AutoRefresh';
 import { ChannelLinkError, detectChannel, LISTABLE, PLATFORM_LABEL, type ChannelKind } from '@/lib/channels/platform';
 import { ago, compact } from '@/lib/channels/format';
 import type { ChannelSummary } from '@/lib/channels/store';
-import { EditChannelDialog, MORE_ICON, PlatformBadge, send, useScan } from './shared';
+import { EditChannelDialog, ManagersDialog, ManagersLine, MORE_ICON, PlatformBadge, send, useScan, type Manager } from './shared';
 
-export type ChannelCard = ChannelSummary & { canChange: boolean };
+export type ChannelCard = ChannelSummary & { canChange: boolean; managers: Manager[]; managed: boolean };
 
 const CHANNEL_ICON = (
   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -19,8 +19,11 @@ const CHANNEL_ICON = (
   </svg>
 );
 
-/** The channel cards of one tab of /channels: add, open, scan, rename, delete. */
-export function ChannelsGrid({ channels, kind }: { channels: ChannelCard[]; kind: ChannelKind }) {
+/**
+ * The channel cards of one tab of /channels: add, open, scan, rename, delete;
+ * on ours, who manages it (the owner sets it: `users` are the people to pick).
+ */
+export function ChannelsGrid({ channels, kind, users, member }: { channels: ChannelCard[]; kind: ChannelKind; users: Manager[] | null; member?: boolean }) {
   const [adding, setAdding] = useState(false);
   // A channel just added is read in the background: the list reloads itself until it is.
   const reading = channels.some((c) => !c.lastScanAt);
@@ -31,7 +34,7 @@ export function ChannelsGrid({ channels, kind }: { channels: ChannelCard[]; kind
       <div className="mb-3 flex min-h-9 flex-wrap items-center justify-between gap-2">
         <p className="text-[13.5px] text-ink-3">
           {channels.length ? `${channels.length} channel${channels.length === 1 ? '' : 's'}` : own ? 'No channels of yours yet' : 'No competitors yet'} · scanned
-          once a day
+          once a day{own && member ? ' · the ones you manage' : ''}
         </p>
         <Button size="sm" variant="primary" onClick={() => setAdding(true)}>
           + Add channel
@@ -47,14 +50,16 @@ export function ChannelsGrid({ channels, kind }: { channels: ChannelCard[]; kind
             </Button>
           }
         >
-          {own
+          {own && member
+            ? 'You see the channels of ours that you manage: the owner sets who manages each. A channel you add here is yours to manage.'
+            : own
             ? 'Paste the link of your TikTok, YouTube, Instagram or Facebook channel to see each video’s views over time, and mark which app video each post is.'
             : 'Paste a competitor’s channel link to see which of their videos did far better than their usual (outliers), and clone those in one click.'}
         </Empty>
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           {channels.map((c) => (
-            <Channel key={c.id} c={c} />
+            <Channel key={c.id} c={c} users={users} />
           ))}
         </div>
       )}
@@ -72,10 +77,11 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
-function Channel({ c }: { c: ChannelCard }) {
+function Channel({ c, users }: { c: ChannelCard; users: Manager[] | null }) {
   const router = useRouter();
   const { scanning, scan } = useScan(c.id);
   const [editing, setEditing] = useState(false);
+  const [managing, setManaging] = useState(false);
   const href = `/channels/${c.id}`;
   const title = c.name || c.handle;
   async function remove() {
@@ -130,6 +136,7 @@ function Channel({ c }: { c: ChannelCard }) {
         </div>
       </div>
       {c.note && <p className="line-clamp-2 text-secondary text-ink-2">{c.note}</p>}
+      {c.kind === 'own' && <ManagersLine managers={c.managers} className="-mt-1" />}
       <div className="grid grid-cols-4 gap-2">
         <Stat label="Videos" value={String(c.videoCount)} />
         <Stat label="Total views" value={c.totalViews > 0 ? compact(c.totalViews) : '–'} />
@@ -157,12 +164,14 @@ function Channel({ c }: { c: ChannelCard }) {
             { label: 'Open on ' + PLATFORM_LABEL[c.platform], onSelect: () => window.open(c.url, '_blank', 'noopener') },
             'divider',
             { label: 'Name and note…', onSelect: () => setEditing(true), disabled: !c.canChange },
+            c.kind === 'own' && users ? { label: 'Managers…', onSelect: () => setManaging(true) } : null,
             { label: c.kind === 'own' ? 'Move to Competitors' : 'Move to Our channels', onSelect: () => void move(), disabled: !c.canChange },
             { label: 'Delete channel', danger: true, onSelect: () => void remove(), disabled: !c.canChange },
           ]}
         />
       </div>
       {editing && <EditChannelDialog channel={c} onClose={() => setEditing(false)} />}
+      {managing && users && <ManagersDialog channel={c} users={users} onClose={() => setManaging(false)} />}
     </article>
   );
 }

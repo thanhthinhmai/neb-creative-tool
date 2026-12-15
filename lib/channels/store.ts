@@ -1,9 +1,11 @@
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { db } from '../db';
 import { channels, channelVideos, channelVideoStats, runs } from '../db/schema';
 import { cleanVideoUrl, PLATFORM_LABEL, videoIdFromUrl, type ChannelKind, type Platform } from './platform';
 import { listChannel, readVideo, type ScannedVideo } from './scan';
 import { planStat, rescore, type Numbers } from './score';
+import { ChannelError } from './errors';
+import { syncTargetsForPost } from './targets';
 
 /**
  * Channels in the database (/channels, /api/channels): scans stored, numbers
@@ -11,15 +13,7 @@ import { planStat, rescore, type Numbers } from './score';
  * Every read takes the brand, so nothing leaks across brands.
  */
 
-/** An error with the HTTP status the API answers with; the message is for the person. */
-export class ChannelError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
+export { ChannelError } from './errors';
 
 const UUID = /^[0-9a-f-]{36}$/i;
 type Raw = Record<string, unknown>;
@@ -217,6 +211,8 @@ export interface VideoInput {
   comments?: number | null;
   publishedAt?: Date | null;
   title?: string;
+  /** Who filed it (a tag made for it when the app video was not tagged to this channel). */
+  createdBy?: string | null;
 }
 
 /**
@@ -277,6 +273,8 @@ export async function addVideo(brandId: string, c: ChannelRow, input: VideoInput
   }
   await writeStat(video.id, nums, now);
   await rescoreChannel(c.id);
+  // Linked to an app video: its tag on this channel is published now (lib/channels/targets.ts).
+  if (input.runId) await syncTargetsForPost(video.id, input.createdBy ?? null);
   return { video, existed: Boolean(had), readError };
 }
 
@@ -290,7 +288,7 @@ export interface VideoPatch {
 }
 
 /** Change a video by hand: its app video, its numbers (written as today's), its date or title. */
-export async function updateVideo(brandId: string, v: ChannelVideoRow, patch: VideoPatch): Promise<ChannelVideoRow> {
+export async function updateVideo(brandId: string, v: ChannelVideoRow, patch: VideoPatch, createdBy: string | null = null): Promise<ChannelVideoRow> {
   if (patch.runId && !(await brandRun(brandId, patch.runId))) throw new ChannelError(404, 'That app video is gone — reload the page.');
   const set: Partial<typeof channelVideos.$inferInsert> = { updatedAt: new Date() };
   if (patch.runId !== undefined) set.runId = patch.runId;
@@ -305,6 +303,8 @@ export async function updateVideo(brandId: string, v: ChannelVideoRow, patch: Vi
     await writeStat(v.id, { views: row.views, likes: row.likes, comments: row.comments });
     await rescoreChannel(v.channelId);
   } else if (patch.publishedAt !== undefined) await rescoreChannel(v.channelId);
+  // Linked, moved or unlinked: the app videos' tags on this channel follow (published / to post again).
+  if (patch.runId !== undefined && patch.runId !== v.runId) await syncTargetsForPost(v.id, createdBy);
   return row;
 }
 
@@ -429,36 +429,6 @@ export async function videosForRun(brandId: string, runId: string) {
     outlier: v.outlier,
     channel: { id: c.id, platform: c.platform as Platform, kind: c.kind as ChannelKind, handle: c.handle, name: c.name },
   }));
-}
-
-/** Where each of these app videos was published, for the library cards: run id → its posts, newest first. */
-export async function publishedForRuns(brandId: string, runIds: string[]): Promise<Map<string, PublishedPost[]>> {
-  const ids = runIds.filter((id) => UUID.test(id));
-  const out = new Map<string, PublishedPost[]>();
-  if (!ids.length) return out;
-  const rows = await db
-    .select({ runId: channelVideos.runId, url: channelVideos.url, views: channelVideos.views, channelId: channels.id, platform: channels.platform, handle: channels.handle, name: channels.name })
-    .from(channelVideos)
-    .innerJoin(channels, eq(channels.id, channelVideos.channelId))
-    .where(and(inArray(channelVideos.runId, ids), eq(channels.brandId, brandId)))
-    .orderBy(desc(channelVideos.firstSeenAt));
-  for (const r of rows) {
-    if (!r.runId) continue;
-    const list = out.get(r.runId) ?? [];
-    list.push({ url: r.url, views: r.views, channelId: r.channelId, platform: r.platform as Platform, channel: r.name || r.handle });
-    out.set(r.runId, list);
-  }
-  return out;
-}
-
-/** One post of an app video on a channel, as the library card shows it. */
-export interface PublishedPost {
-  url: string;
-  views: number | null;
-  channelId: string;
-  platform: Platform;
-  /** The channel's name, else its handle. */
-  channel: string;
 }
 
 /** The brand's channels with when each was last scanned: what the schedule picks from (lib/channels/schedule.ts). */

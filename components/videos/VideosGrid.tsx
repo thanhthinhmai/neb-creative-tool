@@ -8,15 +8,15 @@ import { Badge, Button, Field, IconButton, Input, KindTag, Menu, Modal, confirmD
 import { SaveTemplateDialog, useTemplateSave } from '../templates/SaveTemplateButton';
 import { LibraryCard } from './LibraryCard';
 import { PublishDialog } from '../channels/PublishDialog';
+import { TagChannelsDialog, TargetsDialog, type OwnChannel } from '../channels/ChannelPicker';
 import { compact } from '@/lib/channels/format';
-import { PLATFORM_LABEL } from '@/lib/channels/platform';
-import type { PublishedPost } from '@/lib/channels/store';
+import { chipText, type TargetChip } from '@/lib/channels/rules';
 
 /**
  * The video cards of /videos and what can be done with them: open, download
  * (rendered afresh first when the video changed since), share for review,
- * rename, make again for another product, keep as a template, mark where it
- * was published (/channels), delete — one at a time or for the ticked ones
+ * rename, make again for another product, keep as a template, tag the
+ * channels it is meant for and mark where it was published (/channels), delete — one at a time or for the ticked ones
  * (ZIP download, one review link, delete).
  * A video still being made is not deleted (the server refuses it); members
  * change only the videos they made.
@@ -51,21 +51,38 @@ export interface VideoCard {
   canChange: boolean;
   /** The library folder it is filed in (/folders); null = none. */
   folderId: string | null;
-  /** Its posts on the brand's channels (/channels), newest first. */
-  published: PublishedPost[];
+  /** The channels it is meant for and where it went out (video_targets, plus posts filed before tags): to post first. */
+  chips: TargetChip[];
 }
 
-/** "Published on TikTok · @name · 25K views (+1 more)": the newest post, linked to its channel's page. */
-function PublishedLine({ posts }: { posts: PublishedPost[] }) {
-  if (!posts.length) return null;
-  const p = posts[0];
-  const all = posts.map((x) => `${PLATFORM_LABEL[x.platform]} · ${x.channel}${x.views != null ? ` · ${compact(x.views)} views` : ''}`).join('\n');
+const when = (iso: string) => new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+/**
+ * The channels a video is meant for, as small chips with their state: "TikTok @x · to post · 18 Dec 10:00",
+ * "TikTok @x · posted · 25K views". Two are shown, the rest behind "+N"; each opens its channel's page.
+ */
+function ChannelChips({ chips }: { chips: TargetChip[] }) {
+  if (!chips.length) return null;
+  const shown = chips.slice(0, 2);
+  const tone = (c: TargetChip) => (c.status === 'published' ? 'text-success' : c.status === 'planned' ? 'text-accent' : 'text-ink-4');
   return (
-    <Link href={`/channels/${p.channelId}`} className="line-clamp-2 break-words text-[12.5px] text-ink-3 hover:text-ink hover:underline" title={`Published on:\n${all}`}>
-      ▸ Published on {PLATFORM_LABEL[p.platform]} · {p.channel}
-      {p.views != null ? ` · ${compact(p.views)} views` : ''}
-      {posts.length > 1 ? ` (+${posts.length - 1} more)` : ''}
-    </Link>
+    <div className="flex flex-wrap gap-1" title={chips.map((c) => chipText(c, compact, when)).join('\n')} suppressHydrationWarning>
+      {shown.map((c) => (
+        <Link
+          key={c.id ?? c.channelId}
+          href={`/channels/${c.channelId}`}
+          className="inline-flex max-w-full items-center gap-1 truncate rounded-full border border-line bg-subtle px-2 py-0.5 text-[11.5px] text-ink-2 hover:border-line-strong hover:text-ink"
+        >
+          <span className={tone(c)} aria-hidden>
+            ●
+          </span>
+          <span className="truncate" suppressHydrationWarning>
+            {chipText(c, compact, when)}
+          </span>
+        </Link>
+      ))}
+      {chips.length > 2 && <span className="rounded-full border border-line px-2 py-0.5 text-[11.5px] text-ink-3">+{chips.length - 2}</span>}
+    </div>
   );
 }
 
@@ -180,7 +197,7 @@ async function shareLink(ids: string[]): Promise<string | null> {
   return url;
 }
 
-export function VideosGrid({ items, folders = [] }: { items: VideoCard[]; folders?: FolderChoice[] }) {
+export function VideosGrid({ items, folders = [], channels }: { items: VideoCard[]; folders?: FolderChoice[]; channels?: OwnChannel[] }) {
   const router = useRouter();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   // "Select" shows every checkbox (they otherwise appear on hover, or always on a phone).
@@ -201,6 +218,7 @@ export function VideosGrid({ items, folders = [] }: { items: VideoCard[]; folder
   }, [idsKey]);
   const [busy, setBusy] = useState<string | null>(null);
   const [moving, setMoving] = useState<string[] | null>(null);
+  const [tagging, setTagging] = useState<string[] | null>(null);
 
   function toggle(id: string, on: boolean) {
     setSelected((cur) => {
@@ -290,6 +308,9 @@ export function VideosGrid({ items, folders = [] }: { items: VideoCard[]; folder
               <Button size="sm" disabled={Boolean(busy)} onClick={() => setMoving([...selected])}>
                 Move to folder
               </Button>
+              <Button size="sm" disabled={Boolean(busy)} onClick={() => setTagging([...selected])}>
+                Tag channels
+              </Button>
               <Button size="sm" variant="danger" disabled={Boolean(busy)} onClick={() => void deleteSelected()}>
                 {busy === 'delete' ? 'Deleting…' : `Delete ${selected.size}`}
               </Button>
@@ -313,9 +334,20 @@ export function VideosGrid({ items, folders = [] }: { items: VideoCard[]; folder
             anySelected={selected.size > 0 || selecting}
             onToggle={toggle}
             onMove={() => setMoving([v.id])}
+            channels={channels}
           />
         ))}
       </div>
+      {tagging && (
+        <TagChannelsDialog
+          runIds={tagging}
+          channels={channels}
+          onClose={(done) => {
+            setTagging(null);
+            if (done) setSelected(new Set());
+          }}
+        />
+      )}
       {moving && (
         <MoveDialog
           ids={moving}
@@ -339,6 +371,7 @@ function Card({
   anySelected,
   onToggle,
   onMove,
+  channels,
 }: {
   v: VideoCard;
   ab: { label: string; count: number } | null;
@@ -347,11 +380,13 @@ function Card({
   anySelected: boolean;
   onToggle: (id: string, on: boolean) => void;
   onMove: () => void;
+  channels?: OwnChannel[];
 }) {
   const router = useRouter();
   const [renaming, setRenaming] = useState(false);
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [targeting, setTargeting] = useState(false);
   // Polled only while a save runs (the list says so, or one was just started here).
   const [track, setTrack] = useState(v.saving);
   const { save, setSave } = useTemplateSave(track && v.projectId ? v.projectId : null);
@@ -445,7 +480,7 @@ function Card({
         {v.seconds ? ` · ${v.seconds.toFixed(0)}s` : ''}
         {v.maker ? ` · by ${v.maker}` : ''}
       </p>
-      <PublishedLine posts={v.published} />
+      <ChannelChips chips={v.chips} />
       {folderName && (
         <Link href={`/videos?folder=${v.folderId}`} className="truncate text-[12.5px] text-ink-3 hover:text-ink hover:underline" title={`In the folder ${folderName}`}>
           ▸ {folderName}
@@ -501,7 +536,8 @@ function Card({
               : null,
             v.ready ? { label: v.shared ? 'Copy review link' : 'Share for review', onSelect: () => void shareLink([v.id]).then(() => router.refresh()) } : null,
             v.shared ? { label: 'Stop sharing', onSelect: () => void unshare() } : null,
-            // Which of our channels it went out on (/channels): its views are followed from then on.
+            // Which of our channels it is meant for (caption, hashtags, time), and which it went out on: its views are followed from then on.
+            { label: 'Channels…', onSelect: () => setTargeting(true) },
             v.ready ? { label: 'Mark as published…', onSelect: () => setPublishing(true) } : null,
             'divider',
             { label: v.folderId ? 'Move to another folder' : 'Move to folder', onSelect: onMove },
@@ -511,7 +547,16 @@ function Card({
         />
       </div>
       {renaming && <RenameDialog v={v} onClose={() => setRenaming(false)} />}
-      {publishing && <PublishDialog runId={v.id} name={v.name} onClose={() => setPublishing(false)} />}
+      {publishing && (
+        <PublishDialog
+          runId={v.id}
+          name={v.name}
+          // A channel it is tagged for and not posted on yet is the likely one.
+          prefer={v.chips.filter((c) => c.status === 'planned').map((c) => c.channelId)}
+          onClose={() => setPublishing(false)}
+        />
+      )}
+      {targeting && <TargetsDialog runId={v.id} name={v.name} channels={channels} onClose={() => setTargeting(false)} />}
       {v.projectId && (
         <SaveTemplateDialog
           projectId={v.projectId}

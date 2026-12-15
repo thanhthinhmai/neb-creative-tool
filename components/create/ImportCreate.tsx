@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Badge, Button, Card, CardHeader, Checkbox, Field, Input, Notice, PageHeader, PageShell, Select, Textarea, buttonClass, confirmDialog, toast } from '@/components/ui';
 import { ModelPicker, useModelOptions } from '../ModelPicker';
+import { channelLabel, useOwnChannels } from '../channels/ChannelPicker';
 
 interface Row {
   line: number;
@@ -20,6 +21,9 @@ interface Row {
   imageModel: string | null;
   videoModel: string | null;
   autoApprove: boolean | null;
+  /** The Channel column as written, and our channels it was matched to. */
+  channelText: string;
+  channelIds: string[];
   problems: string[];
 }
 
@@ -27,9 +31,9 @@ const KIND_LABEL = { social: 'Social', ugc: 'UGC', vsl: 'VSL' } as const;
 
 /** Kept in step with lib/social/importFile.ts SAMPLE_CSV (that one is what the server reads). */
 const SAMPLE = [
-  'Video link,Product name,Product link,Photo links,Kind,Video name,Notes,Image model,Video model,Auto approve',
-  'https://www.tiktok.com/@shop/video/7300000000000000000,Linen shirt,https://example.com/products/linen-shirt,,Social,Linen shirt · summer,Light and breathable,Nano Banana 2.1,Omni 1.2 Flash,yes',
-  'https://www.instagram.com/reel/AbCdEf/,Ceramic mug,,https://example.com/mug-1.jpg https://example.com/mug-2.jpg,UGC,,,default,default,no',
+  'Video link,Product name,Product link,Photo links,Kind,Video name,Notes,Image model,Video model,Auto approve,Channel',
+  'https://www.tiktok.com/@shop/video/7300000000000000000,Linen shirt,https://example.com/products/linen-shirt,,Social,Linen shirt · summer,Light and breathable,Nano Banana 2.1,Omni 1.2 Flash,yes,@ourbrand',
+  'https://www.instagram.com/reel/AbCdEf/,Ceramic mug,,https://example.com/mug-1.jpg https://example.com/mug-2.jpg,UGC,,,default,default,no,https://www.tiktok.com/@ourbrand | https://www.youtube.com/@ourbrand',
 ].join('\r\n');
 
 function downloadSample() {
@@ -49,6 +53,11 @@ function downloadSample() {
 export function ImportCreate() {
   const router = useRouter();
   const models = useModelOptions();
+  const ownChannels = useOwnChannels();
+  const channelName = (id: string) => {
+    const c = ownChannels?.find((x) => x.id === id);
+    return c ? channelLabel(c) : 'a channel';
+  };
   const [fileName, setFileName] = useState<string | null>(null);
   const [rows, setRows] = useState<Row[] | null>(null);
   const [problems, setProblems] = useState<string[]>([]);
@@ -138,7 +147,8 @@ export function ImportCreate() {
               Columns: <b className="font-medium text-ink-2">Video link</b> (TikTok, Instagram, YouTube Shorts, Facebook), <b className="font-medium text-ink-2">Product name</b>,{' '}
               <b className="font-medium text-ink-2">Product link</b> (its page gives photos and facts) or <b className="font-medium text-ink-2">Photo links</b> (several, separated by spaces), and
               optionally Kind (Social / UGC / VSL), Video name, Notes, Facts, <b className="font-medium text-ink-2">Image model</b> and <b className="font-medium text-ink-2">Video model</b> (as the pickers name them, e.g. Nano Banana 2.1, Omni 1.2 Flash; empty or &quot;default&quot; = the choice below) and{' '}
-              <b className="font-medium text-ink-2">Auto approve</b> (yes / no: when Approve can be pressed — frames drawn, nothing being redrawn, the checks and fixes done — the app presses it and the clips are made). Vietnamese headers work too (Link video mẫu, Tên sản phẩm, Model ảnh, Model video, Tự duyệt…). At most 100 rows.
+              <b className="font-medium text-ink-2">Auto approve</b> (yes / no: when Approve can be pressed — frames drawn, nothing being redrawn, the checks and fixes done — the app presses it and the clips are made) and{' '}
+              <b className="font-medium text-ink-2">Channel</b> (which of Our channels on Channels the video is meant for: its handle, e.g. @ourbrand, or its link; several separated by |). Vietnamese headers work too (Link video mẫu, Tên sản phẩm, Model ảnh, Model video, Tự duyệt, Kênh…). At most 100 rows.
             </>
           }
         />
@@ -173,7 +183,7 @@ export function ImportCreate() {
             </span>
           </div>
           <div className="mt-3 overflow-x-auto">
-            <table className="w-full min-w-[960px] text-left text-[13.5px]">
+            <table className="w-full min-w-[1100px] text-left text-[13.5px]">
               <thead className="border-y border-line bg-subtle text-caption text-ink-3">
                 <tr>
                   <th className="w-10 px-3 py-2" />
@@ -184,6 +194,7 @@ export function ImportCreate() {
                   <th className="px-3 py-2">Kind</th>
                   <th className="px-3 py-2">Models</th>
                   <th className="px-3 py-2">Auto approve</th>
+                  <th className="px-3 py-2">Channels</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
@@ -236,6 +247,17 @@ export function ImportCreate() {
                       </td>
                       <td className="px-3 py-2 align-top text-ink-2">
                         {r.autoApprove === null ? <span className="text-ink-3">default ({autoApprove ? 'yes' : 'no'})</span> : r.autoApprove ? 'Yes' : 'No'}
+                      </td>
+                      <td className="max-w-[220px] px-3 py-2 align-top text-ink-2">
+                        {r.channelIds.length ? (
+                          r.channelIds.map((id) => (
+                            <span key={id} className="block truncate">
+                              {channelName(id)}
+                            </span>
+                          ))
+                        ) : (
+                          <span className="text-ink-3">none</span>
+                        )}
                       </td>
                     </tr>
                   );

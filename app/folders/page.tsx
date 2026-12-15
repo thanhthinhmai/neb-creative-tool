@@ -3,6 +3,7 @@ import { describeDbError } from '@/lib/db';
 import { currentUser } from '@/lib/auth/server';
 import { listFolders, unfiledCount } from '@/lib/library/folders';
 import { mayChange } from '@/lib/library/creator';
+import { viewerOf } from '@/lib/channels/access';
 import { FoldersGrid, type FolderCard } from '@/components/folders/FoldersGrid';
 import { Notice, PageHeader, PageShell } from '@/components/ui';
 
@@ -21,8 +22,10 @@ export default async function FoldersPage() {
   try {
     const brand = await currentBrand();
     if (brand) {
-      const list = await listFolders(brand.id);
-      unfiled = await unfiledCount(brand.id);
+      // Counts of the videos this person's library shows (a member: theirs and their channels').
+      const viewer = viewerOf(user);
+      const list = await listFolders(brand.id, viewer);
+      unfiled = await unfiledCount(brand.id, viewer);
       cards = list.map((f) => ({ id: f.id, name: f.name, count: f.count, cover: f.cover, canChange: mayChange(user, f.createdBy) }));
     }
   } catch (err) {

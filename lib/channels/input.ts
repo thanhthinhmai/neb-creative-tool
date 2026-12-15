@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import { ChannelError, type VideoPatch } from './store';
+import type { TargetFields } from './targets';
+import { cleanCaption, cleanHashtags, readPlannedAt } from './rules';
 
 /** Request bodies of /api/channels and /api/channel-videos, read and checked; errors as ChannelError(400). */
 
@@ -62,3 +64,25 @@ export async function readBody(req: Request): Promise<Record<string, unknown>> {
   const b = await req.json().catch(() => ({}));
   return b && typeof b === 'object' && !Array.isArray(b) ? (b as Record<string, unknown>) : {};
 }
+
+/** A tag's fields from a body (caption, hashtags, plannedAt): left out = unchanged, "" or null = cleared. */
+export function targetFields(body: Record<string, unknown>): TargetFields {
+  const out: TargetFields = {};
+  if ('caption' in body) out.caption = cleanCaption(body.caption);
+  if ('hashtags' in body) out.hashtags = cleanHashtags(body.hashtags);
+  const p = readPlannedAt(body.plannedAt);
+  if (p && !(p instanceof Date)) throw new ChannelError(400, p.error);
+  if (p !== undefined) out.plannedAt = p as Date | null;
+  return out;
+}
+
+/** A list of ids from a body field (uuids only). */
+export const idList = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).filter((x) => UUID.test(x)) : []);
+
+/** Ids from a multipart field, sent once per id or comma-separated ("channelIds"). */
+export const formIds = (form: FormData, key: string): string[] =>
+  form
+    .getAll(key)
+    .flatMap((v) => String(v).split(','))
+    .map((s) => s.trim())
+    .filter((x) => UUID.test(x));

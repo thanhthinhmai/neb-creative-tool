@@ -13,6 +13,7 @@ import { VoiceLinesEditor, type EditableLine } from '../voice/VoiceLinesEditor';
 import { ModelPicker, useModelOptions } from '../ModelPicker';
 import { useDocPrefill } from '@/components/flo/useDocPrefill';
 import { useRemakePrefill } from '@/components/videos/useRemakePrefill';
+import { ChannelsField, ProjectChannelsField } from '@/components/channels/ChannelPicker';
 import { Badge, Button, Empty, Input, Notice, PageHeader, PageShell, Slider, Spinner, Textarea, buttonClass, confirmDialog, cx } from '@/components/ui';
 
 /**
@@ -140,6 +141,8 @@ export function CreateWizard() {
   // A saved AI Copywriter document (?doc=) becomes the brief.
   useDocPrefill((body) => setBrief(body));
   const [talent, setTalent] = useState('');
+  // Our channels the video is meant for (video_targets): saved on the project, carried to its run.
+  const [channelIds, setChannelIds] = useState<string[]>([]);
   const [templates, setTemplates] = useState<TemplateRow[]>([]);
   const [templateId, setTemplateId] = useState<string | null>(templateParam);
   // Does the chosen template suit this product (a warning only; checked when leaving the product step).
@@ -242,6 +245,7 @@ export function CreateWizard() {
     form.append('adKind', kind);
     form.append('voiceId', voiceId);
     form.append('textMode', textMode);
+    for (const c of channelIds) form.append('channelIds', c);
     const res = await fetch('/api/social', { method: 'POST', body: form }).catch(() => null);
     const j = res ? await res.json().catch(() => ({})) : {};
     setBusy(null);
@@ -266,6 +270,7 @@ export function CreateWizard() {
     form.append('adKind', kind);
     form.append('voiceId', voiceId);
     form.append('textMode', textMode);
+    for (const c of channelIds) form.append('channelIds', c);
     form.append('imageProvider', imageModel);
     form.append('videoProvider', videoModel);
     const res = await fetch(`/api/social/templates/${templateId}/use`, { method: 'POST', body: form }).catch(() => null);
@@ -734,6 +739,7 @@ export function CreateWizard() {
                     <Textarea rows={4} value={talent} onChange={(e) => setTalent(e.target.value)} placeholder="A woman about 24, long copper-red hair…" />
                   </Block>
                 </div>
+                {project ? <ProjectChannelsField projectId={project.id} disabled={locked} /> : <ChannelsField value={channelIds} onChange={setChannelIds} />}
               </div>
             )}
 
@@ -1016,6 +1022,7 @@ export function CreateWizard() {
                     </div>
                   </Block>
                 )}
+                {project && !locked && <ProjectChannelsField projectId={project.id} />}
                 {!locked && (
                   <div className="grid gap-x-4 md:grid-cols-2">
                     <ModelPicker variant="dropdown" title="Image model" name="image-model" options={models.image} value={imageModel} onChange={setImageModel} />

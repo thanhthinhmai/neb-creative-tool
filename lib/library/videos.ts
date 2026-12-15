@@ -1,5 +1,7 @@
 import { sql, type SQL } from 'drizzle-orm';
 import { db } from '../db';
+import { visibleRunSql } from '../channels/access';
+import { dayRange, type PostingFilter, type Viewer } from '../channels/rules';
 
 /**
  * The video library's query: one page of runs with search, filters and real
@@ -13,7 +15,7 @@ import { db } from '../db';
 
 export type Kind = 'social' | 'ugc' | 'vsl' | 'edit';
 export type StatusGroup = 'ready' | 'review' | 'working' | 'failed';
-export type Range = 'today' | 'week' | 'month' | 'all';
+export type Range = 'today' | 'week' | 'month' | 'all' | 'custom';
 export type Sort = 'newest' | 'oldest' | 'name';
 
 export const PAGE_SIZE = 24;
@@ -30,6 +32,17 @@ export interface VideoQuery {
   mine?: string | null;
   /** Only the videos filed in this folder (folders.id), or 'none' for those in no folder. */
   folder?: string | null;
+  /** range 'custom': local days YYYY-MM-DD, either may be open. */
+  from?: string | null;
+  to?: string | null;
+  /** Who is looking: a member sees theirs and the videos tagged to the channels they manage (lib/channels/access.ts). */
+  viewer?: Viewer;
+  /** Only the videos tagged to this one of our channels (channels.id), or 'none' for those tagged to none. */
+  channel?: string | null;
+  /** Only the videos tagged to a channel this user manages (app_users.id). */
+  myChannels?: string | null;
+  /** Only the videos with a tag in this posting state (on the channel filter's channel, when one is picked). */
+  posting?: PostingFilter;
 }
 
 export interface VideoRow {
@@ -77,9 +90,23 @@ function where(q: VideoQuery, withKind: boolean): SQL {
     const like = `%${term.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
     parts.push(sql`(r.name ilike ${like} or exists (select 1 from social_projects sp where sp.run_id = r.id and sp.product_name ilike ${like}))`);
   }
-  if (q.range && q.range !== 'all') {
+  if (q.range === 'custom') {
+    const { start, end } = dayRange(q.from ?? null, q.to ?? null);
+    if (start) parts.push(sql`r.created_at >= ${start.toISOString()}`);
+    if (end) parts.push(sql`r.created_at < ${end.toISOString()}`);
+  } else if (q.range && q.range !== 'all') {
     const days = q.range === 'today' ? 1 : q.range === 'week' ? 7 : 31;
     parts.push(sql`r.created_at > now() - make_interval(days => ${days})`);
+  }
+  if (q.viewer !== undefined) parts.push(visibleRunSql(q.viewer));
+  // The channel filters: one tag row must match them all (that channel, one I manage, that state).
+  if (q.channel === 'none') parts.push(sql`not exists (select 1 from video_targets t where t.run_id = r.id)`);
+  else {
+    const t: SQL[] = [];
+    if (q.channel) t.push(sql`t.channel_id = ${q.channel}`);
+    if (q.myChannels) t.push(sql`t.channel_id in (select m.channel_id from channel_managers m where m.user_id = ${q.myChannels})`);
+    if (q.posting && q.posting !== 'all') t.push(sql`t.status = ${q.posting}`);
+    if (t.length) parts.push(sql`exists (select 1 from video_targets t where t.run_id = r.id and ${sql.join(t, sql` and `)})`);
   }
   return sql.join(parts, sql` and `);
 }
@@ -108,19 +135,20 @@ export async function listVideos(
   return { rows, total, counts, page: at, pages };
 }
 
-/** Videos by id, with the same fields and outdated rule as the list. */
-export async function getVideos(brandId: string, ids: string[]): Promise<VideoRow[]> {
+/** Videos by id, with the same fields and outdated rule as the list; a viewer given sees only what the library would show them. */
+export async function getVideos(brandId: string, ids: string[], viewer?: Viewer): Promise<VideoRow[]> {
   const list = ids.filter((x) => /^[0-9a-f-]{36}$/i.test(x));
   if (!list.length) return [];
   const inList = sql.join(
     list.map((x) => sql`${x}`),
     sql`, `,
   );
-  return selectRows(sql`r.brand_id = ${brandId} and r.id in (${inList})`, sql`r.created_at desc`, list.length, 0);
+  const seen = viewer !== undefined ? visibleRunSql(viewer) : sql`true`;
+  return selectRows(sql`r.brand_id = ${brandId} and r.id in (${inList}) and ${seen}`, sql`r.created_at desc`, list.length, 0);
 }
 
-export async function getVideo(brandId: string, id: string): Promise<VideoRow | null> {
-  return (await getVideos(brandId, [id]))[0] ?? null;
+export async function getVideo(brandId: string, id: string, viewer?: Viewer): Promise<VideoRow | null> {
+  return (await getVideos(brandId, [id], viewer))[0] ?? null;
 }
 
 async function selectRows(filter: SQL, order: SQL, limit: number, offset: number): Promise<VideoRow[]> {

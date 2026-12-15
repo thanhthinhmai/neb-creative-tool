@@ -1,6 +1,8 @@
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '../db';
 import { folders, runs } from '../db/schema';
+import { visibleRunSql } from '../channels/access';
+import type { Viewer } from '../channels/rules';
 
 /**
  * Library folders (/folders): named groups of videos, per brand. A video is
@@ -29,14 +31,15 @@ export const cleanFolderName = (v: unknown) =>
     .trim()
     .slice(0, 80);
 
-/** Every folder of the brand by name, with its video count and cover. */
-export async function listFolders(brandId: string): Promise<FolderRow[]> {
+/** Every folder of the brand by name, with its video count and cover (of the videos this viewer sees, when one is given). */
+export async function listFolders(brandId: string, viewer?: Viewer): Promise<FolderRow[]> {
+  const seen = viewer !== undefined ? visibleRunSql(viewer) : sql`true`;
   const raw = rowsOf(
     await db.execute(sql`
       select f.id, f.name, f.created_by, f.created_at,
-        (select count(*)::int from runs r where r.folder_id = f.id) as n,
+        (select count(*)::int from runs r where r.folder_id = f.id and ${seen}) as n,
         (select s.frame_url from runs r join segments s on s.run_id = r.id and s.index = 0
-          where r.folder_id = f.id and s.frame_url is not null order by r.created_at desc limit 1) as cover
+          where r.folder_id = f.id and s.frame_url is not null and ${seen} order by r.created_at desc limit 1) as cover
       from folders f
       where f.brand_id = ${brandId}
       order by lower(f.name) asc, f.created_at asc`),
@@ -51,9 +54,10 @@ export async function listFolders(brandId: string): Promise<FolderRow[]> {
   }));
 }
 
-/** Videos of the brand in no folder. */
-export async function unfiledCount(brandId: string): Promise<number> {
-  const [row] = rowsOf(await db.execute(sql`select count(*)::int as n from runs r where r.brand_id = ${brandId} and r.folder_id is null`));
+/** Videos of the brand in no folder (that this viewer sees, when one is given). */
+export async function unfiledCount(brandId: string, viewer?: Viewer): Promise<number> {
+  const seen = viewer !== undefined ? visibleRunSql(viewer) : sql`true`;
+  const [row] = rowsOf(await db.execute(sql`select count(*)::int as n from runs r where r.brand_id = ${brandId} and r.folder_id is null and ${seen}`));
   return Number(row?.n ?? 0);
 }
 

@@ -12,6 +12,7 @@ import { AD_KINDS } from '@/lib/voice/adapt';
 import { getSetting } from '@/lib/settings/general';
 import { recoverInterrupted, stillPreparing } from '@/lib/social/background';
 import { notFound, socialInBrand } from '@/lib/api/guard';
+import { dropProjectTargets } from '@/lib/channels/targets';
 
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
@@ -93,6 +94,8 @@ export async function DELETE(_req: Request, ctx: { params: Promise<{ id: string 
   if (stillPreparing(project)) {
     return NextResponse.json({ error: 'It is still being prepared — delete it once that finishes.' }, { status: 409 });
   }
+  // Its channel tags that never reached a run go with it (a run's own stay).
+  await dropProjectTargets(id);
   await db.delete(socialProjects).where(eq(socialProjects.id, id));
   return NextResponse.json({ ok: true });
 }

@@ -22,11 +22,28 @@ const numOrNull = (s: string) => {
 };
 
 /**
- * "Mark as published…" (Videos ⋯): which of our channels an app video went out
- * on, and the post's link. The post joins that channel's list, linked to the
- * video, so its views are followed from then on.
+ * "Mark as published…" (Videos ⋯) and "Mark as posted…" (a channel's To post
+ * list): which of our channels an app video went out on, and the post's link.
+ * The post joins that channel's list, linked to the video, so its views are
+ * followed from then on, and the video's tag on that channel becomes posted.
+ * `prefer`: channels to pick first (the ones it is tagged for, not posted on
+ * yet); `channelId`: the channel, fixed.
  */
-export function PublishDialog({ runId, name, onClose }: { runId: string; name: string; onClose: () => void }) {
+export function PublishDialog({
+  runId,
+  name,
+  prefer = [],
+  channelId: fixed,
+  title = 'Mark as published',
+  onClose,
+}: {
+  runId: string;
+  name: string;
+  prefer?: string[];
+  channelId?: string;
+  title?: string;
+  onClose: () => void;
+}) {
   const router = useRouter();
   const [list, setList] = useState<OwnChannel[] | null>(null);
   const [channelId, setChannelId] = useState('');
@@ -38,25 +55,29 @@ export function PublishDialog({ runId, name, onClose }: { runId: string; name: s
 
   useEffect(() => {
     let alive = true;
-    void fetch('/api/channels?kind=own', { cache: 'no-store' })
+    // Every one of our channels (anyone may file a post on any), the ones this person manages first.
+    void fetch('/api/channels?for=tag', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : { channels: [] }))
       .then((j) => {
         if (!alive) return;
         const cs: OwnChannel[] = j.channels ?? [];
         setList(cs);
-        setChannelId(cs[0]?.id ?? '');
+        setChannelId((fixed && cs.find((c) => c.id === fixed)?.id) || cs.find((c) => prefer.includes(c.id))?.id || cs[0]?.id || '');
       })
       .catch(() => alive && setList([]));
     return () => {
       alive = false;
     };
+    // Once, on opening.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // The link's platform picks the channel when there is one on it.
   function onUrl(v: string) {
     setUrl(v);
+    if (fixed) return;
     const p = videoIdFromUrl(v)?.platform;
-    const match = p && list?.find((c) => c.platform === p);
+    const match = p && (list?.find((c) => c.platform === p && prefer.includes(c.id)) ?? list?.find((c) => c.platform === p));
     if (match && list?.find((c) => c.id === channelId)?.platform !== p) setChannelId(match.id);
   }
 
@@ -84,13 +105,14 @@ export function PublishDialog({ runId, name, onClose }: { runId: string; name: s
       },
     );
     onClose();
+    router.refresh();
   }
 
   return (
     <Modal
       open
       onClose={onClose}
-      title="Mark as published"
+      title={title}
       description={`Where "${name}" went out: the channel and the post's link.`}
       footer={
         <>
@@ -98,7 +120,7 @@ export function PublishDialog({ runId, name, onClose }: { runId: string; name: s
             Cancel
           </Button>
           <Button variant="primary" disabled={busy || !channelId || !url.trim()} onClick={() => void save()}>
-            {busy ? 'Reading the post…' : 'Mark as published'}
+            {busy ? 'Reading the post…' : title}
           </Button>
         </>
       }
@@ -121,10 +143,10 @@ export function PublishDialog({ runId, name, onClose }: { runId: string; name: s
             <Input data-autofocus value={url} onChange={(e) => onUrl(e.target.value)} placeholder="https://www.tiktok.com/@brand/video/…" />
           </Field>
           <Field label="Channel">
-            <Select value={channelId} onChange={(e) => setChannelId(e.target.value)}>
+            <Select value={channelId} disabled={Boolean(fixed)} onChange={(e) => setChannelId(e.target.value)}>
               {list.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {PLATFORM_LABEL[c.platform]} · {c.name || c.handle}
+                  {`${PLATFORM_LABEL[c.platform]} · ${c.name || c.handle}${prefer.includes(c.id) ? ' (tagged)' : ''}`}
                 </option>
               ))}
             </Select>

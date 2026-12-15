@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { currentBrand } from '@/lib/db/brand';
 import { getVideo } from '@/lib/library/videos';
+import { currentUser } from '@/lib/auth/server';
+import { viewerOf } from '@/lib/channels/access';
 import { contentDisposition, fileName, localBytes } from '@/lib/library/download';
 
 /**
@@ -13,7 +15,8 @@ import { contentDisposition, fileName, localBytes } from '@/lib/library/download
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
   const brand = await currentBrand();
-  const v = brand ? await getVideo(brand.id, id) : null;
+  // A member downloads only what their library shows them (lib/channels/access.ts).
+  const v = brand ? await getVideo(brand.id, id, viewerOf(await currentUser())) : null;
   if (!v) return NextResponse.json({ error: 'not found' }, { status: 404 });
   if (!v.exportUrl) return NextResponse.json({ error: 'Not exported yet.', outdated: true }, { status: 409 });
   if (v.outdated && !new URL(req.url).searchParams.has('any')) {
