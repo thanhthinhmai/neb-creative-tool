@@ -116,6 +116,8 @@ export function CreateWizard() {
   const templateParam = params.get('template');
   // Handed a script (the AI Copywriter): "Only a script", carried on to the script wizard.
   const scriptParam = params.get('script');
+  // "Clone this" on a competitor's video (/channels): its link filled in as the reference.
+  const linkParam = params.get('link');
   const models = useModelOptions();
 
   // ── Before the project exists (steps 1–2) ──
@@ -124,7 +126,7 @@ export function CreateWizard() {
   const [kindChoice, setKind] = useState<AdKindId>('ugc');
   const [source, setSource] = useState<Source>(templateParam ? 'template' : scriptParam ? 'script' : 'reference');
   const [aspect, setAspect] = useState('9:16');
-  const [link, setLink] = useState('');
+  const [link, setLink] = useState(linkParam ?? '');
   const [videoFile, setVideoFile] = useState<File | null>(null);
   // Files picked here, or image links pasted (the server downloads those: lib/api/fetchUrl.ts formFiles).
   const [photos, setPhotos] = useState<(File | string)[]>([]);
@@ -159,6 +161,8 @@ export function CreateWizard() {
   const [estimate, setEstimate] = useState<Estimate | null>(null);
 
   useEffect(() => {
+    // A competitor's video sent here by "Clone this" (/channels) is cloned as Social (still changeable at step 1).
+    if (linkParam) pickKind('social');
     void fetch('/api/social/templates', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => {

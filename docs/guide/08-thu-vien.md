@@ -12,6 +12,7 @@ Tìm lại video đã làm, biến video tốt thành template để làm cho s�
   - **Remake for another product**: làm lại video này cho sản phẩm khác.
   - **☆ Save as template**: lưu thành template.
   - **Share for review** / **Copy review link** / **Stop sharing**.
+  - **Mark as published…**: ghi lại video đã đăng lên kênh nào, để theo dõi lượt xem (xem [Channels](09-kenh.md)).
   - **Move to folder**, Rename, Delete. Video xoá vào thùng rác và bị xoá hẳn sau 1 tuần.
 - Đánh dấu nhiều thẻ để tải ZIP, chia sẻ, chuyển thư mục hoặc xoá cùng lúc.
 
@@ -35,6 +36,11 @@ Menu của thẻ template: sửa tên, loại sản phẩm, ghi chú kiểm tra;
 - Bỏ video vào thư mục: ở Videos, menu ⋯ → **Move to folder** (tạo thư mục mới ngay tại đó cũng được).
 - Chỉ xoá được thư mục rỗng.
 
+## Channels
+
+[Channels](/channels) theo dõi kênh TikTok, YouTube, Instagram, Facebook của mình và của đối thủ: lượt xem từng video theo ngày, video vượt trội để clone. Xem [Channels: kênh của mình và đối thủ](09-kenh.md).
+
 ## Đọc tiếp
 
-- [Quản trị: thành viên, cài đặt, sao lưu](09-quan-tri.md)
+- [Channels: kênh của mình và đối thủ](09-kenh.md)
+- [Quản trị: thành viên, cài đặt, sao lưu](10-quan-tri.md)

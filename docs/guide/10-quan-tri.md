@@ -17,7 +17,7 @@ Mọi thứ trong bài này nằm ở [Settings](/settings). Chỉ chủ app m�
 | **Notifications** | Báo qua Telegram, Discord, Slack |
 | **Activity** | Nhật ký sự kiện tài khoản 14 ngày gần nhất |
 | **Users** | Người được đăng nhập |
-| **API tokens**, **Webhooks** | Cho agent và hệ thống khác. Xem [Agent và API](10-agent-va-api.md) |
+| **API tokens**, **Webhooks** | Cho agent và hệ thống khác. Xem [Agent và API](11-agent-va-api.md) |
 | **Backup** | Sao lưu dữ liệu |
 
 ## Thêm thành viên
@@ -49,5 +49,5 @@ Tab **Backup** có hai phần:
 
 ## Đọc tiếp
 
-- [Agent và API](10-agent-va-api.md)
-- [Lỗi thường gặp](11-loi-thuong-gap.md)
+- [Agent và API](11-agent-va-api.md)
+- [Lỗi thường gặp](12-loi-thuong-gap.md)

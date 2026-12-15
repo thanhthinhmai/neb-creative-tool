@@ -7,6 +7,7 @@ import { listVideos, PAGE_SIZE, RESTING, type Kind, type Range, type Sort, type 
 import { makerNames, mayChange } from '@/lib/library/creator';
 import { templateBlockers } from '@/lib/social/templateCheck';
 import { listFolders, type FolderRow } from '@/lib/library/folders';
+import { publishedForRuns, type PublishedPost } from '@/lib/channels/store';
 import { DraftsList } from '@/components/videos/DraftsList';
 import { VideosGrid, type VideoCard } from '@/components/videos/VideosGrid';
 import { VideosFilters } from '@/components/videos/VideosFilters';
@@ -65,6 +66,8 @@ export default async function VideosPage({ searchParams }: { searchParams: Promi
   const draftCounts: Record<string, number> = {};
   let names = new Map<string, string>();
   let blocked = new Map<string, string | null>();
+  // Where each video was published (/channels: Mark as published…).
+  let published = new Map<string, PublishedPost[]>();
   let dbError: string | null = null;
   try {
     const brand = await currentBrand();
@@ -116,6 +119,7 @@ export default async function VideosPage({ searchParams }: { searchParams: Promi
           draftCounts.all = (draftCounts.all ?? 0) + Number(r.n);
         }
       }
+      published = await publishedForRuns(brand.id, data.rows.map((r) => r.id));
       names = await makerNames([...data.rows.map((r) => r.createdBy), ...drafts.map((d) => d.createdBy)]);
       // "Save as template" is offered only where the save would not be refused.
       blocked = await templateBlockers(
@@ -178,6 +182,7 @@ export default async function VideosPage({ searchParams }: { searchParams: Promi
       maker: r.createdBy ? (names.get(r.createdBy) ?? null) : null,
       canChange: mayChange(user, r.createdBy),
       folderId: r.folderId,
+      published: published.get(r.id) ?? [],
     };
   });
   const inFolder = folder === 'none' ? { name: 'Not in a folder' } : folder ? folderList.find((f) => f.id === folder) : null;

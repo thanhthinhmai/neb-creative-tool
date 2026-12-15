@@ -1,10 +1,12 @@
 import {
+  bigint,
   boolean,
   doublePrecision,
   index,
   integer,
   jsonb,
   pgTable,
+  real,
   text,
   timestamp,
   uniqueIndex,
@@ -194,6 +196,91 @@ export const folders = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('folders_brand_idx').on(t.brandId, t.name)],
+);
+
+/**
+ * Social channels of the brand (/channels): our own, to see how what we post
+ * does, and competitors', to find their outliers worth cloning. Read with
+ * yt-dlp, never signed in (lib/channels); Instagram and Facebook usually need
+ * a sign-in to list, so their videos are added by link and counted by hand.
+ */
+export const channels = pgTable(
+  'channels',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    brandId: uuid('brand_id')
+      .notNull()
+      .references(() => brands.id, { onDelete: 'cascade' }),
+    /** 'tiktok' | 'youtube' | 'instagram' | 'facebook' */
+    platform: text('platform').notNull(),
+    /** 'own' | 'competitor' */
+    kind: text('kind').notNull(),
+    /** The profile link, normalized (lib/channels/platform.ts): one row per channel per brand. */
+    url: text('url').notNull(),
+    handle: text('handle').notNull(),
+    /** The name shown; the platform's when null (filled by a scan, kept once renamed). */
+    name: text('name'),
+    note: text('note'),
+    followerCount: bigint('follower_count', { mode: 'number' }),
+    /** Median views of its latest videos: what "×N median" is measured against. */
+    medianViews: bigint('median_views', { mode: 'number' }),
+    lastScanAt: timestamp('last_scan_at', { withTimezone: true }),
+    /** Why the last scan failed (shown on the card); null after a good one. */
+    lastScanError: text('last_scan_error'),
+    createdBy: uuid('created_by'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('channels_brand_url_uidx').on(t.brandId, t.url), index('channels_brand_idx').on(t.brandId)],
+);
+
+/** A video on a channel, read by a scan or added by link; run_id = the app video it is (Mark as published…). */
+export const channelVideos = pgTable(
+  'channel_videos',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    channelId: uuid('channel_id')
+      .notNull()
+      .references(() => channels.id, { onDelete: 'cascade' }),
+    /** The platform's video id (the link itself when none can be read from it). */
+    platformId: text('platform_id').notNull(),
+    url: text('url').notNull(),
+    title: text('title').notNull().default(''),
+    durationS: real('duration_s'),
+    publishedAt: timestamp('published_at', { withTimezone: true }),
+    thumbnailUrl: text('thumbnail_url'),
+    runId: uuid('run_id').references(() => runs.id, { onDelete: 'set null' }),
+    views: bigint('views', { mode: 'number' }),
+    likes: bigint('likes', { mode: 'number' }),
+    comments: bigint('comments', { mode: 'number' }),
+    /** Views ÷ the channel's median views. */
+    score: real('score'),
+    outlier: boolean('outlier').notNull().default(false),
+    /** 'scan' | 'manual' */
+    source: text('source').notNull().default('scan'),
+    firstSeenAt: timestamp('first_seen_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('channel_videos_channel_platform_uidx').on(t.channelId, t.platformId),
+    index('channel_videos_channel_idx').on(t.channelId),
+    index('channel_videos_run_idx').on(t.runId),
+  ],
+);
+
+/** A video's numbers over time: one row per video per day (today's is updated, not added to). */
+export const channelVideoStats = pgTable(
+  'channel_video_stats',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    videoId: uuid('video_id')
+      .notNull()
+      .references(() => channelVideos.id, { onDelete: 'cascade' }),
+    at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+    views: bigint('views', { mode: 'number' }),
+    likes: bigint('likes', { mode: 'number' }),
+    comments: bigint('comments', { mode: 'number' }),
+  },
+  (t) => [index('channel_video_stats_video_at_idx').on(t.videoId, t.at)],
 );
 
 /**

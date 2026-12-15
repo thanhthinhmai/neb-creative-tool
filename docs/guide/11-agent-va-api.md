@@ -41,4 +41,4 @@ Mục **API docs** trong menu mở trang Swagger: mọi lệnh API, tham số, v
 
 ## Đọc tiếp
 
-- [Quản trị](09-quan-tri.md)
+- [Quản trị](10-quan-tri.md)

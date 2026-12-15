@@ -32,6 +32,7 @@ const TAG_ORDER = [
   'Static Ads',
   'Videos',
   'Templates',
+  'Channels',
   'References',
   'Brand',
   'Share',

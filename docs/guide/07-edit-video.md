@@ -32,4 +32,4 @@ Bấm **Erase area**. Kéo khung (tối đa 6) lên chỗ cần xoá, rồi bấ
 
 ## Đọc tiếp
 
-- [Lỗi thường gặp](11-loi-thuong-gap.md)
+- [Lỗi thường gặp](12-loi-thuong-gap.md)

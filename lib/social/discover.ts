@@ -58,10 +58,14 @@ function checkLink(raw: string): string {
   return u.toString();
 }
 
-async function ytdlp(args: string[]): Promise<string> {
+/**
+ * Run yt-dlp (no cookies, no config) and return its output; a failure becomes
+ * an Error with a message for the person. Shared with lib/channels/scan.ts.
+ */
+export async function ytdlp(args: string[], timeoutMs: number = TIMEOUT_MS): Promise<string> {
   const bin = await ytdlpPath();
   try {
-    const { stdout } = await exec(bin, ['--no-warnings', '--ignore-config', ...args], { timeout: TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+    const { stdout } = await exec(bin, ['--no-warnings', '--ignore-config', ...args], { timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024, windowsHide: true });
     return String(stdout);
   } catch (err) {
     const e = err as { stderr?: string; message?: string };
@@ -73,18 +77,21 @@ async function ytdlp(args: string[]): Promise<string> {
   }
 }
 
-const median = (xs: number[]) => {
+export const median = (xs: number[]) => {
   const s = [...xs].sort((a, b) => a - b);
   return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : null;
 };
 
+/** One video's views against the channel's median: ×N, and whether that makes it an outlier. Pure. */
+export function scoreOf(views: number | null | undefined, med: number | null | undefined): { score: number | null; outlier: boolean } {
+  const score = views != null && med ? +(views / med).toFixed(2) : null;
+  return { score, outlier: score != null && score >= DISCOVER_LIMITS.outlier };
+}
+
 /** Score a list of videos against its median views. Pure: what the tests check. */
 export function scoreVideos(rows: Omit<ChannelVideo, 'score' | 'outlier'>[]): { medianViews: number | null; videos: ChannelVideo[] } {
   const med = median(rows.map((r) => r.views).filter((v): v is number => v != null && v >= 0));
-  const videos = rows.map((r) => {
-    const score = r.views != null && med ? +(r.views / med).toFixed(2) : null;
-    return { ...r, score, outlier: score != null && score >= DISCOVER_LIMITS.outlier };
-  });
+  const videos = rows.map((r) => ({ ...r, ...scoreOf(r.views, med) }));
   videos.sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
   return { medianViews: med, videos };
 }

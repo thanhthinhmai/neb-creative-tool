@@ -52,7 +52,7 @@ Sau khi **Read again and replace the sound**, phải mở Editor và **xuất l�
 
 ## "Creative Flow is locked"
 
-License hết hạn hoặc bị thu hồi. Dữ liệu không mất. Nhập key mới ở khay → **License…**. Xem [Quản trị](09-quan-tri.md).
+License hết hạn hoặc bị thu hồi. Dữ liệu không mất. Nhập key mới ở khay → **License…**. Xem [Quản trị](10-quan-tri.md).
 
 ## Đóng cửa sổ rồi mà app vẫn chạy
 

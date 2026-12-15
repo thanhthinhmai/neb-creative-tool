@@ -1,7 +1,8 @@
 /**
  * Runs once when the app server starts. Node only: the daily database backup
  * (lib/backup/db.ts) checks every 10 minutes whether today's dump is due;
- * the Claude · plan sign-ins are kept fresh (lib/claudeCode/fresh.ts).
+ * the Claude · plan sign-ins are kept fresh (lib/claudeCode/fresh.ts); channels
+ * are scanned daily (lib/channels/schedule.ts).
  */
 export async function register() {
   if (process.env.NEXT_RUNTIME === 'nodejs') {
@@ -10,5 +11,8 @@ export async function register() {
     // Claude · plan sign-ins refreshed while unused, so they do not lapse (lib/claudeCode/fresh.ts).
     const { startClaudeKeepAlive } = await import('./lib/claudeCode/fresh');
     startClaudeKeepAlive();
+    // Channels (/channels) not scanned for a day are scanned, a few every half hour (lib/channels/schedule.ts).
+    const { startChannelScanSchedule } = await import('./lib/channels/schedule');
+    startChannelScanSchedule();
   }
 }

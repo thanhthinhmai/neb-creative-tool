@@ -1,0 +1,1567 @@
+{
+  "tags": [
+    {
+      "name": "Channels",
+      "description": "The brand's social channels (/channels): our own and competitors' on TikTok, YouTube (Shorts and videos), Instagram and Facebook, and the videos on them with their views, likes and comments over time (one stats row per video per day). Channels are read with yt-dlp, never signed in: TikTok and YouTube list their latest 40 videos; Instagram and Facebook show a profile's videos only to a signed-in account, so their scans fail with a message and videos are added by link (numbers read when the site allows it, else typed in). Each video gets score = views ÷ the median views of the channel's latest 40 videos; 3× or more is an outlier. A schedule in the app server scans up to 3 channels not scanned for 24 h every 30 minutes (env CHANNEL_SCAN=off turns it off). Nothing is ever posted to a platform."
+    }
+  ],
+  "paths": {
+    "/api/channels": {
+      "get": {
+        "summary": "List the brand's channels",
+        "description": "Every channel of the current brand (oldest first), optionally of one kind, each with its video count, total views, median views, outliers, followers and last scan. canChange says whether the signed-in user may rename or delete it. With no brand: { channels: [] }.",
+        "operationId": "Channels_list",
+        "tags": [
+          "Channels"
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "description": "Only our channels (own) or only competitors (competitor).",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "own",
+                "competitor"
+              ],
+              "description": "own = Our channels; competitor = Competitors."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The channels.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelListResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Add a channel",
+        "description": "Detects the platform from the link and normalizes it (tiktok.com/@name; youtube.com/@name, /channel/UC…, /c/name, /user/name — a tab like /shorts is dropped; instagram.com/name; facebook.com/page or profile.php?id=…). A link to one video (except a TikTok video, whose profile is in the link) or to another site is refused with what to paste instead. Recorded as made by the signed-in user. The first scan starts after the answer (it takes up to a minute or two for a YouTube channel); poll GET /api/channels for lastScanAt.",
+        "operationId": "Channels_create",
+        "tags": [
+          "Channels"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "url",
+                  "kind"
+                ],
+                "properties": {
+                  "url": {
+                    "type": "string",
+                    "description": "The channel or profile link (https:// may be left out).",
+                    "example": "https://www.tiktok.com/@brand"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "own",
+                      "competitor"
+                    ],
+                    "description": "own = Our channels; competitor = Competitors."
+                  },
+                  "note": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "description": "Why it is followed (optional)."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Added; the first scan is running.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelCreateResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No brand yet, kind missing or wrong, or the link is not a channel we can follow (the message says what to paste).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "That channel (same normalized link) is already in the brand. Message names the tab it is in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/channels/{id}": {
+      "patch": {
+        "summary": "Rename a channel, change its note or kind",
+        "description": "Any of name, note, kind. An empty name goes back to the platform's name (filled by the next scan). The owner may change any channel; a member only the channels they added.",
+        "operationId": "Channels_update",
+        "tags": [
+          "Channels"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Channel id (channels.id)",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "maxLength": 120,
+                    "nullable": true,
+                    "description": "Shown instead of the platform's name; empty = the platform's."
+                  },
+                  "note": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "nullable": true
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "own",
+                      "competitor"
+                    ],
+                    "description": "own = Our channels; competitor = Competitors."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelUpdateResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Nothing to change, or kind is not own/competitor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member changing a channel someone else added. Message: \"Only the owner, or the person who made it, can change or delete this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such channel in the current brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete a channel",
+        "description": "Deletes the channel, its videos and their numbers over time (foreign keys cascade). App videos linked to its posts are not touched. Nothing changes on the platform. The owner, or the member who added it.",
+        "operationId": "Channels_delete",
+        "tags": [
+          "Channels"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Channel id (channels.id)",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member changing a channel someone else added. Message: \"Only the owner, or the person who made it, can change or delete this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such channel in the current brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/channels/{id}/scan": {
+      "post": {
+        "summary": "Scan a channel now",
+        "description": "Reads the channel's latest 40 videos (YouTube: the Shorts and Videos tabs merged, newest first; Shorts are read one by one for their numbers, so this takes up to a minute or two) and stores them: a video already listed keeps its app video link, its source and any number the site did not give this time. Today's stats row of each video is written (updated if there is one), scores and outliers are worked out again, and the channel's median, followers (when given) and last scan are set. A scan already running for the channel is waited for, not started twice. Anyone signed in may scan.",
+        "operationId": "Channels_scan",
+        "tags": [
+          "Channels"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Channel id (channels.id)",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Scanned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelScanResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such channel in the current brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The channel could not be read (Instagram and Facebook: a sign-in is needed; else the site's reason). Kept on the channel as lastScanError.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/channels/{id}/videos": {
+      "get": {
+        "summary": "List a channel's videos",
+        "description": "Every video stored for the channel, each with its numbers by day for the last 90 days (oldest first: the sparkline) and the app video it is (run id + name), if linked.",
+        "operationId": "Channels_videos",
+        "tags": [
+          "Channels"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Channel id (channels.id)",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "recent (published date, or first seen; default) · views (most first) · score (best ×median first).",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "recent",
+                "views",
+                "score"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The channel and its videos.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelVideosResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such channel in the current brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Add a video by link",
+        "description": "Adds one video to the channel (source manual), e.g. from Videos › Mark as published… with runId. The video is read first (yt-dlp, no sign-in): what the site gives wins, the numbers sent fill in what it does not. When the read fails (Instagram, Facebook mostly) the video is added with the numbers sent and readError says why. A video already on the channel (same platform id) is updated instead: linked to runId and given the numbers (200, existed: true). The numbers are written as today's stats row and the channel is scored again. Anyone signed in may add.",
+        "operationId": "Channels_addVideo",
+        "tags": [
+          "Channels"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Channel id (channels.id)",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "url"
+                ],
+                "properties": {
+                  "url": {
+                    "type": "string",
+                    "description": "The link of one video on the same platform as the channel.",
+                    "example": "https://www.tiktok.com/@brand/video/7715566325514489118"
+                  },
+                  "runId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "nullable": true,
+                    "description": "The app video (runs.id) this post is."
+                  },
+                  "views": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "nullable": true,
+                    "description": "Views (whole number ≥ 0; null clears it).",
+                    "example": 12000
+                  },
+                  "likes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "nullable": true,
+                    "description": "Likes (whole number ≥ 0; null clears it).",
+                    "example": 12000
+                  },
+                  "comments": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "nullable": true,
+                    "description": "Comments (whole number ≥ 0; null clears it).",
+                    "example": 12000
+                  },
+                  "publishedAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "nullable": true,
+                    "description": "When it was posted, if the site does not say (YYYY-MM-DD or ISO)."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "It was already on the channel: linked and updated.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelVideoAddResponseDto"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Added.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelVideoAddResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a video link, a link on another platform than the channel, or a number or date that is not one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such channel in the current brand (\"not found\"), or runId is not a video of the brand.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/channel-videos": {
+      "get": {
+        "summary": "Where an app video was published",
+        "description": "The posts linked to an app video (runs.id) on the brand's channels, newest first, with their numbers and channel.",
+        "operationId": "ChannelVideos_forRun",
+        "tags": [
+          "Channels"
+        ],
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "query",
+            "required": true,
+            "description": "The app video (runs.id).",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Its posts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelVideosForRunResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No runId, or not a uuid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/channel-videos/{id}": {
+      "patch": {
+        "summary": "Edit a video by hand",
+        "description": "Any of runId (null unlinks), views, likes, comments, publishedAt, title. Numbers sent become today's stats row (updated if there is one) and the channel is scored again. Anyone signed in (as adding a video is).",
+        "operationId": "ChannelVideos_update",
+        "tags": [
+          "Channels"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Channel video id (channel_videos.id)",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "runId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "nullable": true,
+                    "description": "The app video this post is; null unlinks."
+                  },
+                  "views": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "nullable": true,
+                    "description": "Views (whole number ≥ 0; null clears it).",
+                    "example": 12000
+                  },
+                  "likes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "nullable": true,
+                    "description": "Likes (whole number ≥ 0; null clears it).",
+                    "example": 12000
+                  },
+                  "comments": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "nullable": true,
+                    "description": "Comments (whole number ≥ 0; null clears it).",
+                    "example": 12000
+                  },
+                  "publishedAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "nullable": true
+                  },
+                  "title": {
+                    "type": "string",
+                    "maxLength": 300
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelVideoUpdateResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Nothing to change, or a value that is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such video in the current brand (\"not found\"), or runId is not a video of the brand.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Remove a video from a channel's list",
+        "description": "Removes the video and its numbers over time; the channel is scored again. A scan adds it back while it is among the channel's latest 40. The owner, or the member who added the channel.",
+        "operationId": "ChannelVideos_delete",
+        "tags": [
+          "Channels"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Channel video id (channel_videos.id)",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member changing a channel someone else added. Message: \"Only the owner, or the person who made it, can change or delete this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such video in the current brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/channel-videos/{id}/refresh": {
+      "post": {
+        "summary": "Read a video's numbers again",
+        "description": "Reads the one video from the site (yt-dlp, no sign-in) and stores its numbers, title, cover and duration; writes today's stats row and scores the channel again. On a failure nothing changes (422 with the reason). Anyone signed in.",
+        "operationId": "ChannelVideos_refresh",
+        "tags": [
+          "Channels"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Channel video id (channel_videos.id)",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelVideoUpdateResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such video in the current brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The video could not be read (e.g. Instagram/Facebook need a sign-in): the numbers stay as they were.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "schemas": {
+    "ChannelDto": {
+      "type": "object",
+      "required": [
+        "id",
+        "platform",
+        "kind",
+        "url",
+        "handle",
+        "name",
+        "note",
+        "followers",
+        "medianViews",
+        "lastScanAt",
+        "lastScanError",
+        "createdBy",
+        "createdAt",
+        "videoCount",
+        "totalViews",
+        "outliers",
+        "canChange"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "platform": {
+          "type": "string",
+          "enum": [
+            "tiktok",
+            "youtube",
+            "instagram",
+            "facebook"
+          ]
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "own",
+            "competitor"
+          ],
+          "description": "own = Our channels; competitor = Competitors."
+        },
+        "url": {
+          "type": "string",
+          "description": "Normalized profile link.",
+          "example": "https://www.tiktok.com/@brand"
+        },
+        "handle": {
+          "type": "string",
+          "example": "@brand"
+        },
+        "name": {
+          "type": "string",
+          "nullable": true,
+          "description": "Given by a person, else the platform's (from a scan)."
+        },
+        "note": {
+          "type": "string",
+          "nullable": true
+        },
+        "followers": {
+          "type": "integer",
+          "nullable": true,
+          "description": "When the site gives it (YouTube; not TikTok without a sign-in)."
+        },
+        "medianViews": {
+          "type": "integer",
+          "nullable": true,
+          "description": "Median views of its latest 40 videos."
+        },
+        "lastScanAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true,
+          "description": "Last scan, good or not; null = not scanned yet (the first scan may be running)."
+        },
+        "lastScanError": {
+          "type": "string",
+          "nullable": true,
+          "description": "Why the last scan failed; null after a good one."
+        },
+        "createdBy": {
+          "type": "string",
+          "format": "uuid",
+          "nullable": true
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "videoCount": {
+          "type": "integer"
+        },
+        "totalViews": {
+          "type": "integer",
+          "description": "Sum of its stored videos' views."
+        },
+        "outliers": {
+          "type": "integer",
+          "description": "Videos with 3× the median views or more."
+        },
+        "canChange": {
+          "type": "boolean",
+          "description": "The signed-in user may rename, move or delete it."
+        }
+      }
+    },
+    "ChannelListResponseDto": {
+      "type": "object",
+      "required": [
+        "channels"
+      ],
+      "properties": {
+        "channels": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ChannelDto"
+          }
+        }
+      }
+    },
+    "ChannelCreateResponseDto": {
+      "type": "object",
+      "required": [
+        "channel",
+        "scanning"
+      ],
+      "properties": {
+        "channel": {
+          "type": "object",
+          "required": [
+            "id",
+            "platform",
+            "kind",
+            "url",
+            "handle",
+            "note"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "platform": {
+              "type": "string",
+              "enum": [
+                "tiktok",
+                "youtube",
+                "instagram",
+                "facebook"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "own",
+                "competitor"
+              ],
+              "description": "own = Our channels; competitor = Competitors."
+            },
+            "url": {
+              "type": "string"
+            },
+            "handle": {
+              "type": "string"
+            },
+            "note": {
+              "type": "string",
+              "nullable": true
+            }
+          }
+        },
+        "scanning": {
+          "type": "boolean",
+          "example": true
+        }
+      }
+    },
+    "ChannelUpdateResponseDto": {
+      "type": "object",
+      "required": [
+        "ok",
+        "channel"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "example": true
+        },
+        "channel": {
+          "type": "object",
+          "required": [
+            "id",
+            "name",
+            "note",
+            "kind"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "name": {
+              "type": "string",
+              "nullable": true
+            },
+            "note": {
+              "type": "string",
+              "nullable": true
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "own",
+                "competitor"
+              ],
+              "description": "own = Our channels; competitor = Competitors."
+            }
+          }
+        }
+      }
+    },
+    "ChannelScanResponseDto": {
+      "type": "object",
+      "required": [
+        "ok",
+        "videos",
+        "added",
+        "outliers",
+        "medianViews"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "example": true
+        },
+        "videos": {
+          "type": "integer",
+          "description": "Videos read this time.",
+          "example": 40
+        },
+        "added": {
+          "type": "integer",
+          "description": "Of those, new to the list.",
+          "example": 3
+        },
+        "outliers": {
+          "type": "integer",
+          "description": "Outliers on the channel now.",
+          "example": 2
+        },
+        "medianViews": {
+          "type": "integer",
+          "nullable": true,
+          "example": 15400
+        }
+      }
+    },
+    "ChannelVideoStatDto": {
+      "type": "object",
+      "required": [
+        "at",
+        "views",
+        "likes",
+        "comments"
+      ],
+      "properties": {
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "views": {
+          "type": "integer",
+          "nullable": true
+        },
+        "likes": {
+          "type": "integer",
+          "nullable": true
+        },
+        "comments": {
+          "type": "integer",
+          "nullable": true
+        }
+      }
+    },
+    "ChannelVideoDto": {
+      "type": "object",
+      "required": [
+        "id",
+        "platformId",
+        "url",
+        "title",
+        "durationS",
+        "publishedAt",
+        "thumbnailUrl",
+        "views",
+        "likes",
+        "comments",
+        "score",
+        "outlier",
+        "source",
+        "firstSeenAt",
+        "updatedAt",
+        "run",
+        "history"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "platformId": {
+          "type": "string",
+          "description": "The platform's video id (the link when none can be read from it)."
+        },
+        "url": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "durationS": {
+          "type": "number",
+          "nullable": true
+        },
+        "publishedAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true,
+          "description": "YouTube long videos: approximate (\"3 days ago\")."
+        },
+        "thumbnailUrl": {
+          "type": "string",
+          "nullable": true,
+          "description": "The platform's cover link (TikTok's expire after a day or two; the next scan brings a fresh one)."
+        },
+        "views": {
+          "type": "integer",
+          "nullable": true
+        },
+        "likes": {
+          "type": "integer",
+          "nullable": true
+        },
+        "comments": {
+          "type": "integer",
+          "nullable": true
+        },
+        "score": {
+          "type": "number",
+          "nullable": true,
+          "description": "Views ÷ the channel's median views.",
+          "example": 4.2
+        },
+        "outlier": {
+          "type": "boolean",
+          "description": "score ≥ 3."
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "scan",
+            "manual"
+          ]
+        },
+        "firstSeenAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "run": {
+          "type": "object",
+          "nullable": true,
+          "required": [
+            "id",
+            "name"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "description": "The app video this post is."
+        },
+        "history": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ChannelVideoStatDto"
+          },
+          "description": "Numbers by day, last 90 days, oldest first."
+        }
+      }
+    },
+    "ChannelVideosResponseDto": {
+      "type": "object",
+      "required": [
+        "channel",
+        "videos"
+      ],
+      "properties": {
+        "channel": {
+          "type": "object",
+          "required": [
+            "id",
+            "platform",
+            "kind",
+            "url",
+            "handle",
+            "name",
+            "medianViews",
+            "followers"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "platform": {
+              "type": "string",
+              "enum": [
+                "tiktok",
+                "youtube",
+                "instagram",
+                "facebook"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "own",
+                "competitor"
+              ],
+              "description": "own = Our channels; competitor = Competitors."
+            },
+            "url": {
+              "type": "string"
+            },
+            "handle": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string",
+              "nullable": true
+            },
+            "medianViews": {
+              "type": "integer",
+              "nullable": true
+            },
+            "followers": {
+              "type": "integer",
+              "nullable": true
+            }
+          }
+        },
+        "videos": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ChannelVideoDto"
+          }
+        }
+      }
+    },
+    "ChannelVideoRowDto": {
+      "type": "object",
+      "description": "A stored channel video (channel_videos row).",
+      "required": [
+        "id",
+        "channelId",
+        "platformId",
+        "url",
+        "title",
+        "runId",
+        "views",
+        "likes",
+        "comments",
+        "score",
+        "outlier",
+        "source"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "channelId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "platformId": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "durationS": {
+          "type": "number",
+          "nullable": true
+        },
+        "publishedAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true
+        },
+        "thumbnailUrl": {
+          "type": "string",
+          "nullable": true
+        },
+        "runId": {
+          "type": "string",
+          "format": "uuid",
+          "nullable": true
+        },
+        "views": {
+          "type": "integer",
+          "nullable": true
+        },
+        "likes": {
+          "type": "integer",
+          "nullable": true
+        },
+        "comments": {
+          "type": "integer",
+          "nullable": true
+        },
+        "score": {
+          "type": "number",
+          "nullable": true
+        },
+        "outlier": {
+          "type": "boolean"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "scan",
+            "manual"
+          ]
+        },
+        "firstSeenAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "ChannelVideoAddResponseDto": {
+      "type": "object",
+      "required": [
+        "video",
+        "existed",
+        "readError"
+      ],
+      "properties": {
+        "video": {
+          "$ref": "#/components/schemas/ChannelVideoRowDto"
+        },
+        "existed": {
+          "type": "boolean",
+          "description": "It was already on the channel: updated, not added."
+        },
+        "readError": {
+          "type": "string",
+          "nullable": true,
+          "description": "Why the site could not be read; the numbers sent were kept."
+        }
+      }
+    },
+    "ChannelVideoUpdateResponseDto": {
+      "type": "object",
+      "required": [
+        "ok",
+        "video"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "example": true
+        },
+        "video": {
+          "$ref": "#/components/schemas/ChannelVideoRowDto"
+        }
+      }
+    },
+    "ChannelVideosForRunResponseDto": {
+      "type": "object",
+      "required": [
+        "videos"
+      ],
+      "properties": {
+        "videos": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "url",
+              "title",
+              "publishedAt",
+              "views",
+              "likes",
+              "comments",
+              "score",
+              "outlier",
+              "channel"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "url": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "publishedAt": {
+                "type": "string",
+                "format": "date-time",
+                "nullable": true
+              },
+              "views": {
+                "type": "integer",
+                "nullable": true
+              },
+              "likes": {
+                "type": "integer",
+                "nullable": true
+              },
+              "comments": {
+                "type": "integer",
+                "nullable": true
+              },
+              "score": {
+                "type": "number",
+                "nullable": true
+              },
+              "outlier": {
+                "type": "boolean"
+              },
+              "channel": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "platform",
+                  "kind",
+                  "handle",
+                  "name"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "platform": {
+                    "type": "string",
+                    "enum": [
+                      "tiktok",
+                      "youtube",
+                      "instagram",
+                      "facebook"
+                    ]
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "own",
+                      "competitor"
+                    ],
+                    "description": "own = Our channels; competitor = Competitors."
+                  },
+                  "handle": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -49,6 +49,14 @@ const ICONS: Record<string, React.ReactNode> = {
     </>
   ),
   folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />,
+  // A rising line over bars: views of the channels' videos over time.
+  channels: (
+    <>
+      <path d="M3 3v16a2 2 0 0 0 2 2h16" />
+      <path d="M7 17v-3M11 17v-6M15 17v-4M19 17V8" />
+      <path d="m7 10 4-4 4 3 5-5" />
+    </>
+  ),
   template: (
     <>
       <rect x="3" y="3" width="18" height="7" rx="1" />
@@ -129,6 +137,7 @@ const LIBRARY: Item[] = [
   { href: '/videos', label: 'Videos', icon: 'videos', also: ['/runs', '/editor', '/social'] },
   { href: '/templates', label: 'Templates', icon: 'template' },
   { href: '/folders', label: 'Folders', icon: 'folder' },
+  { href: '/channels', label: 'Channels', icon: 'channels' },
 ];
 /** For everyone: the Guide (how to use the app, docs/guide) and the API reference (Swagger) for people and agents working with the API. */
 const DEVELOPER: Item[] = [

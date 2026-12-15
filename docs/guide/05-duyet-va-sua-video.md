@@ -59,7 +59,7 @@ Thấy **"Run failed"** hoặc **"Run stopped"**: bấm **↻ Retry from where i
 | Refused by the provider's content filter | Bị bộ lọc nội dung chặn | Sửa mô tả shot cho nhẹ hơn, rồi làm lại |
 | Not authorised at the provider | Tài khoản bị đăng xuất hoặc khoá hết hạn | Đăng nhập lại ở [Account](/accounts) |
 
-Xem thêm [Lỗi thường gặp](11-loi-thuong-gap.md).
+Xem thêm [Lỗi thường gặp](12-loi-thuong-gap.md).
 
 ## Editor: chỉnh lần cuối và xuất
 
@@ -85,4 +85,4 @@ Xuất video: **⤓ Export MP4 (1x)**. App render rồi tải về. **Formats & 
 ## Đọc tiếp
 
 - [Thư viện: Videos, Templates, Folders](08-thu-vien.md)
-- [Lỗi thường gặp](11-loi-thuong-gap.md)
+- [Lỗi thường gặp](12-loi-thuong-gap.md)

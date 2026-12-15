@@ -28,7 +28,7 @@ App không tự tạo ảnh hay video. Nó dùng **tài khoản AI của bạn**
 ## Những điều nên biết
 
 - **Đóng cửa sổ không tắt app.** App vẫn chạy dưới khay hệ thống (góc màn hình), video tiếp tục được làm. Muốn tắt hẳn: chuột phải biểu tượng ở khay → **Quit**.
-- **Chủ (Owner) và thành viên (Member).** Chỉ chủ thấy trang Account và Settings. Thành viên dùng được mọi công cụ làm quảng cáo. Xem [Quản trị](09-quan-tri.md).
+- **Chủ (Owner) và thành viên (Member).** Chỉ chủ thấy trang Account và Settings. Thành viên dùng được mọi công cụ làm quảng cáo. Xem [Quản trị](10-quan-tri.md).
 - **Máy khác trong nhóm** cài app rồi chọn **"Connect to the team's server"**, dán địa chỉ máy chủ. Chủ lấy địa chỉ này ở khay → "Copy address for staff".
 - Mọi chỗ tốn tiền hoặc credit đều ghi giá hoặc hỏi lại trước khi làm.
 
@@ -36,4 +36,4 @@ App không tự tạo ảnh hay video. Nó dùng **tài khoản AI của bạn**
 
 - [Kết nối tài khoản AI](02-ket-noi-tai-khoan.md)
 - [Tạo Video Ads](04-tao-video-ads.md)
-- [Lỗi thường gặp](11-loi-thuong-gap.md)
+- [Lỗi thường gặp](12-loi-thuong-gap.md)

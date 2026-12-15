@@ -7,12 +7,17 @@ import { LOCAL_ONLY_NOTE, shareLinkOf } from '@/lib/shareLink';
 import { Badge, Button, Field, IconButton, Input, KindTag, Menu, Modal, confirmDialog, toast, type Tone } from '@/components/ui';
 import { SaveTemplateDialog, useTemplateSave } from '../templates/SaveTemplateButton';
 import { LibraryCard } from './LibraryCard';
+import { PublishDialog } from '../channels/PublishDialog';
+import { compact } from '@/lib/channels/format';
+import { PLATFORM_LABEL } from '@/lib/channels/platform';
+import type { PublishedPost } from '@/lib/channels/store';
 
 /**
  * The video cards of /videos and what can be done with them: open, download
  * (rendered afresh first when the video changed since), share for review,
- * rename, make again for another product, keep as a template, delete — one at
- * a time or for the ticked ones (ZIP download, one review link, delete).
+ * rename, make again for another product, keep as a template, mark where it
+ * was published (/channels), delete — one at a time or for the ticked ones
+ * (ZIP download, one review link, delete).
  * A video still being made is not deleted (the server refuses it); members
  * change only the videos they made.
  */
@@ -46,6 +51,22 @@ export interface VideoCard {
   canChange: boolean;
   /** The library folder it is filed in (/folders); null = none. */
   folderId: string | null;
+  /** Its posts on the brand's channels (/channels), newest first. */
+  published: PublishedPost[];
+}
+
+/** "Published on TikTok · @name · 25K views (+1 more)": the newest post, linked to its channel's page. */
+function PublishedLine({ posts }: { posts: PublishedPost[] }) {
+  if (!posts.length) return null;
+  const p = posts[0];
+  const all = posts.map((x) => `${PLATFORM_LABEL[x.platform]} · ${x.channel}${x.views != null ? ` · ${compact(x.views)} views` : ''}`).join('\n');
+  return (
+    <Link href={`/channels/${p.channelId}`} className="line-clamp-2 break-words text-[12.5px] text-ink-3 hover:text-ink hover:underline" title={`Published on:\n${all}`}>
+      ▸ Published on {PLATFORM_LABEL[p.platform]} · {p.channel}
+      {p.views != null ? ` · ${compact(p.views)} views` : ''}
+      {posts.length > 1 ? ` (+${posts.length - 1} more)` : ''}
+    </Link>
+  );
 }
 
 export interface FolderChoice {
@@ -330,6 +351,7 @@ function Card({
   const router = useRouter();
   const [renaming, setRenaming] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [publishing, setPublishing] = useState(false);
   // Polled only while a save runs (the list says so, or one was just started here).
   const [track, setTrack] = useState(v.saving);
   const { save, setSave } = useTemplateSave(track && v.projectId ? v.projectId : null);
@@ -423,6 +445,7 @@ function Card({
         {v.seconds ? ` · ${v.seconds.toFixed(0)}s` : ''}
         {v.maker ? ` · by ${v.maker}` : ''}
       </p>
+      <PublishedLine posts={v.published} />
       {folderName && (
         <Link href={`/videos?folder=${v.folderId}`} className="truncate text-[12.5px] text-ink-3 hover:text-ink hover:underline" title={`In the folder ${folderName}`}>
           ▸ {folderName}
@@ -478,6 +501,8 @@ function Card({
               : null,
             v.ready ? { label: v.shared ? 'Copy review link' : 'Share for review', onSelect: () => void shareLink([v.id]).then(() => router.refresh()) } : null,
             v.shared ? { label: 'Stop sharing', onSelect: () => void unshare() } : null,
+            // Which of our channels it went out on (/channels): its views are followed from then on.
+            v.ready ? { label: 'Mark as published…', onSelect: () => setPublishing(true) } : null,
             'divider',
             { label: v.folderId ? 'Move to another folder' : 'Move to folder', onSelect: onMove },
             { label: 'Rename', onSelect: () => setRenaming(true), disabled: !v.canChange },
@@ -486,6 +511,7 @@ function Card({
         />
       </div>
       {renaming && <RenameDialog v={v} onClose={() => setRenaming(false)} />}
+      {publishing && <PublishDialog runId={v.id} name={v.name} onClose={() => setPublishing(false)} />}
       {v.projectId && (
         <SaveTemplateDialog
           projectId={v.projectId}

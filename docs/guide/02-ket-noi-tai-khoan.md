@@ -60,9 +60,9 @@ Tab **API keys** → **New API key** → chọn nhà cung cấp → dán khoá �
 - **Needs sign-in**: phiên đăng nhập hết hạn, cần đăng nhập lại.
 - **Off**: bạn đã tắt, không việc nào dùng tài khoản này.
 
-Proxy và tốc độ chạy (bao nhiêu clip cùng lúc) nằm ở Settings. Xem [Quản trị](09-quan-tri.md).
+Proxy và tốc độ chạy (bao nhiêu clip cùng lúc) nằm ở Settings. Xem [Quản trị](10-quan-tri.md).
 
 ## Đọc tiếp
 
 - [Tạo Video Ads](04-tao-video-ads.md)
-- [Lỗi thường gặp](11-loi-thuong-gap.md)
+- [Lỗi thường gặp](12-loi-thuong-gap.md)
