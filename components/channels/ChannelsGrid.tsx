@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Badge, Button, Empty, Field, IconButton, Input, Menu, Modal, Segmented, Spinner, Textarea, confirmDialog, toast } from '@/components/ui';
 import { AutoRefresh } from '@/components/videos/AutoRefresh';
-import { ChannelLinkError, detectChannel, LISTABLE, PLATFORM_LABEL, type ChannelKind } from '@/lib/channels/platform';
+import { ChannelLinkError, detectChannel, LISTABLE, PLATFORM_LABEL, PLATFORMS, type ChannelKind, type Platform } from '@/lib/channels/platform';
 import { ago, compact } from '@/lib/channels/format';
 import type { ChannelSummary } from '@/lib/channels/store';
 import { EditChannelDialog, ManagersDialog, ManagersLine, MORE_ICON, PlatformBadge, send, useScan, type Manager } from './shared';
@@ -29,16 +29,52 @@ const CHANNEL_ICON = (
  * The channel cards of one tab of /channels: add, open, scan, rename, delete;
  * on ours, who manages it (the owner sets it: `users` are the people to pick).
  */
-export function ChannelsGrid({ channels, kind, users, member }: { channels: ChannelCard[]; kind: ChannelKind; users: Manager[] | null; member?: boolean }) {
+export function ChannelsGrid({
+  channels: all,
+  kind,
+  users,
+  member,
+  platform: initial,
+}: {
+  channels: ChannelCard[];
+  kind: ChannelKind;
+  users: Manager[] | null;
+  member?: boolean;
+  /** ?platform= from the address: the filter to start on. */
+  platform?: string;
+}) {
   const [adding, setAdding] = useState(false);
+  // Filter by platform: only the platforms this tab has, each with its count; kept in the address (?platform=).
+  const present = PLATFORMS.filter((p) => all.some((c) => c.platform === p));
+  const [picked, setPicked] = useState<Platform | 'all'>(present.includes(initial as Platform) ? (initial as Platform) : 'all');
+  const platform = picked !== 'all' && present.includes(picked) ? picked : 'all';
+  const channels = platform === 'all' ? all : all.filter((c) => c.platform === platform);
+  function pick(p: Platform | 'all') {
+    setPicked(p);
+    const u = new URL(window.location.href);
+    if (p === 'all') u.searchParams.delete('platform');
+    else u.searchParams.set('platform', p);
+    window.history.replaceState(null, '', u);
+  }
   // A channel just added is read in the background: the list reloads itself until it is.
-  const reading = channels.some((c) => !c.lastScanAt);
+  const reading = all.some((c) => !c.lastScanAt);
   const own = kind === 'own';
   return (
     <>
       <AutoRefresh active={reading} />
       <div className="mb-3 flex min-h-9 flex-wrap items-center justify-between gap-2">
-        <p className="text-[13.5px] text-ink-3">
+        {present.length > 1 && (
+          <Segmented
+            size="sm"
+            value={platform}
+            onChange={pick}
+            options={[
+              { id: 'all' as const, label: 'All', count: all.length },
+              ...present.map((p) => ({ id: p, label: PLATFORM_LABEL[p], count: all.filter((c) => c.platform === p).length })),
+            ]}
+          />
+        )}
+        <p className="mr-auto text-[13.5px] text-ink-3">
           {channels.length ? `${channels.length} channel${channels.length === 1 ? '' : 's'}` : own ? 'No channels of yours yet' : 'No competitors yet'} · scanned
           once a day{own && member ? ' · the ones you manage' : ''}
         </p>

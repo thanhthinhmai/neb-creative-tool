@@ -32,6 +32,8 @@ Mỗi kênh của mình có một hoặc nhiều người quản lý (thành vi�
 
 App đọc video của kênh ngay sau đó (kênh YouTube mất 1–2 phút). Thẻ kênh hiện số video, tổng lượt xem, lượt xem trung vị (**Median**), người theo dõi (khi nền tảng cho xem) và lần quét gần nhất.
 
+Khi một tab có kênh của từ hai nền tảng trở lên, phía trên các thẻ có thanh lọc **All**, **TikTok**, **YouTube**, **Instagram**, **Facebook** (chỉ hiện nền tảng đang có kênh, kèm số kênh). Bấm một nền tảng để chỉ xem kênh của nền tảng đó; tải lại trang vẫn giữ lựa chọn.
+
 Menu ⋯ của thẻ: **Name and note…** (đổi tên, ghi chú), **Move to Competitors** / **Move to Our channels**, **Delete channel**. Xoá kênh chỉ xoá dữ liệu trong app, không đụng gì trên nền tảng.
 
 ## Nền tảng nào đọc tự động
