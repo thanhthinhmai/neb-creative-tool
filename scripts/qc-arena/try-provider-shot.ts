@@ -8,7 +8,7 @@ import { pool } from '../../lib/db';
   const args = process.argv.slice(2).filter((a) => !a.startsWith('--'));
   const account = args[0] ?? 'flow-2';
   const t0 = Date.now();
-  const image = startArg ? { imageUrl: startArg } : await imageProviderFor(`flow:Nano Banana Pro@${account}`).generate({
+  const image = startArg ? { imageUrl: startArg } : await imageProviderFor(`flow:Nano Banana 3@${account}`).generate({
     prompt: 'A black football jersey with white numbers hanging on a wooden hanger against a dark wall with soft pink neon light, photo',
     aspectRatio: '9:16',
   } as never);

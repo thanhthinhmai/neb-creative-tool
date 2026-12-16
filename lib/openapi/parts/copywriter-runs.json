@@ -3061,7 +3061,7 @@
         "imageProvider": {
           "type": "string",
           "description": "Image model picked for the run: \"vendor\" or \"vendor:model\"; null = environment default (IMAGE_PROVIDER)",
-          "example": "flow:Nano Banana Pro",
+          "example": "flow:Nano Banana 3",
           "nullable": true
         },
         "imageModel": {
@@ -3959,7 +3959,7 @@
         "imageProvider": {
           "type": "string",
           "description": "Image model, \"vendor\" or \"vendor:model\" (lib/providers/catalog.ts); omit for the environment default",
-          "example": "flow:Nano Banana Pro"
+          "example": "flow:Nano Banana 3"
         },
         "videoProvider": {
           "type": "string",

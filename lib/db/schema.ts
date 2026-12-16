@@ -101,7 +101,7 @@ export const runs = pgTable(
     /**
      * Which image model draws this run's frames: null = the environment's
      * default (IMAGE_PROVIDER), else "vendor" or "vendor:model" ('openai',
-     * 'chatgpt', 'flow:Nano Banana Pro') — see lib/providers/catalog.ts.
+     * 'chatgpt', 'flow:Nano Banana 3') — see lib/providers/catalog.ts.
      * Per run, so two models can be compared on the same brief.
      */
     imageProvider: text('image_provider'),

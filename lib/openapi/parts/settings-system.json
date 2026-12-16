@@ -452,7 +452,7 @@
     "/api/image-models": {
       "get": {
         "summary": "List the image models a run can use",
-        "description": "Options for the wizard's image model picker (lib/providers/catalog.ts), the same list POST /api/runs accepts. Order: \"default\" (the IMAGE_PROVIDER in force from Settings › General / .env.local, always available), the Google Flow models (\"flow:Nano Banana Pro\", \"flow:Nano Banana 2.1\", \"flow:Nano Banana 2 Lite\"), \"chatgpt\" (ChatGPT browser), \"codex\" (ChatGPT · direct) and \"openai\" (OpenAI image API). Flow and ChatGPT browser are available when the Accounts page's last check found them signed in, even with their browser closed (detail then ends with \"browser closed, opens by itself for the job\"); codex when a ChatGPT · direct account is signed in; openai when its API key is configured. Read from local files and settings only; nothing is generated and nothing is paid.",
+        "description": "Options for the wizard's image model picker (lib/providers/catalog.ts), the same list POST /api/runs accepts. Order: \"default\" (the IMAGE_PROVIDER in force from Settings › General / .env.local, always available), the Google Flow models (\"flow:Nano Banana 3\", \"flow:Nano Banana 2.1\", \"flow:Nano Banana 2 Lite\"), \"chatgpt\" (ChatGPT browser), \"codex\" (ChatGPT · direct) and \"openai\" (OpenAI image API). Flow and ChatGPT browser are available when the Accounts page's last check found them signed in, even with their browser closed (detail then ends with \"browser closed, opens by itself for the job\"); codex when a ChatGPT · direct account is signed in; openai when its API key is configured. Read from local files and settings only; nothing is generated and nothing is paid.",
         "operationId": "Models_listImage",
         "tags": [
           "Models"
@@ -1697,12 +1697,12 @@
         "id": {
           "type": "string",
           "description": "Choice to send as the run's image or video model: \"default\", \"flow:<model>\", \"chatgpt\", \"codex\", \"openai\", \"grok\" or \"fal\".",
-          "example": "flow:Nano Banana Pro"
+          "example": "flow:Nano Banana 3"
         },
         "label": {
           "type": "string",
           "description": "Name in the picker.",
-          "example": "Google Flow · Nano Banana Pro"
+          "example": "Google Flow · Nano Banana 3"
         },
         "detail": {
           "type": "string",

@@ -34,8 +34,9 @@ const corr = (cx: number, cy: number, scale: number) => {
   for (const M of D) { let mt = 0, mm = 0, tt = 0; for (let p = 0; p < n; p++) { mt += M[p] * T[p]; mm += M[p] * M[p]; tt += T[p] * T[p]; } total += mm > 0 && tt > 0 ? mt / Math.sqrt(mm * tt) : 0; }
   return total / D.length;
 };
+// Centres 80–145 px in from the corner: 97 until December 2026, ~128 since (coarse pass, then refined below).
 let best = { cx: W - 97, cy: H - 97, scale: 1.15, c: -1 };
-for (let cy = H - 110; cy <= H - 84; cy += 1) for (let cx = W - 110; cx <= W - 84; cx += 1) for (const scale of [0.8, 0.85, 0.9, 0.95, 1, 1.05, 1.1, 1.15, 1.2, 1.25, 1.3]) { const c = corr(cx, cy, scale); if (c > best.c) best = { cx, cy, scale, c }; }
+for (let cy = H - 145; cy <= H - 80; cy += 2) for (let cx = W - 145; cx <= W - 80; cx += 2) for (const scale of [0.8, 0.9, 1, 1.1, 1.2, 1.3]) { const c = corr(cx, cy, scale); if (c > best.c) best = { cx, cy, scale, c }; }
 for (const step of [0.5, 0.25, 0.125]) for (let pass = 0; pass < 6; pass++) {
   let moved = false;
   for (const [k, d] of [['cx', step], ['cy', step], ['scale', step / 10]] as const) for (const dir of [-1, 1]) { const t = { ...best, [k]: best[k] + dir * d }; const c = corr(t.cx, t.cy, t.scale); if (c > best.c) { best = { ...t, c }; moved = true; } }

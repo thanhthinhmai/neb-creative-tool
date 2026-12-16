@@ -19,7 +19,7 @@ const flaggedRestMs = (count: number) => FLAGGED_REST_MIN[Math.min(count, FLAGGE
 import { applyPriority } from '../accounts/priority';
 import { atOnce } from '../accounts/atOnce';
 import { logSwitch } from '../accounts/events';
-import { account as apiAccount, generateImage, isBusy, startVideo, uploadImage, videoCost, videoState, type Media } from './flowApi';
+import { account as apiAccount, currentImageModel, generateImage, isBusy, startVideo, uploadImage, videoCost, videoState, type Media } from './flowApi';
 
 /**
  * How jobs reach Flow: by its own calls from the Flow tab (flowApi.ts, the
@@ -65,7 +65,11 @@ const pageAccount = new WeakMap<Page, BrowserAccount>();
  *     that name instead of being uploaded twice.
  */
 
-export const FLOW_IMAGE_MODEL = process.env.FLOW_IMAGE_MODEL || 'Nano Banana Pro';
+/**
+ * Nano Banana 3 since 2026-12-16: Nano Banana Pro left Flow (refused on every
+ * account); a FLOW_IMAGE_MODEL still naming it draws with Nano Banana 3.
+ */
+export const FLOW_IMAGE_MODEL = currentImageModel(process.env.FLOW_IMAGE_MODEL || 'Nano Banana 3');
 /**
  * Omni 1.2 Flash since 2026-11-17: Veo 3.1 Fast / Quality and Omni 1.1 leave
  * Flow on Dec 5 (its model menu says so), and on three real shots (start + end
@@ -375,6 +379,31 @@ async function pickModel(page: Page, pop: Locator, model: string): Promise<void>
   await page.waitForTimeout(300);
 }
 
+/**
+ * An image's aspect. Since December 2026 image mode shows it as a menu button
+ * ("Aspect ratio: 9:16" → items "9:16 Stories", "1:1 Profile", …); video mode
+ * still has radios. Takes the radio when there is one.
+ */
+async function pickImageAspect(page: Page, pop: Locator, aspect: string): Promise<void> {
+  const radio = pop.locator('[role=radio]').filter({ hasText: exactly(aspect) }).first();
+  if (await radio.isVisible().catch(() => false)) return pickRadio(pop, aspect, 'aspect');
+  const button = pop.locator('button[aria-label^="Aspect ratio"]').first();
+  if (!(await button.isVisible().catch(() => false))) throw new Error(`Flow: no aspect option in image mode (looked for "${aspect}").`);
+  if ((await button.getAttribute('aria-label'))?.endsWith(` ${aspect}`)) return;
+  await button.click();
+  const item = page.locator('[role=menuitemradio]').filter({ hasText: new RegExp(`^\\s*${aspect.replace(':', '\\:')}\\b`) }).first();
+  if (!(await item.waitFor({ timeout: 4000 }).then(() => true, () => false))) throw new Error(`Flow: no "${aspect}" aspect in the image aspect menu.`);
+  await item.click();
+}
+
+/** Nano Banana 3's quality and size, as the API path sends them (flowApi.ts IMAGE_QUALITY / IMAGE_SIZE); absent on other models. */
+async function pickImageQuality(pop: Locator): Promise<void> {
+  for (const text of ['Medium', '1k']) {
+    const radio = pop.locator('[role=radio]').filter({ hasText: exactly(text) }).first();
+    if ((await radio.isVisible().catch(() => false)) && (await radio.getAttribute('aria-checked')) !== 'true') await radio.click();
+  }
+}
+
 /** Flow's aspect options for each mode, nearest to what the run renders. */
 function flowAspect(aspect: string, video: boolean): string {
   if (video) return aspect === '16:9' ? '16:9' : '9:16';
@@ -609,8 +638,11 @@ async function waitForResult(
     // is read by hovering it, which loads the <video>.
     const finished = mine.kind === want && !mine.pending && !PROGRESS.test(status(mine.text));
     if (finished && (want === 'video' || (mine.id && mine.src))) {
-      const src = want === 'video' ? (mine.src ?? (await videoUrl(page, mine.index))) : mine.src!;
-      return { data: await download(page, src), ext: want === 'video' ? 'mp4' : 'jpg' };
+      // An image tile shows its …/asb/<token> preview (288×512); "=s0" asks for the full picture,
+      // as on the API path (flowApi.ts urlIn).
+      const src = want === 'video' ? (mine.src ?? (await videoUrl(page, mine.index))) : mine.src!.replace(/(\/asb\/[^=?#]+)(=[^?#]*)?/, '$1=s0');
+      const data = await download(page, src);
+      return { data, ext: want === 'video' ? 'mp4' : mediaExt(data) };
     }
     const note = status(mine.text);
     if (note && note !== lastNote) console.log(`[flow] ${note.slice(0, 120)}`);
@@ -1076,7 +1108,7 @@ async function apiImage(page: Page, args: { prompt: string; aspectRatio: string;
   for (const file of args.referenceFiles) references.push(await beforeStart(account, () => uploadImage(page, file)));
   stopIfResting(account);
   if (account) noteStart(`browser:${account}`);
-  const url = await busyRetry(() => (stopIfResting(account), generateImage(page, { prompt: args.prompt, aspect: flowAspect(args.aspectRatio, false), model: args.model, references })), signal);
+  const url = await busyRetry(() => (stopIfResting(account), generateImage(page, { prompt: args.prompt, aspect: flowAspect(args.aspectRatio, false), model: args.model, references }, signal)), signal);
   const data = await download(page, url);
   return { data, ext: mediaExt(data) };
 }
@@ -1154,13 +1186,14 @@ async function typeAndStart(page: Page, prompt: string): Promise<{ job: string; 
 }
 
 export function flowImage(args: { prompt: string; aspectRatio: string; referenceFiles: string[]; model?: string; account?: BrowserAccount; pin?: BrowserAccount | null }, signal?: AbortSignal): Promise<FlowResult> {
-  const model = args.model ?? FLOW_IMAGE_MODEL;
+  const model = currentImageModel(args.model ?? FLOW_IMAGE_MODEL);
   if (apiMode()) return run(signal, (page) => apiImage(page, { ...args, model }, signal), args.account, undefined, args.pin);
   return run(signal, async (page) => {
     const pop = await openSettings(page);
     await pickRadio(pop, 'Image', 'mode');
     await pickModel(page, pop, model);
-    await pickRadio(pop, flowAspect(args.aspectRatio, false), 'aspect');
+    await pickImageAspect(page, pop, flowAspect(args.aspectRatio, false));
+    await pickImageQuality(pop);
     await pickRadio(pop, 'x1', 'count');
     await closeSettings(page);
 

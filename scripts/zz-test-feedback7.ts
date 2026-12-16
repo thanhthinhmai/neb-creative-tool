@@ -155,13 +155,13 @@ async function main() {
   // ── 5. Video model switch ──
   await safe(5, 'model switch', async () => {
     check(5, 'normalizeVideoChoice: default → null, flow → flow:<model>', normalizeVideoChoice('default') === null && /^flow:/.test(normalizeVideoChoice('flow') ?? ''));
-    const bad = await modelChoiceProblem('flow:Nano Banana Pro', 'nope:model');
+    const bad = await modelChoiceProblem('flow:Nano Banana 3', 'nope:model');
     check(5, 'an unknown model is refused with a message', Boolean(bad), bad ?? 'null');
     const opts = await videoModelOptions();
     console.log('    video models here:', opts.map((o) => `${o.id}${o.available ? '' : ' (not ready)'}`).join(' · '));
     const ok = opts.find((o) => o.available && o.id !== 'default');
     if (ok) {
-      const p = await modelChoiceProblem('flow:Nano Banana Pro', ok.id);
+      const p = await modelChoiceProblem('flow:Nano Banana 3', ok.id);
       check(5, `an available model (${ok.id}) passes the check`, p === null, p ?? '');
     }
   });

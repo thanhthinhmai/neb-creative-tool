@@ -5,6 +5,10 @@ import { FfmpegError, run } from './ffmpeg';
 import veoMark from './marks/veo.json';
 import omniMark from './marks/omni.json';
 import imageMark from './marks/flow-image.json';
+import imageMark756 from './marks/flow-image-756.json';
+import imageMark864 from './marks/flow-image-864.json';
+import imageMark896 from './marks/flow-image-896.json';
+import imageMark1024 from './marks/flow-image-1024.json';
 
 /**
  * The marks Flow burns into its clips, taken out again (FLOW_KEEP_WATERMARK=1 keeps them).
@@ -54,16 +58,29 @@ const OMNI: Mark[] = (() => {
 export const marksFor = (model?: string | null): Mark[] => (/omni/i.test(model ?? '') ? OMNI : VEO);
 
 /**
- * The sparkle on Flow's images (Nano Banana): the Omni shape, 48 px wide on a 768×1376 image,
- * centred 97 px in from the right and the bottom, alpha ≈ 0.35 (scripts/qc-arena/mark-image.ts).
+ * The sparkle on Flow's images (Nano Banana): a four-point star ~50 px wide, centred 128 px in
+ * from the right and the bottom of a 768-pixel short side (97 px until December 2026, when Flow
+ * moved it), colour ≈ 252, alpha up to ≈ 0.33. Measured straight from marked pictures
+ * (scripts/qc-arena/mark-image-direct.ts), one map per short side Flow makes (2026-12-16):
+ * 768 (Nano Banana 2.1 / 2 Lite at 9:16 and 16:9), 756 (Nano Banana 3, 9:16 and 16:9),
+ * 1024 (1:1, both), 864 (Nano Banana 3, 3:4: 864×1152) and 896 (Nano Banana 2.1, 4:3: 1200×896).
+ * One map scaled to another size left a sparkle outline a pixel off; the Omni video shape used before (mark-image.ts) was softer
+ * than this mark and left one on very dark pictures.
  * Taken out before the image is saved: a frame that keeps it hands it to the video model,
  * which animates it with the picture (the "second sparkle" seen on start + end frame clips
  * made from Flow frames), where no fixed mask can follow it any more.
  */
-const IMAGE: Mark[] = (() => {
-  const m = imageMark as { r: number; b: number; w: number; h: number; c: number; alpha: number[]; src: { w: number; h: number } };
-  return [{ r: m.r, b: m.b, w: m.w, h: m.h, c: m.c, alpha: m.alpha, grid: m.src }];
-})();
+const IMAGE_MAPS: { short: number; mark: Mark }[] = [imageMark, imageMark756, imageMark864, imageMark896, imageMark1024].map((json) => {
+  const m = json as { r: number; b: number; w: number; h: number; c: number; alpha: number[]; src: { w: number; h: number }; measuredOn: string };
+  const [w, h] = m.measuredOn.split(' ')[0].split('x').map(Number);
+  return { short: Math.min(w, h), mark: { r: m.r, b: m.b, w: m.w, h: m.h, c: m.c, alpha: m.alpha, grid: m.src } };
+});
+
+/** The image mark for a picture of this size: the map measured on its short side, else the nearest. */
+function imageMarks(size: { w: number; h: number }): Mark[] {
+  const short = Math.min(size.w, size.h);
+  return [IMAGE_MAPS.reduce((a, b) => (Math.abs(b.short - short) < Math.abs(a.short - short) ? b : a)).mark];
+}
 
 /** A mark placed on a frame of this size: top-left, size, and its alpha resampled (bilinear) to that size. */
 function place(mark: Mark, size: { w: number; h: number }): { x: number; y: number; w: number; h: number; alpha: Float32Array } {
@@ -235,15 +252,15 @@ function gauss(m: number[][]): number[] | null {
 
 /** The clip with Flow's mark (Veo or Omni, by model) taken out; the original bytes when that cannot be done. */
 export function removeVeoWatermark(data: Buffer, ext: string, model?: string | null): Promise<Buffer> {
-  return takeOut(data, ext || 'mp4', marksFor(model), false);
+  return takeOut(data, ext || 'mp4', () => marksFor(model), false);
 }
 
 /** A Flow image with its sparkle taken out (same ext); the original bytes when that cannot be done. */
 export function removeFlowImageMark(data: Buffer, ext: string): Promise<Buffer> {
-  return takeOut(data, ext || 'jpg', IMAGE, true);
+  return takeOut(data, ext || 'jpg', imageMarks, true);
 }
 
-async function takeOut(data: Buffer, ext: string, marks: Mark[], image: boolean): Promise<Buffer> {
+async function takeOut(data: Buffer, ext: string, marksOf: (size: { w: number; h: number }) => Mark[], image: boolean): Promise<Buffer> {
   if (/^(1|true|yes)$/i.test(process.env.FLOW_KEEP_WATERMARK ?? '')) return data;
   const dir = await mkdtemp(path.join(os.tmpdir(), 'veo-wm-'));
   const src = path.join(dir, `in.${ext}`);
@@ -256,6 +273,7 @@ async function takeOut(data: Buffer, ext: string, marks: Mark[], image: boolean)
     await writeFile(src, data);
     const size = await frameSize(src);
     if (!size) throw new Error('could not read the frame size');
+    const marks = marksOf(size);
     try {
       // One alpha mask the size of the frame (B = a·255), only where a mark was found.
       const mask = new Uint8Array(size.w * size.h);
@@ -316,4 +334,4 @@ async function takeOut(data: Buffer, ext: string, marks: Mark[], image: boolean)
 }
 
 /** For the measuring scripts (scripts/qc-arena): where the image mark lands on a picture. */
-export const imageMarkAt = (size: { w: number; h: number }) => ({ ...place(IMAGE[0], size), c: IMAGE[0].c });
+export const imageMarkAt = (size: { w: number; h: number }) => { const m = imageMarks(size)[0]; return { ...place(m, size), c: m.c }; };

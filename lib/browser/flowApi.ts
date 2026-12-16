@@ -261,27 +261,68 @@ export async function account(page: Page): Promise<{ credits: number | null; ult
 // ── Results ─────────────────────────────────────────────────────────────────
 
 /**
- * The media URL in an answer. An image: its signed flow-content.google link.
- * A clip: the answer only holds its lh3 …/asb/<token> link, which serves the
- * poster frame as is; the page plays it as /asb/<token>=mm,22,15 (→ itag 22,
- * the 720p mp4 on googlevideo.com), so "=m22" asks for that mp4 — the same
- * file the click-through path downloaded (checked 2026-11-17: video/mp4).
+ * The media URL in an answer. Both kinds now come as one lh3 …/asb/<token>
+ * link (images too since December 2026; before, a signed flow-content.google
+ * link, still taken if it comes back). Only with the browser's cookies:
+ * without them it answers 403 with a web page.
+ * - An image: the bare link serves a 286×512 preview; "=s0" serves it at full
+ *   size (768×1376 for 9:16, checked 2026-12-16). A reference sent with the
+ *   prompt is named in the answer by its id only, with no link of its own.
+ * - A clip: the bare link serves the poster frame; the page plays it as
+ *   /asb/<token>=mm,22,15 (→ itag 22, the 720p mp4 on googlevideo.com), so
+ *   "=m22" asks for that mp4 — the same file the click-through path
+ *   downloaded (checked 2026-11-17: video/mp4).
  */
 function urlIn(data: unknown, kind: 'image' | 'video'): string | null {
   const json = JSON.stringify(data);
-  if (kind === 'image') return json.match(/https:\/\/flow-content\.google\/image\/[^"\\]+/)?.[0] ?? null;
+  if (kind === 'image') {
+    const old = json.match(/https:\/\/flow-content\.google\/image\/[^"\\]+/)?.[0];
+    if (old) return old;
+  }
   const asb = json.match(/https:\/\/lh3\.googleusercontent\.com\/asb\/[^"\\=]+/)?.[0];
-  return asb ? `${asb}=m22` : null;
+  if (!asb) return null;
+  return kind === 'image' ? `${asb}=s0` : `${asb}=m22`;
 }
 
 // ── Models (caught from the page's own calls, scripts/qc-arena/dry-flow.ts, 2026-11-17) ──
 
-/** Image model names as the app and Flow's menu show them → Flow's key. */
+/**
+ * Image model names as the app and Flow's menu show them → Flow's key.
+ * Nano Banana 3 (in the menu since December 2026, caught 2026-12-16) keeps one
+ * key whatever its Low / Medium / High and 1k / 2k settings: those go in the
+ * request itself (IMAGE_QUALITY, IMAGE_SIZE).
+ */
 export const IMAGE_MODEL_KEYS: Record<string, string> = {
-  'Nano Banana Pro': 'GEM_PIX_2',
+  'Nano Banana 3': 'BELUGA_THINKING_MED',
   'Nano Banana 2.1': 'BELUGA',
   'Nano Banana 2 Lite': 'HARBOR_SEAL',
 };
+
+/**
+ * Models Flow took away → the one that took their place. Nano Banana Pro
+ * (GEM_PIX_2) left the menu in December 2026 and its key is refused
+ * (MODEL_ACCESS_DENIED on every account); runs and settings saved with it
+ * draw with Nano Banana 3.
+ */
+const IMAGE_MODEL_RENAMED: Record<string, string> = { 'Nano Banana Pro': 'Nano Banana 3' };
+
+/** The model a saved name means today. */
+export function currentImageModel(model: string): string {
+  return IMAGE_MODEL_RENAMED[model] ?? model;
+}
+
+/**
+ * Keys made by Z9cAtf, which answers at once with a media id that is then
+ * polled like a clip; the others answer with the picture (ogiZ0b).
+ */
+const POLLED_IMAGE_KEYS = new Set(['BELUGA_THINKING_MED']);
+
+/** Nano Banana 3's settings as the request carries them: Low 2, Medium 3, High 4; 1k 1, 2k 2. */
+const IMAGE_QUALITY = 3;
+const IMAGE_SIZE = 1;
+
+/** How long a polled image may take before the job gives up (seen: ~25 s). */
+const IMAGE_POLL_MS = 4 * 60_000;
 
 /** Image aspect → Flow's number. */
 const IMAGE_ASPECT: Record<string, number> = { '1:1': 1, '9:16': 2, '16:9': 3, '3:4': 4, '4:3': 5 };
@@ -343,24 +384,50 @@ export function videoCost(model: string, lengthS = 8, ultra = false): number {
 }
 
 function imageKey(model: string): string {
-  const key = IMAGE_MODEL_KEYS[model];
+  const key = IMAGE_MODEL_KEYS[currentImageModel(model)];
   if (!key) throw new Error(`Flow: no API key known for image model "${model}" (known: ${Object.keys(IMAGE_MODEL_KEYS).join(', ')}).`);
   return key;
 }
 
 // ── Images ──────────────────────────────────────────────────────────────────
 
-/** One image (ogiZ0b answers when it is made, ~20–40 s). Returns its signed URL. */
-export async function generateImage(page: Page, args: { prompt: string; aspect: string; model: string; references: Media[] }): Promise<string> {
+/**
+ * One image. Returns its URL. Two calls, by model:
+ * - ogiZ0b answers when the picture is made (~20–40 s), with its link;
+ * - Z9cAtf (Nano Banana 3) answers at once with the media id, polled with
+ *   jwpduf / as29s as a clip is (mediaState), ~25 s. Its request is ogiZ0b's
+ *   plus quality and size at the end, and its outer call has no "1".
+ */
+export async function generateImage(
+  page: Page,
+  args: { prompt: string; aspect: string; model: string; references: Media[] },
+  signal?: AbortSignal,
+): Promise<string> {
   const project = projectOf(page);
+  const key = imageKey(args.model);
   const token = await captcha(page, 'IMAGE_GENERATION');
   const ctx = clientContext(project, token);
   const refs = args.references.length ? args.references.map((m) => [m.id, null, null, null, 1]) : null;
-  const request = [null, null, refs, seed(), IMAGE_ASPECT[args.aspect] ?? 2, imageKey(args.model), null, ctx, [[[args.prompt]]], null, null, null, uuid(), uuid()];
-  const data = await rpc(page, 'ogiZ0b', [null, [request], 1, ctx, [uuid()]]);
-  const url = urlIn(data, 'image');
-  if (!url) throw new FlowApiError(`Flow: generation failed — the image answer had no picture (${JSON.stringify(data).slice(0, 200)}).`, 'ogiZ0b', null, JSON.stringify(data).slice(0, 500));
-  return url;
+  const request: unknown[] = [null, null, refs, seed(), IMAGE_ASPECT[args.aspect] ?? 2, key, null, ctx, [[[args.prompt]]], null, null, null, uuid(), uuid()];
+  if (!POLLED_IMAGE_KEYS.has(key)) {
+    const data = await rpc(page, 'ogiZ0b', [null, [request], 1, ctx, [uuid()]]);
+    const url = urlIn(data, 'image');
+    if (!url) throw new FlowApiError(`Flow: generation failed — the image answer had no picture (${JSON.stringify(data).slice(0, 200)}).`, 'ogiZ0b', null, JSON.stringify(data).slice(0, 500));
+    return url;
+  }
+  request.push(IMAGE_QUALITY, null, null, IMAGE_SIZE);
+  const data = await rpc<unknown[]>(page, 'Z9cAtf', [[request], null, ctx, [uuid()]]);
+  // [[[<media id>, <project>, …, [<status> at 5][8]…]], …]
+  const id = ((data?.[0] as unknown[][])?.[0] as unknown[])?.[0];
+  if (typeof id !== 'string') throw new FlowApiError(`Flow: generation failed — the image did not start (${JSON.stringify(data).slice(0, 200)}).`, 'Z9cAtf', null, JSON.stringify(data).slice(0, 500));
+  for (const until = Date.now() + IMAGE_POLL_MS; Date.now() < until; ) {
+    if (signal?.aborted) throw new Error('Cancelled by user');
+    await page.waitForTimeout(3000);
+    const state = await mediaState(page, id, 'image');
+    if (state.state === 'done') return state.url;
+    if (state.state === 'failed') throw new FlowApiError(state.reason.startsWith('Flow:') ? state.reason : `Flow: generation failed — the image ${state.reason}`, 'jwpduf', null, state.reason);
+  }
+  throw new FlowApiError(`Flow: generation failed — the image was not ready after ${IMAGE_POLL_MS / 60_000} minutes.`, 'jwpduf', null, id);
 }
 
 // ── Videos ──────────────────────────────────────────────────────────────────
@@ -388,8 +455,15 @@ export async function startVideo(page: Page, args: { prompt: string; aspect: '9:
   return { id, credits: typeof data[1] === 'number' ? data[1] : null };
 }
 
+type MediaState = { state: 'running' } | { state: 'done'; url: string } | { state: 'failed'; reason: string };
+
 /** A clip's state: running, done (with its URL) or failed (with Flow's reason). */
-export async function videoState(page: Page, id: string): Promise<{ state: 'running' } | { state: 'done'; url: string } | { state: 'failed'; reason: string }> {
+export function videoState(page: Page, id: string): Promise<MediaState> {
+  return mediaState(page, id, 'video');
+}
+
+/** A started clip's or polled image's state; both answer the same jwpduf / as29s calls. */
+async function mediaState(page: Page, id: string, kind: 'image' | 'video'): Promise<MediaState> {
   const data = await rpc<unknown[]>(page, 'jwpduf', [null, null, [[id]]]);
   const item = (data?.[2] as unknown[][])?.[0];
   // item[5][8] = [status]: 6 queued, 2 running, 3 done (seen); anything else is a failure.
@@ -397,9 +471,9 @@ export async function videoState(page: Page, id: string): Promise<{ state: 'runn
   if (status === 6 || status === 2 || status === 1 || status === undefined) return { state: 'running' };
   if (status === 3) {
     const full = await rpc(page, 'as29s', [id, null, [1]]);
-    const url = urlIn(full, 'video');
+    const url = urlIn(full, kind);
     if (url) return { state: 'done', url };
-    return { state: 'failed', reason: `finished without a video URL (${JSON.stringify(full).slice(0, 200)})` };
+    return { state: 'failed', reason: `finished without ${kind === 'image' ? 'an image' : 'a video'} URL (${JSON.stringify(full).slice(0, 200)})` };
   }
   // A refusal can come here, after the start was accepted (seen 2026-11-18: prominent people on
   // an Omni 1.2 clip), so it gets the same message as a refused start; `reason` is the full message.

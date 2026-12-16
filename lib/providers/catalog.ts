@@ -1,6 +1,7 @@
 import { accountUsable, knownAccounts } from '../browser/known';
 import { codexStatus } from '../codex/auth';
 import { FLOW_IMAGE_MODEL, FLOW_VIDEO_MODEL } from '../browser/flow';
+import { currentImageModel } from '../browser/flowApi';
 import { GROK_BROWSER_RESOLUTION } from '../browser/grok';
 import { FAL_IMAGE_EDIT_MODEL, FAL_VIDEO_MODEL } from './fal';
 import { GROK_VIDEO_MODEL, grokOnSeedvis, grokVideoConfigured } from './grok';
@@ -45,10 +46,15 @@ export function parseChoice(choice?: string | null): { vendor: string; model: st
   return at < 0 ? { vendor: choice, model: null } : { vendor: choice.slice(0, at), model: choice.slice(at + 1) || null };
 }
 
-/** Older runs stored a bare "flow" for Flow's default image model. */
+/**
+ * Older runs stored a bare "flow" for Flow's default image model, and some a
+ * Flow model Flow took away ("flow:Nano Banana Pro[@account]" → Nano Banana 3).
+ */
 export function normalizeImageChoice(choice?: string | null): string | null {
   if (!choice || choice === 'default') return null;
-  return choice === 'flow' ? `flow:${FLOW_IMAGE_MODEL}` : choice;
+  if (choice === 'flow') return `flow:${FLOW_IMAGE_MODEL}`;
+  const old = /^flow:(.+?)(@[^@]+)?$/.exec(choice);
+  return old ? `flow:${currentImageModel(old[1])}${old[2] ?? ''}` : choice;
 }
 
 export function normalizeVideoChoice(choice?: string | null): string | null {
@@ -76,7 +82,7 @@ async function account(service: 'flow' | 'chatgpt' | 'grok', name: string): Prom
 
 /** Flow's image models, as its model menu names them. */
 const FLOW_IMAGE_MODELS = [
-  { model: 'Nano Banana Pro', detail: 'best likeness to reference images · ~40s per frame' },
+  { model: 'Nano Banana 3', detail: 'newest, best likeness to reference images · ~25s per frame' },
   { model: 'Nano Banana 2.1', detail: 'newer, faster · ~25s per frame' },
   { model: 'Nano Banana 2 Lite', detail: 'fastest, lighter detail' },
 ];

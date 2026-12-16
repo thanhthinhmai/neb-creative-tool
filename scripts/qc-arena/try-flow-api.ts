@@ -11,7 +11,7 @@ import { pool } from '../../lib/db';
   const out =
     kind === 'video'
       ? await flowVideo({ prompt: f || 'The camera slowly pushes in while the subject turns and smiles.', aspectRatio: e || '9:16', lengthS: Number(d || 8), startFile: a, endFile: b && b !== '-' ? b : null, model: c || 'Veo 3.1 - Lite', account })
-      : await flowImage({ prompt: a || 'A white ceramic coffee mug on a wooden table by a window, soft morning light, photo', aspectRatio: d || '9:16', referenceFiles: b ? b.split(',') : [], model: c || 'Nano Banana Pro', account });
+      : await flowImage({ prompt: a || 'A white ceramic coffee mug on a wooden table by a window, soft morning light, photo', aspectRatio: d || '9:16', referenceFiles: b ? b.split(',') : [], model: c || 'Nano Banana 3', account });
   const saved = await save({ data: out.data, ext: out.ext, key: `flow-api-test|${Date.now()}` });
   console.log(`[${account}] OK ${saved.url} ${out.ext} ${out.data.length} bytes${out.durationS ? ` ${out.durationS}s` : ''} in ${((Date.now() - t0) / 1000).toFixed(0)}s`);
   // pool.end() waits for every connection: it hung while chrome.ts kept the Flow slot connection.

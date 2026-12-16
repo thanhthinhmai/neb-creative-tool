@@ -134,7 +134,7 @@ Wrapped as providers in `lib/providers/browser.ts` and `lib/providers/codex.ts`.
 
 - Flow works in a project of its own, "Creative Tool", created on first use
   (its URL is kept next to the browser profiles; `FLOW_PROJECT_URL` overrides).
-- `FLOW_IMAGE_MODEL` (default `Nano Banana Pro`) and `FLOW_VIDEO_MODEL` are the
+- `FLOW_IMAGE_MODEL` (default `Nano Banana 3`; a saved `Nano Banana Pro`, which Flow took away, draws with it) and `FLOW_VIDEO_MODEL` are the
   names in Flow's model menu; Omni 1.2 Flash is the default video model. Veo
   makes 8s clips only (trimmed at render); Omni takes 4/6/8/10s. Video spends
   the plan's AI credits; a per-run Flow credit cap is set in Settings.

@@ -15,7 +15,7 @@ import { flowImage, flowVideo } from '../../lib/browser/flow';
 type Combo = { kind: 'image' | 'video'; model: string; aspect: string; len?: number; start?: string; end?: string; refs?: string[]; prompt?: string };
 const [account, combosFile] = process.argv.slice(2) as [BrowserAccount, string];
 const combos = JSON.parse(readFileSync(combosFile, 'utf8')) as Combo[];
-const GEN = new Set(['ogiZ0b', 'eb1hJf', 'nprQif']);
+const GEN = new Set(['ogiZ0b', 'Z9cAtf', 'eb1hJf', 'nprQif']); // Z9cAtf: Nano Banana 3 (2026-12)
 
 /** f.req's inner args, with the reCAPTCHA token and base64 cut. */
 function decode(post: string): { rpc: string; args: unknown }[] {

@@ -4507,7 +4507,7 @@
           "properties": {
             "imageProvider": {
               "type": "string",
-              "description": "Image model (lib/providers/catalog.ts), e.g. \"flow:Nano Banana Pro\"."
+              "description": "Image model (lib/providers/catalog.ts), e.g. \"flow:Nano Banana 3\"."
             },
             "videoProvider": {
               "type": "string",

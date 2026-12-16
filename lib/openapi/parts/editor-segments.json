@@ -1114,7 +1114,7 @@
         "imageProvider": {
           "type": "string",
           "description": "Image model chosen for the run (\"vendor\" or \"vendor:model\"); null = environment default.",
-          "example": "flow:Nano Banana Pro",
+          "example": "flow:Nano Banana 3",
           "nullable": true
         },
         "videoProvider": {
