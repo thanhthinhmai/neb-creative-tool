@@ -2,11 +2,7 @@
 
 import { useState } from 'react';
 import { Button, Field, Input, Notice } from '@/components/ui';
-
-/** Only a path on this site: never send someone to another site after signing in. */
-function safeNext(next: string | null): string {
-  return next && next.startsWith('/') && !next.startsWith('//') && !next.startsWith('/login') ? next : '/';
-}
+import { safeNext } from '@/lib/auth/access';
 
 /**
  * Sign in — or, on the very first visit (no user yet), make the owner account.

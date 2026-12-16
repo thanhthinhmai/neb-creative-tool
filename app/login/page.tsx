@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation';
 import { currentUser } from '@/lib/auth/server';
+import { safeNext } from '@/lib/auth/access';
 import { countUsers } from '@/lib/auth/session';
 import { LogoMark } from '@/components/ui';
 import { LoginForm } from './LoginForm';
@@ -9,7 +10,7 @@ export const dynamic = 'force-dynamic';
 /** Sign in; with no user yet, the owner account is made here. */
 export default async function Login({ searchParams }: { searchParams: Promise<{ next?: string }> }) {
   const { next } = await searchParams;
-  if (await currentUser()) redirect(next && next.startsWith('/') && !next.startsWith('//') ? next : '/');
+  if (await currentUser()) redirect(safeNext(next));
   const setup = (await countUsers()) === 0;
   return (
     <div className="grid min-h-dvh place-items-center bg-canvas px-4 py-10">

@@ -29,6 +29,14 @@ export function isOwnerOnly(path: string): boolean {
   return /^\/api\/(accounts|proxies|keys|notify|settings|codex|claude-plan|auth\/users|licenses)(\/|$)/.test(path);
 }
 
+/**
+ * Where to go after signing in: only a path on this site, never /login. Browsers read a
+ * backslash as a slash, so "/\evil.com" is "//evil.com" (another site): refused too.
+ */
+export function safeNext(next: string | null | undefined): string {
+  return next && next.startsWith('/') && !/^\/[/\\]/.test(next) && !/[\u0000-\u001f]/.test(next) && !next.startsWith('/login') ? next : '/';
+}
+
 export function isApi(path: string): boolean {
   return path.startsWith('/api/');
 }
