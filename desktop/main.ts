@@ -92,17 +92,64 @@ interface DesktopConfig extends LicenseStore {
 }
 const configFile = () => path.join(app.getPath('userData'), 'desktop.json');
 
+/** The last settings read or written whole, for when the file can't be read for a moment. */
+let configCache: DesktopConfig | null = null;
+
+function parseConfig(file: string): DesktopConfig {
+  const c = JSON.parse(readFileSync(file, 'utf8')) as unknown;
+  if (!c || typeof c !== 'object' || Array.isArray(c)) throw new Error(`${file} is not a settings object`);
+  return c as DesktopConfig;
+}
+
+/**
+ * Only a missing file means "no settings yet". A file that can't be read or parsed (locked by
+ * another program, caught half-written) falls back to the last good copy: answering {} there
+ * made the next writeConfig save a near-empty file, losing the setup and the license lease.
+ */
 function readConfig(): DesktopConfig {
+  const file = configFile();
   try {
-    return JSON.parse(readFileSync(configFile(), 'utf8')) as DesktopConfig;
-  } catch {
-    return {};
+    configCache = parseConfig(file);
+    return { ...configCache };
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return {};
+    if (!configCache) {
+      try {
+        configCache = parseConfig(`${file}.bak`);
+      } catch {
+        /* no good copy */
+      }
+    }
+    console.error(`desktop.json unreadable (${(e as Error).message}); ${configCache ? 'using the last good copy' : 'no good copy'}`);
+    return { ...(configCache ?? {}) };
   }
 }
 
+/** Whole-file swap (write a temp file, then rename), so a reader never sees half a file. */
 function writeConfig(patch: Partial<DesktopConfig>) {
-  mkdirSync(path.dirname(configFile()), { recursive: true });
-  writeFileSync(configFile(), JSON.stringify({ ...readConfig(), ...patch }, null, 2));
+  const file = configFile();
+  mkdirSync(path.dirname(file), { recursive: true });
+  const next = { ...readConfig(), ...patch };
+  const text = JSON.stringify(next, null, 2);
+  const tmp = `${file}.tmp`;
+  writeFileSync(tmp, text);
+  let moved = false;
+  for (let i = 0; i < 5 && !moved; i++) {
+    try {
+      renameSync(tmp, file);
+      moved = true;
+    } catch {
+      // Windows: antivirus or an indexer may hold the file for a moment.
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+  if (!moved) writeFileSync(file, text);
+  configCache = next;
+  try {
+    writeFileSync(`${file}.bak`, text);
+  } catch {
+    /* the backup is only a fallback */
+  }
 }
 
 const TOKEN_SERVICE = 'CreativeTool update token';
