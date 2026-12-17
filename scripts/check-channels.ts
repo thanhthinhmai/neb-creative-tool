@@ -32,7 +32,7 @@ import { duplicateText, duplicateWarnings, type DupChannel } from '../lib/channe
 import { lengthMismatch, MATCH_MIN, scoreMatch, suggestMatches, wordOverlap, words, type MatchCandidate } from '../lib/channels/match';
 import { digestText, localDay, noticeKey, outlierText, pickOutliers, readyText, OUTLIERS_PER_SCAN } from '../lib/channels/noticeText';
 import { byDay, dayKey, readDayKey, shiftAnchor, viewDays, viewRange, viewTitle, weekStart } from '../lib/channels/calendar';
-import { adKindOf, groupPosts, medianOf, readRange, weeklyGains, weeksOf } from '../lib/channels/report';
+import { adKindOf, groupPosts, medianOf, readRange, verdictOf, weeklyGains, weeksOf } from '../lib/channels/report';
 import { cardDate, channelPickLabel, chipWhen, compact } from '../lib/channels/format';
 
 let failed = 0;
@@ -415,8 +415,14 @@ eq('median odd/even', [medianOf([3, null, 1, 2]), medianOf([1, 2, 3, 10]), media
 eq(
   'grouped posts',
   groupPosts([{ key: 'UGC', views: 100 }, { key: 'Social', views: 50 }, { key: 'UGC', views: 300 }, { key: 'Social', views: null }]),
-  [{ key: 'UGC', posts: 2, totalViews: 400, medianViews: 200 }, { key: 'Social', posts: 2, totalViews: 50, medianViews: 50 }],
+  [{ key: 'UGC', posts: 2, totalViews: 400, medianViews: 200, medianScore: null, outliers: 0 }, { key: 'Social', posts: 2, totalViews: 50, medianViews: 50, medianScore: null, outliers: 0 }],
 );
+eq(
+  'grouped posts: ×median and outliers',
+  groupPosts([{ key: 'A', views: 900, score: 3, outlier: true }, { key: 'A', views: 100, score: 0.5 }, { key: 'A', views: 200, score: 1 }]).map((r) => [r.medianScore, r.outliers]),
+  [[1, 1]],
+);
+eq('verdict: works, weak, too few, middling', [verdictOf([2, 1.6, 1.5]), verdictOf([0.2, 0.5, 3]), verdictOf([5, 5]), verdictOf([1, 1, 1, null])], ['works', 'weak', null, null]);
 eq('ad kind', [adKindOf('ugc', 'social'), adKindOf(null, 'nova'), adKindOf(null, 'upload')], ['UGC', 'VSL (script)', 'Edit video']);
 eq('range read', [readRange('7'), readRange('90'), readRange('12'), readRange(undefined)], [7, 90, 30, 30]);
 

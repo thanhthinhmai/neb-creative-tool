@@ -4079,6 +4079,45 @@
           "type": "string",
           "description": "The product it was built with, as described then.",
           "example": "Tigers jersey\nNavy, white stitched lettering."
+        },
+        "results": {
+          "type": "object",
+          "nullable": true,
+          "description": "How the videos made from this template did once posted on our channels, all time (posts linked to a run whose project used the template). Null until one is linked.",
+          "required": [
+            "posts",
+            "medianViews",
+            "medianScore",
+            "outliers",
+            "verdict"
+          ],
+          "properties": {
+            "posts": {
+              "type": "integer"
+            },
+            "medianViews": {
+              "type": "integer",
+              "nullable": true
+            },
+            "medianScore": {
+              "type": "number",
+              "nullable": true,
+              "description": "Median ×median score against each post's own channel."
+            },
+            "outliers": {
+              "type": "integer"
+            },
+            "verdict": {
+              "type": "string",
+              "nullable": true,
+              "enum": [
+                "works",
+                "weak",
+                null
+              ],
+              "description": "From 3 posts with a score: \"works\" when the median score is ×1.5 or more, \"weak\" under ×0.6, else null."
+            }
+          }
         }
       }
     },

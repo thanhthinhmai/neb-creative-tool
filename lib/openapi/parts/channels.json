@@ -3402,7 +3402,9 @@
         "key",
         "posts",
         "totalViews",
-        "medianViews"
+        "medianViews",
+        "medianScore",
+        "outliers"
       ],
       "properties": {
         "key": {
@@ -3418,6 +3420,15 @@
         "medianViews": {
           "type": "integer",
           "nullable": true
+        },
+        "medianScore": {
+          "type": "number",
+          "nullable": true,
+          "description": "The median of the posts' ×median scores: how they did against each one's own channel (1 = as usual, 2 = twice the channel's usual video). Null when none has a score yet."
+        },
+        "outliers": {
+          "type": "integer",
+          "description": "Posts that did far better than their channel usually does."
         }
       }
     },
@@ -3593,7 +3604,10 @@
         "linked",
         "byKind",
         "byTemplate",
-        "byProduct"
+        "byProduct",
+        "byMaker",
+        "byVideoModel",
+        "remakes"
       ],
       "properties": {
         "days": {
@@ -3656,6 +3670,173 @@
             "$ref": "#/components/schemas/ChannelReportGroupDto"
           },
           "description": "By the product named when it was made (\"No product named\")."
+        },
+        "byMaker": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ChannelReportGroupDto"
+          },
+          "description": "Linked posts by who made the app video (its run's creator; \"Unknown\" when not recorded)."
+        },
+        "byVideoModel": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ChannelReportGroupDto"
+          },
+          "description": "Linked posts by the video model that made the clips (\"Default\" when the run used the environment's default)."
+        },
+        "remakes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ChannelReportRemakeDto"
+          },
+          "description": "Linked posts whose project was made from the link of a video we also track on another channel (a competitor's, usually), next to that original."
+        }
+      }
+    },
+    "ChannelReportRemakeDto": {
+      "type": "object",
+      "required": [
+        "ours",
+        "original"
+      ],
+      "properties": {
+        "ours": {
+          "type": "object",
+          "required": [
+            "url",
+            "title",
+            "views",
+            "score",
+            "channel",
+            "run"
+          ],
+          "properties": {
+            "url": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "views": {
+              "type": "integer",
+              "nullable": true
+            },
+            "score": {
+              "type": "number",
+              "nullable": true,
+              "description": "×median against its own channel."
+            },
+            "channel": {
+              "type": "object",
+              "required": [
+                "id",
+                "platform",
+                "handle",
+                "name"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "platform": {
+                  "type": "string"
+                },
+                "handle": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "own",
+                    "competitor"
+                  ],
+                  "description": "original only."
+                }
+              }
+            },
+            "run": {
+              "type": "object",
+              "required": [
+                "id",
+                "name"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "original": {
+          "type": "object",
+          "required": [
+            "url",
+            "title",
+            "views",
+            "score",
+            "channel"
+          ],
+          "properties": {
+            "url": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "views": {
+              "type": "integer",
+              "nullable": true
+            },
+            "score": {
+              "type": "number",
+              "nullable": true,
+              "description": "×median against its own channel."
+            },
+            "channel": {
+              "type": "object",
+              "required": [
+                "id",
+                "platform",
+                "handle",
+                "name"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "platform": {
+                  "type": "string"
+                },
+                "handle": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "own",
+                    "competitor"
+                  ],
+                  "description": "original only."
+                }
+              }
+            }
+          }
         }
       }
     }

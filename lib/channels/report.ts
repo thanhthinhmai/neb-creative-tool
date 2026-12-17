@@ -58,15 +58,50 @@ export interface GroupRow {
   posts: number;
   totalViews: number;
   medianViews: number | null;
+  /** The median of the posts' ×median scores: how they did against each one's own channel (1 = as usual). */
+  medianScore: number | null;
+  /** Posts that did far better than their channel usually does. */
+  outliers: number;
 }
 
-/** Posts grouped by a dimension (ad kind, template, product): count, total and median views, most viewed first. */
-export function groupPosts(posts: { key: string; views: number | null }[]): GroupRow[] {
-  const by = new Map<string, (number | null)[]>();
-  for (const p of posts) by.set(p.key, [...(by.get(p.key) ?? []), p.views]);
+/** The median of real numbers (scores), not rounded. */
+export function medianReal(xs: (number | null | undefined)[]): number | null {
+  const v = xs.filter((x): x is number => x != null && Number.isFinite(x)).sort((a, b) => a - b);
+  if (!v.length) return null;
+  const m = Math.floor(v.length / 2);
+  return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+}
+
+/**
+ * Posts grouped by a dimension (ad kind, template, product, person, video model):
+ * count, total and median views, median ×median score and outliers, most viewed first.
+ */
+export function groupPosts(posts: { key: string; views: number | null; score?: number | null; outlier?: boolean }[]): GroupRow[] {
+  const by = new Map<string, { views: number | null; score: number | null; outlier: boolean }[]>();
+  for (const p of posts) by.set(p.key, [...(by.get(p.key) ?? []), { views: p.views, score: p.score ?? null, outlier: Boolean(p.outlier) }]);
   return [...by.entries()]
-    .map(([key, views]) => ({ key, posts: views.length, totalViews: views.reduce<number>((s, x) => s + (x ?? 0), 0), medianViews: medianOf(views) }))
+    .map(([key, xs]) => ({
+      key,
+      posts: xs.length,
+      totalViews: xs.reduce<number>((s, x) => s + (x.views ?? 0), 0),
+      medianViews: medianOf(xs.map((x) => x.views)),
+      medianScore: medianReal(xs.map((x) => x.score)),
+      outliers: xs.filter((x) => x.outlier).length,
+    }))
     .sort((a, b) => b.totalViews - a.totalViews || b.posts - a.posts || a.key.localeCompare(b.key));
+}
+
+/** Enough posts to say anything about a template, and where "works" and "weak" start. */
+export const VERDICT_MIN_POSTS = 3;
+export const WORKS_SCORE = 1.5;
+export const WEAK_SCORE = 0.6;
+
+/** A template's verdict from its posts: works (median ≥ ×1.5), weak (< ×0.6), or none yet (fewer than 3 posts with a score). */
+export function verdictOf(scores: (number | null)[]): 'works' | 'weak' | null {
+  const real = scores.filter((x): x is number => x != null);
+  if (real.length < VERDICT_MIN_POSTS) return null;
+  const m = medianReal(real)!;
+  return m >= WORKS_SCORE ? 'works' : m < WEAK_SCORE ? 'weak' : null;
 }
 
 /** What a linked post was made as: Social clone, UGC, VSL (script), or an Edit video upload. */

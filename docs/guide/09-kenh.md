@@ -133,7 +133,12 @@ Sau mỗi lần quét kênh của mình, app so mỗi bài mới (chưa gắn vi
 
 - **Views gained by week**: mỗi kênh của mình một biểu đồ cột lượt xem tăng thêm mỗi tuần (tính từ số liệu các lần quét hằng ngày; rê chuột lên cột để xem số), kèm số bài đăng trong kỳ và lượt xem trung vị mỗi bài.
 - **Top posts**: 10 bài nhiều lượt xem nhất trong kỳ.
-- **App videos posted**: các bài đã gắn với video làm trong app, gom theo loại quảng cáo (Social, UGC, VSL), template và sản phẩm: số bài, tổng và trung vị lượt xem.
+- **App videos posted**: các bài đã gắn với video làm trong app, gom theo loại quảng cáo (Social, UGC, VSL), template, sản phẩm, người làm (**Made by**) và mô hình video (**Video model**): số bài, tổng và trung vị lượt xem, **×median** và **Outliers**.
+  - **×median** là bài đó đạt gấp mấy lần video thường của chính kênh đăng nó (×1 = như thường, ×2 = gấp đôi). Nhờ vậy kênh to và kênh nhỏ so được với nhau. Từ 3 bài trở lên: ×1.5 trở lên tô xanh, dưới ×0.6 tô đỏ.
+  - **Outliers**: số bài vượt hẳn mức thường của kênh.
+- **Remakes against their original**: bài của mình làm từ video của kênh khác (nút **Make one like it**, hoặc dự án tạo từ link video đó), đặt cạnh video gốc để so lượt xem và ×median.
+
+Ở trang [Templates](/templates), mẫu nào đã có video được đăng và gắn với bài thì hiện thêm một dòng kết quả, ví dụ **Works** · 4 posts · ×2.1 · 1 outlier. Từ 3 bài: **Works** khi trung vị ×median từ ×1.5, **Weak** khi dưới ×0.6. Số liệu chỉ có khi bài đăng được gắn với video trong app (Mark as published, Link to app video, hoặc nhận gợi ý), nên càng gắn đủ thì càng biết mẫu nào hiệu quả.
 
 Kênh quét thưa thì lượt xem tăng dồn vào tuần có lần quét. Member chỉ thấy kênh mình quản lý.
 

@@ -6,11 +6,13 @@ import { runs, socialTemplates } from '@/lib/db/schema';
 import { freezePreviews } from '@/lib/library/templates';
 import { makerNames, mayChange } from '@/lib/library/creator';
 import { currentUser } from '@/lib/auth/server';
+import { templateResults } from '@/lib/channels/templateResults';
 
 /**
  * The brand's video templates, newest first, with what a card needs to choose
  * one well: the preview as it was saved (not the source video's later cuts),
- * the video it came from, who saved it.
+ * the video it came from, who saved it, and how its videos did once posted
+ * on our channels (results: null until one is linked to a post).
  */
 export async function GET() {
   const brand = await currentBrand();
@@ -22,6 +24,7 @@ export async function GET() {
   const sources = rows.length
     ? new Map((await db.select({ id: runs.id, name: runs.name }).from(runs).where(eq(runs.brandId, brand.id))).map((r) => [r.id, r.name]))
     : new Map<string, string>();
+  const results = rows.length ? await templateResults(brand.id).catch(() => new Map()) : new Map();
   return NextResponse.json({
     templates: rows.map((t) => ({
       id: t.id,
@@ -48,6 +51,7 @@ export async function GET() {
       qcNotes: t.qcNotes,
       uses: t.uses,
       exampleProduct: t.exampleProduct,
+      results: results.get(t.id) ?? null,
     })),
   });
 }

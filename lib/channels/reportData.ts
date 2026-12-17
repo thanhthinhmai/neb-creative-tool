@@ -3,6 +3,8 @@ import { db } from '../db';
 import type { Viewer } from './rules';
 import type { Platform } from './platform';
 import { calendarChannels } from './targets';
+import { videoIdFromUrl } from './platform';
+import { videoModelLabel } from '../domain/modelLabel';
 import { adKindOf, groupPosts, medianOf, weeklyGains, weeksOf, type GroupRow, type ReportRange } from './report';
 
 /**
@@ -53,6 +55,17 @@ export interface Report {
   byKind: GroupRow[];
   byTemplate: GroupRow[];
   byProduct: GroupRow[];
+  /** Who made the app video (its run's creator). */
+  byMaker: GroupRow[];
+  /** The video model that made its clips. */
+  byVideoModel: GroupRow[];
+  /** Our posts made from another channel's video (a project made from its link): ours against the original. */
+  remakes: Remake[];
+}
+
+export interface Remake {
+  ours: { url: string; title: string; views: number | null; score: number | null; channel: TopPost['channel']; run: { id: string; name: string } };
+  original: { url: string; title: string; views: number | null; score: number | null; channel: { id: string; platform: Platform; handle: string; name: string | null; kind: string } };
 }
 
 export async function channelReport(brandId: string, viewer: Viewer, days: ReportRange, now = new Date()): Promise<Report> {
@@ -61,7 +74,7 @@ export async function channelReport(brandId: string, viewer: Viewer, days: Repor
   const chans = await calendarChannels(brandId, viewer);
   const ids = chans.map((c) => c.id);
   const weeks = weeksOf(from, to);
-  const empty: Report = { days, from: from.toISOString(), to: to.toISOString(), weeks, channels: [], top: [], linked: 0, byKind: [], byTemplate: [], byProduct: [] };
+  const empty: Report = { days, from: from.toISOString(), to: to.toISOString(), weeks, channels: [], top: [], linked: 0, byKind: [], byTemplate: [], byProduct: [], byMaker: [], byVideoModel: [], remakes: [] };
   if (!ids.length) return empty;
   const idList = sql.join(
     ids.map((x) => sql`${x}::uuid`),
@@ -94,10 +107,12 @@ export async function channelReport(brandId: string, viewer: Viewer, days: Repor
   const posts = rowsOf(
     await db.execute(sql`
       select v.id, v.channel_id, v.url, v.title, v.views, v.score, coalesce(v.published_at, v.first_seen_at) as at, v.published_at,
-        r.id as run_id, r.name as run_name, r.voice_id, p.ad_kind, p.product_name, t.name as template_name
+        v.outlier, r.id as run_id, r.name as run_name, r.voice_id, r.video_model, r.video_provider, u.username as maker,
+        p.ad_kind, p.product_name, p.source_url, t.name as template_name
       from channel_videos v
       left join runs r on r.id = v.run_id
-      left join lateral (select sp.ad_kind, sp.product_name, sp.template_id from social_projects sp where sp.run_id = r.id order by sp.created_at desc limit 1) p on true
+      left join app_users u on u.id = r.created_by
+      left join lateral (select sp.ad_kind, sp.product_name, sp.template_id, sp.source_url from social_projects sp where sp.run_id = r.id order by sp.created_at desc limit 1) p on true
       left join social_templates t on t.id = p.template_id
       where v.channel_id in (${idList}) and coalesce(v.published_at, v.first_seen_at) >= ${from.toISOString()} and coalesce(v.published_at, v.first_seen_at) < ${to.toISOString()}`),
   );
@@ -143,13 +158,43 @@ export async function channelReport(brandId: string, viewer: Viewer, days: Repor
     });
 
   const linked = posts.filter((p) => p.run_id);
+  const g = (key: (p: Raw) => string) => groupPosts(linked.map((p) => ({ key: key(p), views: num(p.views), score: num(p.score), outlier: p.outlier === true })));
+
+  // Remakes: a linked post whose project was made from a video link we also track (a competitor's, usually).
+  const sources = linked
+    .map((p) => ({ p, src: p.source_url ? videoIdFromUrl(String(p.source_url)) : null }))
+    .filter((x): x is { p: Raw; src: { platform: Platform; id: string } } => Boolean(x.src?.id));
+  const originals = sources.length
+    ? rowsOf(
+        await db.execute(sql`
+          select v.platform_id, c.platform, v.url, v.title, v.views, v.score, c.id as channel_id, c.handle, c.name, c.kind
+          from channel_videos v join channels c on c.id = v.channel_id
+          where c.brand_id = ${brandId} and v.platform_id in (${sql.join(
+            sources.map((x) => sql`${x.src.id}`),
+            sql`, `,
+          )})`),
+      )
+    : [];
+  const remakes: Remake[] = [];
+  for (const { p, src } of sources) {
+    const o = originals.find((r) => String(r.platform_id) === src.id && r.platform === src.platform && String(r.channel_id) !== String(p.channel_id));
+    if (!o) continue;
+    const c = chOf(String(p.channel_id));
+    remakes.push({
+      ours: { url: String(p.url), title: String(p.title ?? ''), views: num(p.views), score: num(p.score), channel: { id: c.id, platform: c.platform, handle: c.handle, name: c.name }, run: { id: String(p.run_id), name: String(p.run_name ?? 'Video') } },
+      original: { url: String(o.url), title: String(o.title ?? ''), views: num(o.views), score: num(o.score), channel: { id: String(o.channel_id), platform: o.platform as Platform, handle: String(o.handle), name: o.name ? String(o.name) : null, kind: String(o.kind) } },
+    });
+  }
   return {
     ...empty,
     channels,
     top,
     linked: linked.length,
-    byKind: groupPosts(linked.map((p) => ({ key: adKindOf((p.ad_kind as string | null) ?? null, (p.voice_id as string | null) ?? null), views: num(p.views) }))),
-    byTemplate: groupPosts(linked.map((p) => ({ key: p.template_name ? String(p.template_name) : 'No template', views: num(p.views) }))),
-    byProduct: groupPosts(linked.map((p) => ({ key: p.product_name ? String(p.product_name) : 'No product named', views: num(p.views) }))),
+    byKind: g((p) => adKindOf((p.ad_kind as string | null) ?? null, (p.voice_id as string | null) ?? null)),
+    byTemplate: g((p) => (p.template_name ? String(p.template_name) : 'No template')),
+    byProduct: g((p) => (p.product_name ? String(p.product_name) : 'No product named')),
+    byMaker: g((p) => (p.maker ? String(p.maker) : 'Unknown')),
+    byVideoModel: g((p) => videoModelLabel({ videoModel: (p.video_model as string | null) ?? null, videoProvider: (p.video_provider as string | null) ?? null }) ?? 'Default'),
+    remakes,
   };
 }

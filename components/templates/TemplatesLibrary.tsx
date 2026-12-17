@@ -48,6 +48,8 @@ interface VideoTemplate {
   audioSource: string;
   hasVoice: boolean;
   qcNotes: string | null;
+  /** How its videos did once posted on our channels; null until one is linked to a post. */
+  results: { posts: number; medianViews: number | null; medianScore: number | null; outliers: number; verdict: 'works' | 'weak' | null } | null;
   uses: number;
   exampleProduct: string;
   sourceRunId: string | null;
@@ -76,6 +78,19 @@ async function getJson<T>(url: string, key: string): Promise<T[] | string> {
   const j = await res.json().catch(() => null);
   if (!res.ok || !j) return (j as { error?: string } | null)?.error ?? `Could not load (${res.status}).`;
   return (j as Record<string, T[]>)[key] ?? [];
+}
+
+/** "Works · ×2.1 · 5 posts, 1 outlier": how the template's videos did on our channels (Channels › Report). */
+function TemplateResultsLine({ r }: { r: NonNullable<VideoTemplate['results']> }) {
+  const x = r.medianScore == null ? null : `×${r.medianScore >= 10 ? Math.round(r.medianScore) : r.medianScore.toFixed(1)}`;
+  const text = `${r.posts} post${r.posts === 1 ? '' : 's'}${x ? ` · ${x}` : ''}${r.outliers ? ` · ${r.outliers} outlier${r.outliers === 1 ? '' : 's'}` : ''}`;
+  return (
+    <p className="flex min-w-0 items-center gap-1.5 text-[13px] text-ink-3" title="How the videos made from this template did once posted on our channels. ×N: the median of each post's views against its own channel's usual video (×1 = as usual). Works from ×1.5, Weak under ×0.6, after 3 posts.">
+      {r.verdict === 'works' && <Badge tone="success">Works</Badge>}
+      {r.verdict === 'weak' && <Badge tone="danger">Weak</Badge>}
+      <span className="truncate">{text}</span>
+    </p>
+  );
 }
 
 function sortAndFilter<T extends { name: string; uses: number; createdAt: string; productKind: string | null }>(
@@ -273,6 +288,7 @@ export function TemplatesLibrary({ initialTab, focus }: { initialTab?: Tab; focu
                     Used {t.uses}×{t.qcNotes ? ' · has QC notes' : ''}
                     {t.createdByName ? ` · by ${t.createdByName}` : ''}
                   </p>
+                  {t.results && <TemplateResultsLine r={t.results} />}
                   {t.sourceRunId && (
                     <Link href={`/runs/${t.sourceRunId}`} className="truncate text-[13px] text-accent hover:underline" title={t.sourceRunName ?? ''}>
                       From: {t.sourceRunName}

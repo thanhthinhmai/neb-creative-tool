@@ -12,6 +12,9 @@ import { Card, Empty, Notice, PageHeader, PageShell, PageTabs, Table, Td, Th } f
 
 export const dynamic = 'force-dynamic';
 
+/** A ×median score: "×1.4", "–" when unknown. */
+const times = (x: number | null) => (x == null ? '–' : `×${x >= 10 ? Math.round(x) : x.toFixed(1)}`);
+
 const weekLabel = (k: string) => new Date(`${k}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 
 /**
@@ -114,18 +117,73 @@ export default async function ChannelReportPage({ searchParams }: { searchParams
           <section>
             <h2 className="mb-1 text-subsection text-ink">App videos posted</h2>
             <p className="mb-3 text-[13.5px] text-ink-3">
-              The {report.linked} post{report.linked === 1 ? '' : 's'} of this period linked to a video made in the app (Mark as published, Link to app video, a confirmed suggestion), by what it was made as. Views are as of the last scan.
+              The {report.linked} post{report.linked === 1 ? '' : 's'} of this period linked to a video made in the app (Mark as published, Link to app video, a confirmed suggestion), by what it was made as. Views are as of the last scan.{' '}
+              <b className="font-medium text-ink-2">×median</b> is how a post did against its own channel’s usual video (×1 = as usual, ×2 = twice), so big and small channels compare fairly;{' '}
+              <b className="font-medium text-ink-2">Outliers</b> did far better than usual.
             </p>
             {report.linked ? (
-              <div className="grid gap-4 xl:grid-cols-3">
+              <div className="grid gap-4 lg:grid-cols-2">
                 <GroupTable title="Ad kind" rows={report.byKind} />
                 <GroupTable title="Template" rows={report.byTemplate} />
                 <GroupTable title="Product" rows={report.byProduct} />
+                <GroupTable title="Made by" rows={report.byMaker} />
+                <GroupTable title="Video model" rows={report.byVideoModel} />
               </div>
             ) : (
               <p className="text-[13.5px] text-ink-3">No post of this period is linked to an app video yet.</p>
             )}
           </section>
+
+          {report.remakes.length > 0 && (
+            <section>
+              <h2 className="mb-1 text-subsection text-ink">Remakes against their original</h2>
+              <p className="mb-3 text-[13.5px] text-ink-3">Our posts made from another channel’s video (Make one like it, or a project made from its link), next to that video.</p>
+              <Card padded={false}>
+                <Table>
+                  <thead>
+                    <tr>
+                      <Th>Ours</Th>
+                      <Th numeric>Views</Th>
+                      <Th numeric>×median</Th>
+                      <Th>Original</Th>
+                      <Th numeric>Views</Th>
+                      <Th numeric>×median</Th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {report.remakes.map((r) => (
+                      <tr key={r.ours.url}>
+                        <Td className="max-w-[260px]">
+                          <a href={r.ours.url} target="_blank" rel="noreferrer" className="block truncate text-ink hover:underline" title={r.ours.title}>
+                            {r.ours.title || 'Post'}
+                          </a>
+                          <span className="block truncate text-caption text-ink-3">
+                            {PLATFORM_LABEL[r.ours.channel.platform]} · {channelName(r.ours.channel)} ·{' '}
+                            <Link href={`/runs/${r.ours.run.id}`} className="hover:underline">
+                              {r.ours.run.name}
+                            </Link>
+                          </span>
+                        </Td>
+                        <Td numeric>{compact(r.ours.views)}</Td>
+                        <Td numeric>{times(r.ours.score)}</Td>
+                        <Td className="max-w-[260px]">
+                          <a href={r.original.url} target="_blank" rel="noreferrer" className="block truncate text-ink hover:underline" title={r.original.title}>
+                            {r.original.title || 'Video'}
+                          </a>
+                          <span className="block truncate text-caption text-ink-3">
+                            {PLATFORM_LABEL[r.original.channel.platform]} · {channelName(r.original.channel)}
+                            {r.original.channel.kind === 'competitor' ? ' · competitor' : ''}
+                          </span>
+                        </Td>
+                        <Td numeric>{compact(r.original.views)}</Td>
+                        <Td numeric>{times(r.original.score)}</Td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </Table>
+              </Card>
+            </section>
+          )}
         </div>
       ) : null}
     </PageShell>
@@ -214,6 +272,8 @@ function GroupTable({ title, rows }: { title: string; rows: GroupRow[] }) {
             <Th numeric>Posts</Th>
             <Th numeric>Total views</Th>
             <Th numeric>Median</Th>
+            <Th numeric>×median</Th>
+            <Th numeric>Outliers</Th>
           </tr>
         </thead>
         <tbody>
@@ -225,6 +285,10 @@ function GroupTable({ title, rows }: { title: string; rows: GroupRow[] }) {
               <Td numeric>{r.posts}</Td>
               <Td numeric>{compact(r.totalViews)}</Td>
               <Td numeric>{compact(r.medianViews)}</Td>
+              <Td numeric className={r.medianScore != null && r.posts >= 3 ? (r.medianScore >= 1.5 ? 'text-success' : r.medianScore < 0.6 ? 'text-danger' : undefined) : undefined}>
+                {times(r.medianScore)}
+              </Td>
+              <Td numeric>{r.outliers || '–'}</Td>
             </tr>
           ))}
         </tbody>
