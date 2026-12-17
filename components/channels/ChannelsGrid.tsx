@@ -159,13 +159,13 @@ function Channel({ c, users }: { c: ChannelCard; users: Manager[] | null }) {
       {c.reads !== 'hand' && c.lastScanAt
         ? `Last scan failed (${ago(c.lastScanAt)}): ${c.lastScanError}`
         : c.kind === 'own'
-          ? 'Not read automatically: connect it in Settings › Meta app, or add videos by link.'
-          : 'Not read automatically: add videos by link and update their numbers by hand.'}
+          ? 'Not read automatically: connect it in Settings › Meta app, save a key in Settings › ScrapeCreators, or add videos by link.'
+          : 'Not read automatically: save a key in Settings › ScrapeCreators, or add videos by link and update their numbers by hand.'}
     </span>
   ) : (
     <span className="text-ink-3">
       Scanned {ago(c.lastScanAt)}
-      {c.reads === 'meta' ? ' · through Meta' : c.reads === 'meta-likes' ? ' · through Meta, no views' : ''}
+      {c.reads === 'meta' ? ' · through Meta' : c.reads === 'scrapecreators' ? ' · through ScrapeCreators' : c.reads === 'meta-likes' ? ' · through Meta, no views' : ''}
     </span>
   );
   return (

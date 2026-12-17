@@ -2012,10 +2012,11 @@
           "enum": [
             "scan",
             "meta",
+            "scrapecreators",
             "meta-likes",
             "hand"
           ],
-          "description": "How its videos are read: scan = by the app itself (TikTok, YouTube); meta = through a Meta connection (one of our Pages or Instagram accounts, Settings › Meta app), views included; meta-likes = another Instagram business or creator account through Business Discovery, likes and comments but no views; hand = videos added by link, numbers typed in."
+          "description": "How its videos are read: scan = by the app itself (TikTok, YouTube); meta = through a Meta connection (one of our Pages or Instagram accounts, Settings › Meta app), views included; scrapecreators = a public Instagram or Facebook profile through ScrapeCreators (Settings › ScrapeCreators), views included; meta-likes = another Instagram business or creator account through Business Discovery, likes and comments but no views; hand = videos added by link, numbers typed in."
         }
       }
     },

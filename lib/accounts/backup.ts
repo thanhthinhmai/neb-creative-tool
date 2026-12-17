@@ -44,7 +44,7 @@ const snapshotsDir = () => path.join(root(), 'backups');
 const KEEP_DAYS = 7;
 const FORMAT = 'creative-tool-accounts';
 /** Settings kept with the accounts: General (app-settings), Notifications (Telegram / webhook, sealed), the webhooks' Public URL, the database backup schedule. */
-const SETTINGS_FILES = ['app-settings.json', 'notify-settings.json', 'webhook-settings.json', 'db-backup-settings.json', 'auto-fix-settings.json', 'meta-settings.json', 'meta-connections.json'];
+const SETTINGS_FILES = ['app-settings.json', 'notify-settings.json', 'webhook-settings.json', 'db-backup-settings.json', 'auto-fix-settings.json', 'meta-settings.json', 'meta-connections.json', 'scrapecreators-settings.json'];
 
 /** The files a backup holds, relative to the stores folder. */
 function backupFiles(): string[] {
@@ -152,7 +152,7 @@ export function inspectBackup(text: string, password: string): BackupSummary & {
 /** Only known store files, inside the stores folder. */
 function safeRel(rel: string): boolean {
   if (rel.includes('..') || path.isAbsolute(rel)) return false;
-  return /^(api-keys|proxies|account-settings|accounts|flow-project|app-settings|notify-settings|webhook-settings|db-backup-settings|auto-fix-settings|meta-settings|meta-connections)\.json$|^codex-auth(-\d+)?\.json$|^claude-code(-\d+)?\/\.(credentials|claude)\.json$/.test(
+  return /^(api-keys|proxies|account-settings|accounts|flow-project|app-settings|notify-settings|webhook-settings|db-backup-settings|auto-fix-settings|meta-settings|meta-connections|scrapecreators-settings)\.json$|^codex-auth(-\d+)?\.json$|^claude-code(-\d+)?\/\.(credentials|claude)\.json$/.test(
     rel,
   );
 }

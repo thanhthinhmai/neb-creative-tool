@@ -3,6 +3,7 @@ import path from 'node:path';
 import { readJson, writeJson } from '../../accounts/jsonFile';
 import { profileDir } from '../../browser/chrome';
 import { GRAPH, readMeta } from './settings';
+import { scConfigured } from '../scrapecreators';
 
 /**
  * Connecting our Instagram and Facebook channels through the Meta app
@@ -203,14 +204,16 @@ export function anyInstagram(): { page: MetaPage; ig: NonNullable<MetaPage['ig']
 /**
  * How the app reads a channel's videos: by itself with yt-dlp (TikTok, YouTube),
  * through a Meta connection (one of our Pages or Instagram accounts), through
+ * ScrapeCreators (any public profile, lib/channels/scrapecreators.ts), through
  * Meta's Business Discovery (another Instagram business account: likes and
  * comments, no views), or by hand (videos added by link).
  */
-export type ReadMode = 'scan' | 'meta' | 'meta-likes' | 'hand';
+export type ReadMode = 'scan' | 'meta' | 'scrapecreators' | 'meta-likes' | 'hand';
 
 export function readMode(c: { platform: string; handle: string }): ReadMode {
   if (c.platform === 'tiktok' || c.platform === 'youtube') return 'scan';
   if (sourceFor(c)) return 'meta';
+  if (scConfigured()) return 'scrapecreators';
   if (c.platform === 'instagram' && anyInstagram()) return 'meta-likes';
   return 'hand';
 }

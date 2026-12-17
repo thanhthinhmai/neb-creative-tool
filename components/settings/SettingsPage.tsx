@@ -17,6 +17,7 @@ import { AutoFixSection } from './AutoFix';
 import { WebhooksSection } from './Webhooks';
 import { LicensesSection } from './Licenses';
 import { MetaAppSection } from './MetaApp';
+import { ScrapeCreatorsSection } from './ScrapeCreators';
 import { SETTINGS_TABS, type SettingsTab } from './tabs';
 
 /**
@@ -66,6 +67,7 @@ export function SettingsPage({ initialTab, licenses = false }: { initialTab: Set
       {tab === 'tokens' && <ApiTokensSection />}
       {tab === 'webhooks' && <WebhooksSection />}
       {tab === 'meta' && <MetaAppSection />}
+      {tab === 'scrapecreators' && <ScrapeCreatorsSection />}
       {tab === 'backup' && <BackupSection />}
       {tab === 'licenses' && licenses && <LicensesSection />}
     </PageShell>

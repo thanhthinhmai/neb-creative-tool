@@ -916,6 +916,118 @@
           }
         }
       }
+    },
+    "/api/settings/scrapecreators": {
+      "get": {
+        "summary": "Read the ScrapeCreators key",
+        "description": "The ScrapeCreators API key (scrapecreators.com) that reads public Instagram and Facebook profiles Meta's API does not give us, as saved in Settings › ScrapeCreators (scrapecreators-settings.json next to the browser profiles folder, sealed by the vault). The key never comes back: only its last 4 characters. `check` is the last check (GET /v1/account/credit-balance, free): ok with the credits left, or the reason. `credits` is the credits left as the last answer from ScrapeCreators said. `key` is null when none is saved. `channels` lists the brand's Instagram and Facebook channels read through it (those not connected through the Meta app). Owner only, and only from a signed-in browser.",
+        "operationId": "Settings_getScrapeCreators",
+        "tags": [
+          "Settings"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The saved key, or key: null.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScrapeCreatorsViewDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member (\"Only the owner can do this.\"), or the request used an API token (\"Not with an API token: sign in to the app for this.\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Save, check or remove the ScrapeCreators key",
+        "description": "`save` with apiKey: stores it, then checks it at once with ScrapeCreators (free) and stores that answer as `check`; the key is saved even when refused, so the reason shows on the page. `check`: checks the saved key again; 400 \"No ScrapeCreators API key saved yet.\" when there is none. `clear`: forgets the key. A wrong format or an unknown action is 400 with `error`. Answers as GET does. Owner only, and only from a signed-in browser.",
+        "operationId": "Settings_updateScrapeCreators",
+        "tags": [
+          "Settings"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScrapeCreatorsUpdateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The saved key after the change, as GET.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScrapeCreatorsViewDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A wrong key format, no key saved (check), or an unknown action.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member (\"Only the owner can do this.\"), or the request used an API token (\"Not with an API token: sign in to the app for this.\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "schemas": {
@@ -2399,6 +2511,137 @@
           "type": "string",
           "nullable": true,
           "description": "The Page name or @Instagram account it is read through; null when no connection covers it."
+        }
+      }
+    },
+    "ScrapeCreatorsCheckDto": {
+      "type": "object",
+      "required": [
+        "at",
+        "ok"
+      ],
+      "properties": {
+        "at": {
+          "type": "number",
+          "description": "When ScrapeCreators was asked (ms since epoch)."
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "credits": {
+          "type": "number",
+          "description": "Credits left, when ok."
+        },
+        "error": {
+          "type": "string",
+          "description": "Why it was refused or could not be checked."
+        }
+      }
+    },
+    "ScrapeCreatorsViewDto": {
+      "type": "object",
+      "required": [
+        "key"
+      ],
+      "properties": {
+        "key": {
+          "description": "The saved key, or null.",
+          "nullable": true,
+          "type": "object",
+          "required": [
+            "key",
+            "savedAt",
+            "check",
+            "credits",
+            "creditsAt"
+          ],
+          "properties": {
+            "key": {
+              "type": "string",
+              "description": "The last 4 characters, e.g. •••a1b2."
+            },
+            "savedAt": {
+              "type": "number"
+            },
+            "check": {
+              "nullable": true,
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ScrapeCreatorsCheckDto"
+                }
+              ]
+            },
+            "credits": {
+              "type": "number",
+              "nullable": true,
+              "description": "Credits left, as the last answer said."
+            },
+            "creditsAt": {
+              "type": "number",
+              "nullable": true,
+              "description": "When that was (ms since epoch)."
+            }
+          }
+        },
+        "channels": {
+          "type": "array",
+          "description": "Instagram and Facebook channels read through ScrapeCreators.",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "platform",
+              "handle",
+              "name",
+              "kind"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "platform": {
+                "type": "string",
+                "enum": [
+                  "instagram",
+                  "facebook"
+                ]
+              },
+              "handle": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string",
+                "nullable": true
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "own",
+                  "competitor"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "ScrapeCreatorsUpdateDto": {
+      "type": "object",
+      "required": [
+        "action"
+      ],
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "save",
+            "check",
+            "clear"
+          ]
+        },
+        "apiKey": {
+          "type": "string",
+          "description": "save: the API key from scrapecreators.com › Dashboard."
         }
       }
     }

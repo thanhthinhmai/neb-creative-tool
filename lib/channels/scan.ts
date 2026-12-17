@@ -2,6 +2,8 @@ import { ytdlp } from '../social/discover';
 import { LISTABLE, PLATFORM_LABEL, listingUrls, videoIdFromUrl, type Platform } from './platform';
 import { fillNulls, mergeById, newestFirst } from './score';
 import { listViaMeta } from './meta/read';
+import { sourceFor } from './meta/connect';
+import { listViaSc, readVideoSc, scConfigured } from './scrapecreators';
 
 /**
  * Reading a channel's videos and their numbers with yt-dlp: the list only,
@@ -11,8 +13,10 @@ import { listViaMeta } from './meta/read';
  *              the /shorts tab has ids and titles only, so each Short is read on
  *              its own (a few at a time) for its numbers and date.
  *   Instagram, Facebook   the list needs a signed-in account: read through Meta's API
- *              when connected (Settings › Meta app, lib/channels/meta/read.ts); else the
- *              scan fails with a message saying so, and videos are added by link instead.
+ *              when connected (Settings › Meta app, lib/channels/meta/read.ts); else through
+ *              ScrapeCreators when its key is saved (lib/channels/scrapecreators.ts); else
+ *              Meta's Business Discovery (Instagram, no views); else the scan fails with a
+ *              message saying so, and videos are added by link instead.
  */
 
 export interface ScannedVideo {
@@ -104,7 +108,7 @@ export function fromRaw(r: RawVideo, platform: Platform): ScannedVideo | null {
 
 /** Why a channel on this platform could not be listed, said for the person. */
 export function signInMessage(platform: Platform): string {
-  return `${PLATFORM_LABEL[platform]} shows a profile's videos only to a signed-in account, and the app never signs in. Our own channels read by themselves once connected in Settings › Meta app; otherwise add videos by link and update their numbers by hand.`;
+  return `${PLATFORM_LABEL[platform]} shows a profile's videos only to a signed-in account, and the app never signs in. Our own channels read by themselves once connected in Settings › Meta app, any public profile once a ScrapeCreators key is saved in Settings › ScrapeCreators; otherwise add videos by link and update their numbers by hand.`;
 }
 
 async function listOne(url: string, max: number, extra: string[]): Promise<{ top: RawVideo; entries: RawVideo[] }> {
@@ -140,11 +144,18 @@ const FIELDS =
 export async function readVideo(link: string): Promise<{ video: ScannedVideo; channelName: string | null; followers: number | null }> {
   const parsed = videoIdFromUrl(link);
   if (!parsed) throw new Error('Paste the full link of the video (https://…).');
+  let viaSc = false;
   const out = await ytdlp(['--skip-download', '--no-playlist', '--ignore-no-formats-error', '--print', FIELDS, link], VIDEO_TIMEOUT_MS).catch((err: Error) => {
+    // Instagram and Facebook: ScrapeCreators reads the video when its key is saved.
+    if (!LISTABLE[parsed.platform] && scConfigured()) {
+      viaSc = true;
+      return '';
+    }
     // discover.ts words a sign-in wall for a list; here it is one video.
     if (/signed-in/.test(err.message)) throw new Error(`${PLATFORM_LABEL[parsed.platform]} shows this video only to a signed-in account, and the app never signs in. Type its numbers in by hand.`);
     throw err;
   });
+  if (viaSc) return readVideoSc(link);
   let raw: RawVideo;
   try {
     raw = JSON.parse(out.trim().split('\n').pop() ?? '');
@@ -162,7 +173,10 @@ export async function readVideo(link: string): Promise<{ video: ScannedVideo; ch
  */
 export async function listChannel(c: { platform: Platform; url: string; handle?: string }, max = 40): Promise<Listing> {
   if (c.handle && !LISTABLE[c.platform]) {
-    const meta = await listViaMeta({ platform: c.platform, handle: c.handle }, max);
+    const ch = { platform: c.platform, handle: c.handle };
+    // Our own connection first (exact views), then ScrapeCreators (views of any public
+    // profile), then Business Discovery (Instagram, no views).
+    const meta = sourceFor(ch) || !scConfigured() ? await listViaMeta(ch, max) : await listViaSc({ ...ch, url: c.url }, max);
     if (meta) {
       if (!meta.videos.length) throw new Error('No videos found on that channel yet.');
       return { ...meta, videos: newestFirst(meta.videos).slice(0, max) };

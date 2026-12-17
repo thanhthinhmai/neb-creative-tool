@@ -58,7 +58,8 @@
     "license:server": "tsx --env-file=.env.local scripts/license-server.ts",
     "license:bundle": "node scripts/license-bundle.mjs",
     "gpt:schema": "tsx --env-file=.env.local scripts/gpt-actions-schema.ts",
-    "check:meta": "tsx scripts/check-meta.ts"
+    "check:meta": "tsx scripts/check-meta.ts",
+    "check:scrapecreators": "tsx scripts/check-scrapecreators.ts"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.296",

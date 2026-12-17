@@ -42,10 +42,10 @@ Menu ⋯ của thẻ: **Name and note…** (đổi tên, ghi chú), **Move to Co
 |---|---|---|
 | TikTok | Có | 40 video mới nhất: lượt xem, like, bình luận, ngày đăng. Không có số người theo dõi. |
 | YouTube | Có | Gộp tab Shorts và Videos, 40 video mới nhất. Video dài chỉ có lượt xem và ngày đăng gần đúng; like và bình luận có khi bấm **Refresh numbers**. |
-| Instagram | Có, khi đã kết nối Meta | Kênh của mình: 40 reels mới nhất với lượt xem, like, bình luận. Kênh đối thủ là tài khoản doanh nghiệp/nhà sáng tạo: like và bình luận, không có lượt xem. Chưa kết nối thì không đọc được. |
-| Facebook | Có, khi đã kết nối Meta | Trang của mình: video và reels mới nhất với lượt xem, like, bình luận, độ dài. Trang đối thủ thì không. |
+| Instagram | Có, khi đã kết nối Meta hoặc có key ScrapeCreators | Kênh của mình đã kết nối Meta: 40 reels mới nhất với lượt xem, like, bình luận. Kênh khác (đối thủ, kênh mình không quản lý) qua ScrapeCreators: video công khai với lượt xem, like, bình luận. Không có key mà kênh đối thủ là tài khoản doanh nghiệp/nhà sáng tạo: like và bình luận, không có lượt xem. |
+| Facebook | Có, khi đã kết nối Meta hoặc có key ScrapeCreators | Trang của mình đã kết nối Meta: video và reels mới nhất với lượt xem, like, bình luận, độ dài. Trang khác qua ScrapeCreators: reels mới nhất với lượt xem (có thể làm tròn, kiểu 1.2K), like và bình luận của vài video mới nhất. |
 
-Với Instagram và Facebook chưa kết nối (xem phần **Ứng dụng Meta** bên dưới): vào trang kênh, bấm **Add video by link** cho từng video. App thử đọc số liệu; đọc không được thì gõ tay lượt xem, like, bình luận (menu ⋯ → **Edit numbers…**).
+Với Instagram và Facebook không đọc tự động được (chưa kết nối Meta, chưa có key ScrapeCreators, hoặc tài khoản để riêng tư): vào trang kênh, bấm **Add video by link** cho từng video. App thử đọc số liệu; đọc không được thì gõ tay lượt xem, like, bình luận (menu ⋯ → **Edit numbers…**).
 
 ## Ứng dụng Meta (cho Instagram và Facebook)
 
@@ -68,6 +68,16 @@ App Secret được mã hoá trên máy này, không bao giờ hiện lại (ch�
 3. Xong, app quay về Settings, báo **Connected** và đọc ngay các kênh được kết nối. Từ đó việc quét hằng ngày tự cập nhật số liệu.
 
 Trên thẻ kênh ở [Channels](/channels), kênh đã kết nối có nút **Scan now** và dòng **Scanned … · through Meta**; kênh Instagram đối thủ là tài khoản doanh nghiệp/nhà sáng tạo ghi **through Meta, no views**. Bảng **Our Instagram and Facebook channels** cho biết kênh nào đang đọc qua kết nối nào. Kênh hiện *not covered by a connection* nghĩa là tên kênh trong app không khớp tên Trang/Instagram đã kết nối, hoặc chưa tích chọn Trang đó khi đăng nhập: bấm **Connect with Facebook** lần nữa. Nếu Meta thu hồi quyền, kết nối hiện **Connect again**.
+
+## ScrapeCreators (kênh Instagram, Facebook mình không quản lý)
+
+Meta chỉ cho xem lượt xem của kênh mà bạn có quyền quản lý. Với kênh đối thủ, hoặc kênh của người khác mà bạn không phải owner/editor, app đọc qua dịch vụ trả phí ScrapeCreators. Dịch vụ này đọc dữ liệu công khai của trang.
+
+1. Đăng ký ở **scrapecreators.com** (có credit miễn phí, không cần thẻ) và sao chép API key trong dashboard.
+2. Trong app, vào **Settings › ScrapeCreators**, dán key rồi bấm **Save and check**. Hiện **Works** cùng số credit còn lại là đúng. Bước kiểm tra này không tốn credit.
+3. Từ đó mọi kênh Instagram và Facebook chưa kết nối Meta đều tự quét mỗi ngày, cũng có nút **Scan now**. Thẻ kênh ghi **Scanned … · through ScrapeCreators**. Kênh đã kết nối Meta vẫn đọc qua Meta.
+
+Chi phí: mỗi lần gọi tốn 1 credit. Một lần quét tốn khoảng 2–4 credit mỗi kênh; thêm một video bằng link, hoặc bấm làm mới số liệu một video, tốn 1 credit. Lượt xem Instagram là số công khai, không tính lượt xem từ Facebook của bài đăng chéo. Tài khoản riêng tư thì không đọc được.
 
 ## Quét hằng ngày
 

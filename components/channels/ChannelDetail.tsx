@@ -26,8 +26,8 @@ export interface ChannelInfo {
   lastScanAt: string | null;
   lastScanError: string | null;
   canChange: boolean;
-  /** How its videos are read: scan (TikTok, YouTube), meta, meta-likes, or hand. */
-  reads: 'scan' | 'meta' | 'meta-likes' | 'hand';
+  /** How its videos are read: scan (TikTok, YouTube), meta, scrapecreators, meta-likes, or hand. */
+  reads: 'scan' | 'meta' | 'scrapecreators' | 'meta-likes' | 'hand';
   /** Who manages it (ours only). */
   managers: Manager[];
 }
@@ -125,9 +125,14 @@ export function ChannelDetail({
           app tries to read its numbers, and you can type them in with ⋯ › Edit numbers.{' '}
           {own ? (
             <>
-              One of our own: connect it in <Link href="/settings?tab=meta" className="underline">Settings › Meta app</Link> and it is read by itself, views included.
+              One of our own: connect it in <Link href="/settings?tab=meta" className="underline">Settings › Meta app</Link> and it is read by itself, views included.{' '}
             </>
           ) : null}
+          A public profile we do not manage is read by itself once a key is saved in{' '}
+          <Link href="/settings?tab=scrapecreators" className="underline">
+            Settings › ScrapeCreators
+          </Link>
+          .
         </Notice>
       ) : c.reads === 'meta-likes' && !c.lastScanError ? (
         <Notice tone="info" className="mb-4" title="Read through Meta: likes and comments">
