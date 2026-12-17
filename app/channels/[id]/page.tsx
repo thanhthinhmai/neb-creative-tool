@@ -23,7 +23,7 @@ export const dynamic = 'force-dynamic';
  * there (videos tagged to it) and who manages it. A member reaches only the
  * channels of ours they manage (else: not found) and every competitor.
  */
-export default async function ChannelPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ sort?: string }> }) {
+export default async function ChannelPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ sort?: string; q?: string; page?: string }> }) {
   const { id } = await params;
   const sp = await searchParams;
   const sort: VideoSort = sp.sort === 'views' || sp.sort === 'score' ? sp.sort : 'recent';
@@ -102,6 +102,8 @@ export default async function ChannelPage({ params, searchParams }: { params: Pr
         videos={data.videos}
         runs={data.runs}
         sort={sort}
+        q={sp.q}
+        page={Number(sp.page) || 1}
         suggestions={data.suggestions}
       />
     </PageShell>

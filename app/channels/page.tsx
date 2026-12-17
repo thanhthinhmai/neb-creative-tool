@@ -18,7 +18,7 @@ export const dynamic = 'force-dynamic';
  * A member sees the channels of ours they manage and every competitor; the
  * owner sees all and sets who manages each of ours.
  */
-export default async function ChannelsPage({ searchParams }: { searchParams: Promise<{ tab?: string; platform?: string }> }) {
+export default async function ChannelsPage({ searchParams }: { searchParams: Promise<{ tab?: string; platform?: string; q?: string; page?: string }> }) {
   const sp = await searchParams;
   const tab = sp.tab === 'competitors' ? 'competitors' : 'own';
   const user = await currentUser();
@@ -79,7 +79,7 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Pro
           { id: 'competitors', label: 'Competitors', count: rivals.length, href: '/channels?tab=competitors' },
         ]}
       />
-      <ChannelsGrid key={tab} channels={tab === 'own' ? own : rivals} kind={tab === 'own' ? 'own' : 'competitor'} users={users} member={user?.role === 'member'} platform={sp.platform} />
+      <ChannelsGrid key={tab} channels={tab === 'own' ? own : rivals} kind={tab === 'own' ? 'own' : 'competitor'} users={users} member={user?.role === 'member'} platform={sp.platform} q={sp.q} page={Number(sp.page) || 1} />
     </PageShell>
   );
 }

@@ -159,3 +159,66 @@ export function ManagersDialog({ channel, users, onClose }: { channel: { id: str
     </Modal>
   );
 }
+
+/** Lower case, no accents ("Día" finds "dia"), for searching. */
+export const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+/** Whether every word of the search is in one of the texts. An empty search matches all. */
+export function matches(q: string, ...texts: (string | null | undefined)[]): boolean {
+  const words = fold(q).split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const hay = fold(texts.filter(Boolean).join(' \n '));
+  return words.every((w) => hay.includes(w));
+}
+
+/** Keep `?key=value` in the address without reloading (empty or the default removes it). */
+export function setParam(key: string, value: string | number | null) {
+  const u = new URL(window.location.href);
+  if (value === null || value === '' || (key === 'page' && Number(value) <= 1)) u.searchParams.delete(key);
+  else u.searchParams.set(key, String(value));
+  window.history.replaceState(null, '', u);
+}
+
+/** 1 … 4 5 [6] 7 8 … 20 */
+function pagesAround(at: number, total: number): (number | '…')[] {
+  const set = new Set([1, total, at - 1, at, at + 1, at - 2, at + 2].filter((p) => p >= 1 && p <= total));
+  const list = [...set].sort((a, b) => a - b);
+  const out: (number | '…')[] = [];
+  list.forEach((p, i) => {
+    if (i && p - list[i - 1] > 1) out.push('…');
+    out.push(p);
+  });
+  return out;
+}
+
+/** "13–24 of 40" and the page buttons; nothing when everything fits on one page. */
+export function Pager({ page, size, total, onPage }: { page: number; size: number; total: number; onPage: (p: number) => void }) {
+  const pages = Math.max(1, Math.ceil(total / size));
+  if (pages <= 1) return null;
+  return (
+    <nav className="mt-6 flex flex-wrap items-center justify-between gap-3" aria-label="Pages">
+      <p className="text-[13.5px] text-ink-3">
+        {(page - 1) * size + 1}–{Math.min(page * size, total)} of {total}
+      </p>
+      <div className="flex flex-wrap items-center gap-1">
+        <Button size="sm" disabled={page <= 1} onClick={() => onPage(page - 1)}>
+          ← Previous
+        </Button>
+        {pagesAround(page, pages).map((p, i) =>
+          p === '…' ? (
+            <span key={`gap${i}`} className="px-2 text-ink-4">
+              …
+            </span>
+          ) : (
+            <Button key={p} size="sm" variant={p === page ? 'primary' : 'ghost'} onClick={() => onPage(p)} aria-current={p === page ? 'page' : undefined}>
+              {p}
+            </Button>
+          ),
+        )}
+        <Button size="sm" disabled={page >= pages} onClick={() => onPage(page + 1)}>
+          Next →
+        </Button>
+      </div>
+    </nav>
+  );
+}

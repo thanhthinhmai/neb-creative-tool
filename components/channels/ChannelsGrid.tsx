@@ -8,7 +8,10 @@ import { AutoRefresh } from '@/components/videos/AutoRefresh';
 import { ChannelLinkError, detectChannel, LISTABLE, PLATFORM_LABEL, PLATFORMS, type ChannelKind, type Platform } from '@/lib/channels/platform';
 import { ago, compact } from '@/lib/channels/format';
 import type { ChannelSummary } from '@/lib/channels/store';
-import { EditChannelDialog, ManagersDialog, ManagersLine, MORE_ICON, PlatformBadge, send, useScan, type Manager } from './shared';
+import { EditChannelDialog, ManagersDialog, ManagersLine, matches, MORE_ICON, Pager, PlatformBadge, send, setParam, useScan, type Manager } from './shared';
+
+/** Cards on one page: 4 rows of 3. */
+const PAGE_SIZE = 12;
 
 export type ChannelCard = ChannelSummary & {
   canChange: boolean;
@@ -35,6 +38,8 @@ export function ChannelsGrid({
   users,
   member,
   platform: initial,
+  q: initialQ = '',
+  page: initialPage = 1,
 }: {
   channels: ChannelCard[];
   kind: ChannelKind;
@@ -42,15 +47,37 @@ export function ChannelsGrid({
   member?: boolean;
   /** ?platform= from the address: the filter to start on. */
   platform?: string;
+  /** ?q= and ?page= from the address. */
+  q?: string;
+  page?: number;
 }) {
   const [adding, setAdding] = useState(false);
   // Filter by platform: only the platforms this tab has, each with its count; kept in the address (?platform=).
   const present = PLATFORMS.filter((p) => all.some((c) => c.platform === p));
   const [picked, setPicked] = useState<Platform | 'all'>(present.includes(initial as Platform) ? (initial as Platform) : 'all');
   const platform = picked !== 'all' && present.includes(picked) ? picked : 'all';
-  const channels = platform === 'all' ? all : all.filter((c) => c.platform === platform);
+  const [q, setQ] = useState(initialQ);
+  const [page, setPage] = useState(Math.max(1, initialPage));
+  const onPlatform = platform === 'all' ? all : all.filter((c) => c.platform === platform);
+  const channels = onPlatform.filter((c) => matches(q, c.name, c.handle, c.note, c.url, c.managers.map((m) => m.username).join(' ')));
+  const pages = Math.max(1, Math.ceil(channels.length / PAGE_SIZE));
+  const at = Math.min(page, pages);
+  const shown = channels.slice((at - 1) * PAGE_SIZE, at * PAGE_SIZE);
+  function goto(p: number) {
+    setPage(p);
+    setParam('page', p);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  function search(v: string) {
+    setQ(v);
+    setPage(1);
+    setParam('q', v.trim());
+    setParam('page', null);
+  }
   function pick(p: Platform | 'all') {
     setPicked(p);
+    setPage(1);
+    setParam('page', null);
     const u = new URL(window.location.href);
     if (p === 'all') u.searchParams.delete('platform');
     else u.searchParams.set('platform', p);
@@ -62,7 +89,7 @@ export function ChannelsGrid({
   return (
     <>
       <AutoRefresh active={reading} />
-      <div className="mb-3 flex min-h-9 flex-wrap items-center justify-between gap-2">
+      <div className="mb-2 flex min-h-9 flex-wrap items-center gap-2">
         {present.length > 1 && (
           <Segmented
             size="sm"
@@ -74,15 +101,45 @@ export function ChannelsGrid({
             ]}
           />
         )}
-        <p className="mr-auto text-[13.5px] text-ink-3">
-          {channels.length ? `${channels.length} channel${channels.length === 1 ? '' : 's'}` : own ? 'No channels of yours yet' : 'No competitors yet'} · scanned
-          once a day{own && member ? ' · the ones you manage' : ''}
-        </p>
-        <Button size="sm" variant="primary" onClick={() => setAdding(true)}>
-          + Add channel
-        </Button>
+        <div className="ml-auto flex w-full items-center gap-2 sm:w-auto">
+          {all.length > 0 && (
+            <Input
+              type="search"
+              controlSize="sm"
+              value={q}
+              onChange={(e) => search(e.target.value)}
+              placeholder="Search name, handle, note…"
+              aria-label="Search channels"
+              className="min-w-0 flex-1 sm:w-[240px] sm:flex-none"
+            />
+          )}
+          <Button size="sm" variant="primary" onClick={() => setAdding(true)} className="shrink-0">
+            + Add channel
+          </Button>
+        </div>
       </div>
-      {channels.length === 0 ? (
+      <p className="mb-3 text-[13.5px] text-ink-3">
+        {q.trim() && onPlatform.length
+          ? `${channels.length} of ${onPlatform.length} channel${onPlatform.length === 1 ? '' : 's'} match`
+          : onPlatform.length
+            ? `${onPlatform.length} channel${onPlatform.length === 1 ? '' : 's'}`
+            : own
+              ? 'No channels of yours yet'
+              : 'No competitors yet'}{' '}
+        · scanned once a day{own && member ? ' · the ones you manage' : ''}
+      </p>
+      {onPlatform.length > 0 && channels.length === 0 ? (
+        <Empty
+          title="No channel matches"
+          action={
+            <Button variant="secondary" onClick={() => search('')}>
+              Clear the search
+            </Button>
+          }
+        >
+          Nothing named or noted “{q.trim()}”{platform !== 'all' ? ` on ${PLATFORM_LABEL[platform]}` : ''}.
+        </Empty>
+      ) : channels.length === 0 ? (
         <Empty
           icon={CHANNEL_ICON}
           title={own ? 'Add your own channels' : 'Follow your competitors'}
@@ -100,11 +157,12 @@ export function ChannelsGrid({
         </Empty>
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {channels.map((c) => (
+          {shown.map((c) => (
             <Channel key={c.id} c={c} users={users} />
           ))}
         </div>
       )}
+      <Pager page={at} size={PAGE_SIZE} total={channels.length} onPage={goto} />
       {adding && <AddChannelDialog kind={kind} onClose={() => setAdding(false)} />}
     </>
   );

@@ -32,7 +32,7 @@ Mỗi kênh của mình có một hoặc nhiều người quản lý (thành vi�
 
 App đọc video của kênh ngay sau đó (kênh YouTube mất 1–2 phút). Thẻ kênh hiện số video, tổng lượt xem, lượt xem trung vị (**Median**), người theo dõi (khi nền tảng cho xem) và lần quét gần nhất.
 
-Khi một tab có kênh của từ hai nền tảng trở lên, phía trên các thẻ có thanh lọc **All**, **TikTok**, **YouTube**, **Instagram**, **Facebook** (chỉ hiện nền tảng đang có kênh, kèm số kênh). Bấm một nền tảng để chỉ xem kênh của nền tảng đó; tải lại trang vẫn giữ lựa chọn.
+Khi một tab có kênh của từ hai nền tảng trở lên, phía trên các thẻ có thanh lọc **All**, **TikTok**, **YouTube**, **Instagram**, **Facebook** (chỉ hiện nền tảng đang có kênh, kèm số kênh). Bấm một nền tảng để chỉ xem kênh của nền tảng đó; tải lại trang vẫn giữ lựa chọn. Ô **Search name, handle, note…** bên cạnh tìm theo tên kênh, handle, ghi chú, link hoặc tên người quản lý (gõ không dấu cũng được). Mỗi trang hiện 12 kênh; nhiều hơn thì dùng **← Previous**, **Next →** hoặc số trang ở cuối danh sách.
 
 Menu ⋯ của thẻ: **Name and note…** (đổi tên, ghi chú), **Move to Competitors** / **Move to Our channels**, **Delete channel**. Xoá kênh chỉ xoá dữ liệu trong app, không đụng gì trên nền tảng.
 
@@ -85,7 +85,7 @@ App tự quét lại mỗi kênh khoảng một lần mỗi ngày (vài kênh m�
 
 ## Trang của một kênh
 
-Bấm **Open** trên thẻ kênh. Bảng video có: ảnh bìa, tiêu đề (bấm để mở trên nền tảng), ngày đăng, lượt xem, like, bình luận, điểm **×N** (lượt xem chia cho trung vị của 40 video mới nhất), và đường lượt xem theo ngày. Sắp xếp theo **Recent**, **Most views** hoặc **Best score**.
+Bấm **Open** trên thẻ kênh. Bảng video có: ảnh bìa, tiêu đề (bấm để mở trên nền tảng), ngày đăng, lượt xem, like, bình luận, điểm **×N** (lượt xem chia cho trung vị của 40 video mới nhất), và đường lượt xem theo ngày. Sắp xếp theo **Recent**, **Most views** hoặc **Best score**. Ô **Search title, app video…** tìm video theo tiêu đề hoặc tên video của app đã gắn; đổi cách sắp xếp vẫn giữ từ đang tìm. Mỗi trang hiện 25 video, chuyển trang ở cuối bảng.
 
 - **Outlier**: video đạt từ 3× trung vị trở lên, tức khán giả phản ứng mạnh hơn hẳn thường lệ.
 - **Clone this** (kênh đối thủ): mở [Tạo Video Ads](04-tao-video-ads.md) với link video đó điền sẵn làm video mẫu.

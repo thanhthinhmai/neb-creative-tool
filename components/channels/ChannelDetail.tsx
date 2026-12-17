@@ -10,7 +10,10 @@ import { ago, compact, shortDate } from '@/lib/channels/format';
 import type { ChannelVideoItem, VideoSort } from '@/lib/channels/store';
 import type { ToPostItem } from '@/lib/channels/targets';
 import type { SuggestionItem } from '@/lib/channels/suggest';
-import { EditChannelDialog, ManagersDialog, ManagersLine, MORE_ICON, send, useScan, type Manager } from './shared';
+import { EditChannelDialog, ManagersDialog, ManagersLine, matches, MORE_ICON, Pager, send, setParam, useScan, type Manager } from './shared';
+
+/** Videos on one page. */
+const PAGE_SIZE = 25;
 import { ToPostList } from './ToPostList';
 
 export interface ChannelInfo {
@@ -49,6 +52,8 @@ export function ChannelDetail({
   videos,
   runs,
   sort,
+  q: initialQ = '',
+  page: initialPage = 1,
   users,
   toPost,
   suggestions = {},
@@ -57,6 +62,9 @@ export function ChannelDetail({
   videos: ChannelVideoItem[];
   runs: RunChoice[];
   sort: VideoSort;
+  /** ?q= and ?page= from the address. */
+  q?: string;
+  page?: number;
   users: Manager[] | null;
   toPost: ToPostItem[];
   /** Ours: by post id, the app videos it probably is (best first). */
@@ -71,6 +79,30 @@ export function ChannelDetail({
   const own = c.kind === 'own';
   const outliers = videos.filter((v) => v.outlier).length;
   const toConfirm = videos.filter((v) => !v.run && suggestions[v.id]?.length).length;
+  const [q, setQ] = useState(initialQ);
+  const [page, setPage] = useState(Math.max(1, initialPage));
+  const found = videos.filter((v) => matches(q, v.title, v.run?.name, v.platformId));
+  const pages = Math.max(1, Math.ceil(found.length / PAGE_SIZE));
+  const at = Math.min(page, pages);
+  const shown = found.slice((at - 1) * PAGE_SIZE, at * PAGE_SIZE);
+  function search(v: string) {
+    setQ(v);
+    setPage(1);
+    setParam('q', v.trim());
+    setParam('page', null);
+  }
+  function goto(p: number) {
+    setPage(p);
+    setParam('page', p);
+    document.getElementById('channel-videos')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  /** The address for a sort, keeping the search (and going back to page 1). */
+  const sortHref = (s: VideoSort) => {
+    const p = new URLSearchParams();
+    if (s !== 'recent') p.set('sort', s);
+    if (q.trim()) p.set('q', q.trim());
+    return p.size ? `/channels/${c.id}?${p}` : `/channels/${c.id}`;
+  };
   const facts = [
     `${PLATFORM_LABEL[c.platform]} · ${c.handle}`,
     c.followers != null ? `${compact(c.followers)} followers` : null,
@@ -148,16 +180,48 @@ export function ChannelDetail({
 
       {own && <ToPostList channelId={c.id} channelName={c.name || c.handle} items={toPost} />}
 
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <p className="text-[13.5px] text-ink-3">
+      <div id="channel-videos" className="mb-3 flex scroll-mt-4 flex-wrap items-center justify-between gap-2">
+        <p className="mr-auto text-[13.5px] text-ink-3">
+          {q.trim() ? `${found.length} of ` : ''}
           {videos.length} video{videos.length === 1 ? '' : 's'}
+          {q.trim() ? ' match' : ''}
           {outliers ? ` · ${outliers} outlier${outliers === 1 ? '' : 's'} (3× the median or more)` : ''}
           {toConfirm ? ` · ${toConfirm} with a suggested app video to confirm` : ''}
         </p>
-        <Segmented size="sm" options={SORTS} value={sort} onChange={(s) => router.push(s === 'recent' ? `/channels/${c.id}` : `/channels/${c.id}?sort=${s}`)} />
+        {videos.length > 0 && (
+          <Input
+            type="search"
+            controlSize="sm"
+            value={q}
+            onChange={(e) => search(e.target.value)}
+            placeholder="Search title, app video…"
+            aria-label="Search videos"
+            className="w-full sm:w-[240px]"
+          />
+        )}
+        <Segmented
+          size="sm"
+          options={SORTS}
+          value={sort}
+          onChange={(s) => {
+            setPage(1);
+            router.push(sortHref(s));
+          }}
+        />
       </div>
 
-      {videos.length === 0 ? (
+      {videos.length > 0 && found.length === 0 ? (
+        <Empty
+          title="No video matches"
+          action={
+            <Button variant="secondary" onClick={() => search('')}>
+              Clear the search
+            </Button>
+          }
+        >
+          No title or app video has “{q.trim()}”.
+        </Empty>
+      ) : videos.length === 0 ? (
         <Empty
           title={listable && !c.lastScanAt ? 'Reading its videos…' : 'No videos yet'}
           action={
@@ -186,13 +250,14 @@ export function ChannelDetail({
               </tr>
             </thead>
             <tbody>
-              {videos.map((v) => (
+              {shown.map((v) => (
                 <VideoRow key={v.id} v={v} channel={c} runs={runs} suggested={v.run ? [] : (suggestions[v.id] ?? [])} />
               ))}
             </tbody>
           </Table>
         </div>
       )}
+      <Pager page={at} size={PAGE_SIZE} total={found.length} onPage={goto} />
 
       {adding && <VideoDialog channel={c} runs={runs} onClose={() => setAdding(false)} />}
       {editing && <EditChannelDialog channel={c} onClose={() => setEditing(false)} />}
