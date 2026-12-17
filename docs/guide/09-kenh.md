@@ -42,10 +42,10 @@ Menu ⋯ của thẻ: **Name and note…** (đổi tên, ghi chú), **Move to Co
 |---|---|---|
 | TikTok | Có | 40 video mới nhất: lượt xem, like, bình luận, ngày đăng. Không có số người theo dõi. |
 | YouTube | Có | Gộp tab Shorts và Videos, 40 video mới nhất. Video dài chỉ có lượt xem và ngày đăng gần đúng; like và bình luận có khi bấm **Refresh numbers**. |
-| Instagram | Thường không | Instagram chỉ cho tài khoản đã đăng nhập xem danh sách video. |
-| Facebook | Thường không | Như Instagram. |
+| Instagram | Có, khi đã kết nối Meta | Kênh của mình: 40 reels mới nhất với lượt xem, like, bình luận. Kênh đối thủ là tài khoản doanh nghiệp/nhà sáng tạo: like và bình luận, không có lượt xem. Chưa kết nối thì không đọc được. |
+| Facebook | Có, khi đã kết nối Meta | Trang của mình: video và reels mới nhất với lượt xem, like, bình luận, độ dài. Trang đối thủ thì không. |
 
-Với Instagram và Facebook: vào trang kênh, bấm **Add video by link** cho từng video. App thử đọc số liệu; đọc không được thì gõ tay lượt xem, like, bình luận (menu ⋯ → **Edit numbers…**).
+Với Instagram và Facebook chưa kết nối (xem phần **Ứng dụng Meta** bên dưới): vào trang kênh, bấm **Add video by link** cho từng video. App thử đọc số liệu; đọc không được thì gõ tay lượt xem, like, bình luận (menu ⋯ → **Edit numbers…**).
 
 ## Ứng dụng Meta (cho Instagram và Facebook)
 
@@ -59,7 +59,15 @@ Với Instagram và Facebook: vào trang kênh, bấm **Add video by link** cho 
 
 App Secret được mã hoá trên máy này, không bao giờ hiện lại (chỉ 4 ký tự cuối). Muốn đổi thì bấm **Replace**; để trống ô App Secret là giữ mã cũ.
 
-Điều kiện với kênh: Instagram phải là tài khoản chuyên nghiệp (Business hoặc Creator); Facebook phải là **Trang**, không phải trang cá nhân.
+Điều kiện với kênh: Instagram phải là tài khoản chuyên nghiệp (Business hoặc Creator) **đã liên kết với một Trang Facebook của mình**; Facebook phải là **Trang**, không phải trang cá nhân.
+
+### Kết nối kênh
+
+1. Trong ứng dụng Meta, mục Facebook Login for Business › Settings, thêm địa chỉ hiện ở **Settings › Meta app** (thường là `https://creative.dailyneb.co/meta/callback`) vào **Valid OAuth Redirect URIs**, rồi lưu.
+2. Người đang quản lý các Trang Facebook (đã được thêm làm Tester) mở **Settings › Meta app**, bấm **Connect with Facebook**, đăng nhập và tích chọn các Trang của mình (kèm Instagram liên kết).
+3. Xong, app quay về Settings, báo **Connected** và đọc ngay các kênh được kết nối. Từ đó việc quét hằng ngày tự cập nhật số liệu.
+
+Bảng **Our Instagram and Facebook channels** cho biết kênh nào đang đọc qua kết nối nào. Kênh hiện *not covered by a connection* nghĩa là tên kênh trong app không khớp tên Trang/Instagram đã kết nối, hoặc chưa tích chọn Trang đó khi đăng nhập: bấm **Connect with Facebook** lần nữa. Nếu Meta thu hồi quyền, kết nối hiện **Connect again**.
 
 ## Quét hằng ngày
 

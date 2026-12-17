@@ -1753,6 +1753,124 @@
           }
         }
       }
+    },
+    "/api/channels/meta/connect": {
+      "get": {
+        "tags": [
+          "Channels"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Connect our Instagram and Facebook channels (start)",
+        "operationId": "Channels_metaConnect",
+        "description": "Sends the browser (302) to Facebook's sign-in for the Meta app saved in Settings › Meta app (GET /api/settings/meta), asking to read the person's Pages and the Instagram business accounts linked to them (pages_show_list, pages_read_engagement, read_insights, instagram_basic, instagram_manage_insights, business_management). Facebook answers to the Meta app's redirect URL (META_REDIRECT_URL, default https://creative.dailyneb.co/meta/callback), a static page that forwards the browser to GET /api/channels/meta/callback on the address this request came to (Host / X-Forwarded-Host). The sign-in must finish within 15 minutes, on the same app process. With no Meta app saved: 302 to /settings?tab=meta&meta_error=<why>. Anyone signed in, only from a browser.",
+        "parameters": [
+          {
+            "name": "back",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A path of this app to come back to afterwards (default /settings?tab=meta). Anything else is ignored."
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "To Facebook's sign-in, or back to Settings with meta_error."
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request used an API token: \"Not with an API token: sign in to the app for this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/channels/meta/callback": {
+      "get": {
+        "tags": [
+          "Channels"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Connect our Instagram and Facebook channels (finish)",
+        "operationId": "Channels_metaCallback",
+        "description": "Where the redirect page sends Facebook's answer. Checks state against a sign-in started here, trades the code for a long-lived token with the App Secret, reads the person's Pages (with their Page tokens) and linked Instagram business accounts, and saves them sealed (meta-connections.json; one entry per Facebook account, replaced when the same account connects again). Then starts a scan of our Instagram and Facebook channels the connection covers: an Instagram channel whose handle is a linked account's username, a Facebook channel whose handle is a Page's id or username. From then on scans of those channels read through Meta: Instagram reels with views, likes and comments; Facebook Page videos and reels with views, likes, comments and length; Instagram competitors that are business or creator accounts with likes and comments (Business Discovery). Redirects (302) to the `back` page with ?meta=connected, or ?meta_error=<why> (cancelled, too late, Meta refused). Anyone signed in, only from a browser.",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Set by Facebook when the person cancelled."
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Back to the page the sign-in started from."
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request used an API token: \"Not with an API token: sign in to the app for this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "schemas": {

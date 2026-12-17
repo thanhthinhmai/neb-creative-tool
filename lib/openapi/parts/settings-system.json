@@ -808,7 +808,7 @@
     "/api/settings/meta": {
       "get": {
         "summary": "Read the Meta app",
-        "description": "The Meta app (developers.facebook.com) our Instagram and Facebook channels connect through, as saved in Settings › Meta app (meta-settings.json next to the browser profiles folder, sealed by the vault). The App Secret never comes back: only its last 4 characters. `check` is the last answer from Meta: ok with the app's name, or the reason it was refused. `app` is null when none is saved. Owner only, and only from a signed-in browser.",
+        "description": "The Meta app (developers.facebook.com) our Instagram and Facebook channels connect through, as saved in Settings › Meta app (meta-settings.json next to the browser profiles folder, sealed by the vault). The App Secret never comes back: only its last 4 characters. `check` is the last answer from Meta: ok with the app's name, or the reason it was refused. `app` is null when none is saved. Owner only, and only from a signed-in browser. Also: the redirect URL to register in the Meta app, the connected Facebook accounts (their Pages and linked Instagram accounts; never a token) and our Instagram and Facebook channels with what reads each.",
         "operationId": "Settings_getMetaApp",
         "tags": [
           "Settings"
@@ -852,8 +852,8 @@
         }
       },
       "post": {
-        "summary": "Save, check or remove the Meta app",
-        "description": "`save`: stores appId (6–20 digits) and appSecret (32 hex characters), then asks Meta at once (GET graph.facebook.com/v23.0/oauth/access_token with grant_type=client_credentials, then the app's name) and stores that answer as `check`. The pair is saved even when Meta refuses it, so the reason shows on the page. An empty or missing field keeps the saved value (the App ID can be corrected without typing the secret again). `check`: asks Meta again about the saved pair; 400 \"No Meta app saved yet.\" when there is none. `clear`: forgets the app. A wrong format or an unknown action is 400 with `error`. Answers as GET does. Owner only, and only from a signed-in browser.",
+        "summary": "Save, check or remove the Meta app, or disconnect an account",
+        "description": "`save`: stores appId (6–20 digits) and appSecret (32 hex characters), then asks Meta at once (GET graph.facebook.com/v23.0/oauth/access_token with grant_type=client_credentials, then the app's name) and stores that answer as `check`. The pair is saved even when Meta refuses it, so the reason shows on the page. An empty or missing field keeps the saved value (the App ID can be corrected without typing the secret again). `check`: asks Meta again about the saved pair; 400 \"No Meta app saved yet.\" when there is none. `clear`: forgets the app (the connections stay, unused until an app is saved again). `disconnect` with fbUserId: forgets that Facebook account's connection; its channels stop being read through Meta. A wrong format or an unknown action is 400 with `error`. Answers as GET does. Owner only, and only from a signed-in browser.",
         "operationId": "Settings_updateMetaApp",
         "tags": [
           "Settings"
@@ -2200,7 +2200,10 @@
     "MetaAppViewDto": {
       "type": "object",
       "required": [
-        "app"
+        "app",
+        "redirectUrl",
+        "connections",
+        "channels"
       ],
       "properties": {
         "app": {
@@ -2235,6 +2238,23 @@
               "nullable": true
             }
           }
+        },
+        "redirectUrl": {
+          "type": "string",
+          "description": "The address to add to Valid OAuth Redirect URIs in the Meta app (META_REDIRECT_URL, default https://creative.dailyneb.co/meta/callback)."
+        },
+        "connections": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/MetaConnectionDto"
+          }
+        },
+        "channels": {
+          "type": "array",
+          "description": "Our brand's Instagram and Facebook channels (own and competitors) and what reads them.",
+          "items": {
+            "$ref": "#/components/schemas/MetaChannelCoverDto"
+          }
         }
       }
     },
@@ -2249,7 +2269,8 @@
           "enum": [
             "save",
             "check",
-            "clear"
+            "clear",
+            "disconnect"
           ]
         },
         "appId": {
@@ -2259,6 +2280,125 @@
         "appSecret": {
           "type": "string",
           "description": "save: 32 hex characters. Empty keeps the saved one."
+        },
+        "fbUserId": {
+          "type": "string",
+          "description": "disconnect: the Facebook account to forget (connections[].fbUserId)."
+        }
+      }
+    },
+    "MetaConnectionDto": {
+      "type": "object",
+      "required": [
+        "fbUserId",
+        "fbUserName",
+        "connectedAt",
+        "broken",
+        "pages"
+      ],
+      "properties": {
+        "fbUserId": {
+          "type": "string"
+        },
+        "fbUserName": {
+          "type": "string"
+        },
+        "connectedAt": {
+          "type": "number"
+        },
+        "broken": {
+          "type": "string",
+          "nullable": true,
+          "description": "Why Meta refused its token at a scan; the person connects again."
+        },
+        "pages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "name",
+              "username",
+              "followers",
+              "ig"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "username": {
+                "type": "string",
+                "nullable": true
+              },
+              "followers": {
+                "type": "integer",
+                "nullable": true
+              },
+              "ig": {
+                "type": "object",
+                "nullable": true,
+                "required": [
+                  "username",
+                  "followers"
+                ],
+                "properties": {
+                  "username": {
+                    "type": "string"
+                  },
+                  "followers": {
+                    "type": "integer",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "MetaChannelCoverDto": {
+      "type": "object",
+      "required": [
+        "id",
+        "platform",
+        "handle",
+        "name",
+        "kind",
+        "via"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "platform": {
+          "type": "string",
+          "enum": [
+            "instagram",
+            "facebook"
+          ]
+        },
+        "handle": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "nullable": true
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "own",
+            "competitor"
+          ]
+        },
+        "via": {
+          "type": "string",
+          "nullable": true,
+          "description": "The Page name or @Instagram account it is read through; null when no connection covers it."
         }
       }
     }

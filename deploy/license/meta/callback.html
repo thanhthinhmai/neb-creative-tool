@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Back to Creative Tool…</title>
+<style>body{font:15px system-ui,sans-serif;color:#333;max-width:520px;margin:15vh auto;padding:0 20px}</style>
+</head>
+<body>
+<p id="m">Going back to the app…</p>
+<script>
+// Facebook sends the sign-in back here (the only https address the Meta app needs).
+// This page keeps nothing: it forwards the browser, with Facebook's answer, to the
+// computer that started (state.r), always to /api/channels/meta/callback there.
+(function () {
+  var m = document.getElementById('m');
+  try {
+    var q = new URLSearchParams(location.search);
+    var s = (q.get('state') || '').replace(/-/g, '+').replace(/_/g, '/');
+    var st = JSON.parse(atob(s + '==='.slice((s.length + 3) % 4)));
+    var o = new URL(st.r);
+    if ((o.protocol !== 'http:' && o.protocol !== 'https:') || o.username || o.password || o.pathname !== '/' || o.search || o.hash) throw new Error('bad origin');
+    location.replace(o.origin + '/api/channels/meta/callback' + location.search);
+  } catch (e) {
+    m.textContent = 'This link did not come from Creative Tool. Start again from the app: Settings › Meta app › Connect with Facebook.';
+  }
+})();
+</script>
+</body>
+</html>

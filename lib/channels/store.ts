@@ -155,7 +155,7 @@ async function doScan(channelId: string): Promise<ScanResult> {
   const now = new Date();
   let listing;
   try {
-    listing = await listChannel({ platform: c.platform as Platform, url: c.url });
+    listing = await listChannel({ platform: c.platform as Platform, url: c.url, handle: c.handle });
   } catch (err) {
     const error = (err instanceof Error ? err.message : String(err)).slice(0, 500);
     // The time is kept on a failure too, so the daily schedule does not retry it every half hour.

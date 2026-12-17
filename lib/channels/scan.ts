@@ -1,6 +1,7 @@
 import { ytdlp } from '../social/discover';
 import { LISTABLE, PLATFORM_LABEL, listingUrls, videoIdFromUrl, type Platform } from './platform';
 import { fillNulls, mergeById, newestFirst } from './score';
+import { listViaMeta } from './meta/read';
 
 /**
  * Reading a channel's videos and their numbers with yt-dlp: the list only,
@@ -9,8 +10,9 @@ import { fillNulls, mergeById, newestFirst } from './score';
  *   YouTube    the /videos tab has views and duration (and an approximate date);
  *              the /shorts tab has ids and titles only, so each Short is read on
  *              its own (a few at a time) for its numbers and date.
- *   Instagram, Facebook   the list needs a signed-in account: the scan fails with
- *              a message saying so, and videos are added by link instead.
+ *   Instagram, Facebook   the list needs a signed-in account: read through Meta's API
+ *              when connected (Settings › Meta app, lib/channels/meta/read.ts); else the
+ *              scan fails with a message saying so, and videos are added by link instead.
  */
 
 export interface ScannedVideo {
@@ -102,7 +104,7 @@ export function fromRaw(r: RawVideo, platform: Platform): ScannedVideo | null {
 
 /** Why a channel on this platform could not be listed, said for the person. */
 export function signInMessage(platform: Platform): string {
-  return `${PLATFORM_LABEL[platform]} shows a profile's videos only to a signed-in account, and the app never signs in. Add its videos by link, and update their numbers by hand when needed.`;
+  return `${PLATFORM_LABEL[platform]} shows a profile's videos only to a signed-in account, and the app never signs in. Our own channels read by themselves once connected in Settings › Meta app; otherwise add videos by link and update their numbers by hand.`;
 }
 
 async function listOne(url: string, max: number, extra: string[]): Promise<{ top: RawVideo; entries: RawVideo[] }> {
@@ -158,7 +160,14 @@ export async function readVideo(link: string): Promise<{ video: ScannedVideo; ch
  * A channel's latest videos (up to `max`), newest first, with whatever numbers
  * the site gives without a sign-in. Throws with a message for the person.
  */
-export async function listChannel(c: { platform: Platform; url: string }, max = 40): Promise<Listing> {
+export async function listChannel(c: { platform: Platform; url: string; handle?: string }, max = 40): Promise<Listing> {
+  if (c.handle && !LISTABLE[c.platform]) {
+    const meta = await listViaMeta({ platform: c.platform, handle: c.handle }, max);
+    if (meta) {
+      if (!meta.videos.length) throw new Error('No videos found on that channel yet.');
+      return { ...meta, videos: newestFirst(meta.videos).slice(0, max) };
+    }
+  }
   const urls = listingUrls(c);
   const settled = await Promise.allSettled(
     // The /videos tab gives "3 days ago" only: approximate_date turns it into a date.

@@ -43,6 +43,16 @@
 		file_server
 	}
 
+	# Facebook's sign-in comes back here (Valid OAuth Redirect URI of the Meta app):
+	# a static page that forwards it to the app that started (lib/channels/meta/connect.ts).
+	handle /meta/callback {
+		root * /srv/meta
+		rewrite * /callback.html
+		header Cache-Control "no-store"
+		header Content-Security-Policy "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"
+		file_server
+	}
+
 	handle {
 		respond 404
 	}

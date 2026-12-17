@@ -2,7 +2,8 @@
 #   db       Postgres with the keys and the computers that use them
 #   license  the license server (dist/license-server.cjs, built by `npm run license:bundle`)
 #   caddy    HTTPS for $DOMAIN; only /api/license/*, /admin/* and /api/frames/* reach the license server;
-#            /f/* serves ./frames (start / last frames video services fetch, kept 1 day)
+#            /f/* serves ./frames (start / last frames video services fetch, kept 1 day);
+#            /meta/callback serves ./meta/callback.html (the Meta app's sign-in comes back there)
 #   backup   a dump of the database every day, the last 30 kept in ./backup
 # Settings: ./.env (copy .env.example).
 #   docker compose up -d          start / apply changes
@@ -58,6 +59,7 @@ services:
       DOMAIN: ${DOMAIN:?set DOMAIN in .env}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./meta:/srv/meta:ro
       - ./frames:/srv/frames:ro
       - caddy_data:/data
       - caddy_config:/config

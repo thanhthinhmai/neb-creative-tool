@@ -136,4 +136,4 @@ export function unseal<T>(s: Sealed): T {
 }
 
 /** The stores written sealed, by file name. */
-export const SECRET_FILE = /^(api-keys|proxies|notify-settings|meta-settings)\.json$|^codex-auth(-\d+)?\.json$/;
+export const SECRET_FILE = /^(api-keys|proxies|notify-settings|meta-settings|meta-connections)\.json$|^codex-auth(-\d+)?\.json$/;
