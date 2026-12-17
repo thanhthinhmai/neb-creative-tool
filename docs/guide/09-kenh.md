@@ -47,6 +47,20 @@ Menu ⋯ của thẻ: **Name and note…** (đổi tên, ghi chú), **Move to Co
 
 Với Instagram và Facebook: vào trang kênh, bấm **Add video by link** cho từng video. App thử đọc số liệu; đọc không được thì gõ tay lượt xem, like, bình luận (menu ⋯ → **Edit numbers…**).
 
+## Ứng dụng Meta (cho Instagram và Facebook)
+
+Để kênh Instagram và Facebook **của mình** tự cập nhật số liệu, app cần một ứng dụng Meta. Chỉ chủ app làm bước này, một lần.
+
+1. Mở [developers.facebook.com/apps](https://developers.facebook.com/apps) bằng tài khoản Facebook của bạn. Chọn một ứng dụng loại **Business**, hoặc bấm **Create App** để tạo mới. Ứng dụng loại Consumer không đọc được số Instagram hay Trang.
+2. Trong ứng dụng, thêm 2 use case: quản lý nội dung Instagram, và quản lý Trang (Pages).
+3. **App ID** nằm ngay dưới tên ứng dụng. **App Secret** ở App settings › Basic › App secret › Show.
+4. Trong app mình, vào **Settings › Meta app**, nhập App ID và App Secret rồi bấm **Save and check**. App hỏi Meta ngay: hiện **Works** cùng tên ứng dụng là đúng; hiện **Refused** thì xem lại hai ô.
+5. Ở App roles › Roles của ứng dụng Meta, thêm tài khoản Facebook của người giữ từng kênh làm **Tester**. Mỗi người nhận lời mời một lần.
+
+App Secret được mã hoá trên máy này, không bao giờ hiện lại (chỉ 4 ký tự cuối). Muốn đổi thì bấm **Replace**; để trống ô App Secret là giữ mã cũ.
+
+Điều kiện với kênh: Instagram phải là tài khoản chuyên nghiệp (Business hoặc Creator); Facebook phải là **Trang**, không phải trang cá nhân.
+
 ## Quét hằng ngày
 
 App tự quét lại mỗi kênh khoảng một lần mỗi ngày (vài kênh mỗi nửa tiếng, khi app đang chạy). Mỗi lần quét ghi lại số liệu của ngày hôm đó, nên cột **Views over time** dần thành đường lượt xem theo ngày. Muốn xem ngay thì bấm **Scan now**.

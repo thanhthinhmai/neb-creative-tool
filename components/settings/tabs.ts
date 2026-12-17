@@ -11,6 +11,7 @@ export const SETTINGS_TABS = [
   { id: 'users', label: 'Users', about: 'Who can sign in to this app, and their passwords.' },
   { id: 'tokens', label: 'API tokens', about: 'Tokens that let a script or an AI agent use this app through its API.' },
   { id: 'webhooks', label: 'Webhooks', about: 'Signed events to an agent or a system when work finishes: frames to review, a video exported, a failure.' },
+  { id: 'meta', label: 'Meta app', about: 'The Meta app our Instagram and Facebook channels connect through: its App ID and App Secret.' },
   { id: 'backup', label: 'Backup', about: 'Download, restore, and the daily copies on this computer.' },
   // Only where this install issues desktop license keys (LICENSE_SIGNING_KEY).
   { id: 'licenses', label: 'Licenses', about: 'Keys for the desktop app, one per person, and revoking them.' },

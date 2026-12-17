@@ -804,6 +804,118 @@
           }
         }
       }
+    },
+    "/api/settings/meta": {
+      "get": {
+        "summary": "Read the Meta app",
+        "description": "The Meta app (developers.facebook.com) our Instagram and Facebook channels connect through, as saved in Settings › Meta app (meta-settings.json next to the browser profiles folder, sealed by the vault). The App Secret never comes back: only its last 4 characters. `check` is the last answer from Meta: ok with the app's name, or the reason it was refused. `app` is null when none is saved. Owner only, and only from a signed-in browser.",
+        "operationId": "Settings_getMetaApp",
+        "tags": [
+          "Settings"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The saved app, or app: null.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MetaAppViewDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member (\"Only the owner can do this.\"), or the request used an API token (\"Not with an API token: sign in to the app for this.\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Save, check or remove the Meta app",
+        "description": "`save`: stores appId (6–20 digits) and appSecret (32 hex characters), then asks Meta at once (GET graph.facebook.com/v23.0/oauth/access_token with grant_type=client_credentials, then the app's name) and stores that answer as `check`. The pair is saved even when Meta refuses it, so the reason shows on the page. An empty or missing field keeps the saved value (the App ID can be corrected without typing the secret again). `check`: asks Meta again about the saved pair; 400 \"No Meta app saved yet.\" when there is none. `clear`: forgets the app. A wrong format or an unknown action is 400 with `error`. Answers as GET does. Owner only, and only from a signed-in browser.",
+        "operationId": "Settings_updateMetaApp",
+        "tags": [
+          "Settings"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MetaAppUpdateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The saved app after the change, as GET.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MetaAppViewDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A wrong App ID or App Secret format, no app saved (check), or an unknown action.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member (\"Only the owner can do this.\"), or the request used an API token (\"Not with an API token: sign in to the app for this.\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "schemas": {
@@ -2058,6 +2170,95 @@
           "type": "string",
           "description": "New label, trimmed, cut to 120 characters; empty clears it. Omit to keep.",
           "example": "Thermo mug front"
+        }
+      }
+    },
+    "MetaAppCheckDto": {
+      "type": "object",
+      "required": [
+        "at",
+        "ok"
+      ],
+      "properties": {
+        "at": {
+          "type": "number",
+          "description": "When Meta was asked (ms since epoch)."
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "appName": {
+          "type": "string",
+          "description": "The app's name on Meta, when ok."
+        },
+        "error": {
+          "type": "string",
+          "description": "Why it was refused or could not be checked."
+        }
+      }
+    },
+    "MetaAppViewDto": {
+      "type": "object",
+      "required": [
+        "app"
+      ],
+      "properties": {
+        "app": {
+          "nullable": true,
+          "type": "object",
+          "required": [
+            "appId",
+            "secret",
+            "savedAt",
+            "check"
+          ],
+          "properties": {
+            "appId": {
+              "type": "string",
+              "example": "1213600606518802"
+            },
+            "secret": {
+              "type": "string",
+              "description": "The App Secret masked: \"•••\" and its last 4 characters.",
+              "example": "•••a1b2"
+            },
+            "savedAt": {
+              "type": "number",
+              "description": "When it was saved (ms since epoch)."
+            },
+            "check": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/MetaAppCheckDto"
+                }
+              ],
+              "nullable": true
+            }
+          }
+        }
+      }
+    },
+    "MetaAppUpdateDto": {
+      "type": "object",
+      "required": [
+        "action"
+      ],
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "save",
+            "check",
+            "clear"
+          ]
+        },
+        "appId": {
+          "type": "string",
+          "description": "save: 6–20 digits. Empty keeps the saved one."
+        },
+        "appSecret": {
+          "type": "string",
+          "description": "save: 32 hex characters. Empty keeps the saved one."
         }
       }
     }

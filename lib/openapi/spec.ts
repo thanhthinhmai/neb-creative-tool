@@ -76,7 +76,7 @@ const DESCRIPTION = `REST API of Creative Flow: AI Copywriter, Video Ads, Static
 - Public, no session: \`/api/health\`, \`/api/auth/state\`, \`/api/auth/setup\`, \`/api/auth/login\`, \`/api/auth/logout\` and the review links \`/api/share/*\`.`;
 
 /** Routes a token can never use (lib/auth/server.ts requireUser browserOnly), with their sub-paths. */
-const BROWSER_ONLY = ['/api/auth/users', '/api/auth/password', '/api/settings/tokens', '/api/settings/webhooks', '/api/settings/backup-db'];
+const BROWSER_ONLY = ['/api/auth/users', '/api/auth/password', '/api/settings/tokens', '/api/settings/webhooks', '/api/settings/backup-db', '/api/settings/meta'];
 const browserOnly = (p: string) => BROWSER_ONLY.some((b) => p === b || p.startsWith(`${b}/`));
 
 const PAID_NOTE =
