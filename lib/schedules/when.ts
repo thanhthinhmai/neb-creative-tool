@@ -31,6 +31,12 @@ export function zoned(y: number, m: number, day: number, h: number, mi: number, 
   return new Date(t);
 }
 
+/** The instant the day of `d` began in `tz` (local midnight). */
+export function startOfDay(d: Date, tz: string): Date {
+  const w = wall(d, tz);
+  return zoned(w.y, w.m, w.day, 0, 0, tz);
+}
+
 export function validTz(tz: string): boolean {
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: tz });

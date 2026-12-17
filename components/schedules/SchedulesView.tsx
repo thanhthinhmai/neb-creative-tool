@@ -6,13 +6,13 @@ import { useRouter } from 'next/navigation';
 import { Badge, Button, Checkbox, Empty, Field, Input, Modal, Notice, Segmented, Select, Switch, Textarea, confirmDialog, toast } from '@/components/ui';
 import { AutoRefresh } from '@/components/videos/AutoRefresh';
 import { DAY_SHORT } from '@/lib/schedules/when';
-import { KIND_LABEL, type BatchConfig, type CloneConfig, type Product, type ScanConfig } from '@/lib/schedules/types';
+import { KIND_LABEL, type BatchConfig, type CloneConfig, type Limits, type Product, type ScanConfig } from '@/lib/schedules/types';
 import type { ScheduleKind, ScheduleTiming } from '@/lib/db/schema';
 import { PLATFORM_LABEL, PLATFORMS, type Platform } from '@/lib/channels/platform';
 
 export interface ScheduleRunItem {
   id: string;
-  trigger: 'clock' | 'now' | 'missed';
+  trigger: 'clock' | 'now' | 'missed' | 'picked';
   status: 'running' | 'ok' | 'failed' | 'skipped';
   message: string | null;
   batchId: string | null;
@@ -31,6 +31,22 @@ export interface ScheduleItem {
   lastRunAt: string | null;
   running: boolean;
   runs: ScheduleRunItem[];
+}
+export interface ProposalItem {
+  id: string;
+  scheduleId: string;
+  scheduleName: string;
+  url: string;
+  title: string;
+  handle: string;
+  platform: string;
+  score: number | null;
+  views: number | null;
+  thumbnailUrl: string | null;
+  publishedAt: string | null;
+  createdAt: string;
+  products: Product[];
+  suggested: number;
 }
 export interface ScheduleChoices {
   templates: { id: string; name: string }[];
@@ -95,16 +111,37 @@ function summary(s: ScheduleItem, choices: ScheduleChoices): string {
   if (s.kind === 'batch') {
     const c = s.config as unknown as BatchConfig;
     const t = choices.templates.find((x) => x.id === c.templateId)?.name ?? 'a deleted template';
-    return `${c.perRun} video${c.perRun === 1 ? '' : 's'} a run from “${t}”, ${c.products.length} product${c.products.length === 1 ? '' : 's'} in turn${c.channelIds?.length ? ` · for ${c.channelIds.map(name).join(', ')}` : ''}`;
+    return `${c.perRun} video${c.perRun === 1 ? '' : 's'} a run from “${t}”, ${c.products.length} product${c.products.length === 1 ? '' : 's'} in turn${c.channelIds?.length ? ` · for ${c.channelIds.map(name).join(', ')}` : ''}${limitsText(c)}`;
   }
   const c = s.config as unknown as CloneConfig;
   const from = c.sourceIds?.length ? c.sourceIds.map(name).join(', ') : 'every competitor';
-  return `Up to ${c.perRun} clone${c.perRun === 1 ? '' : 's'} a run of ×${c.minScore}+ outliers from ${from}, posted in the last ${c.withinDays} day${c.withinDays === 1 ? '' : 's'} · ${c.products.length} product${c.products.length === 1 ? '' : 's'} in turn${c.scanFirst ? ' · scans them first' : ''}`;
+  const what = c.pick !== false ? `Offers up to ${c.perRun} outlier${c.perRun === 1 ? '' : 's'} a run for your pick` : `Clones up to ${c.perRun} outlier${c.perRun === 1 ? '' : 's'} a run`;
+  return `${what}: ×${c.minScore}+ from ${from}, posted in the last ${c.withinDays} day${c.withinDays === 1 ? '' : 's'} · ${c.products.length} product${c.products.length === 1 ? '' : 's'}${c.scanFirst ? ' · scans them first' : ''}${c.pick !== false ? '' : limitsText(c)}`;
+}
+
+function limitsText(l: Partial<Limits>): string {
+  const parts = [l.maxPerDay ? `${l.maxPerDay} a day` : null, l.maxPerWeek ? `${l.maxPerWeek} in 7 days` : null].filter(Boolean);
+  return `${parts.length ? ` · at most ${parts.join(', ')}` : ''}${l.maxWaiting ? ` · holds back at ${l.maxWaiting} waiting` : ''}`;
 }
 
 /** /schedules: the list, with Run now, on/off, edit and delete for the owner. */
-export function SchedulesView({ items, choices, builtInScan, canEdit }: { items: ScheduleItem[]; choices: ScheduleChoices; builtInScan: boolean; canEdit: boolean }) {
+export function SchedulesView({
+  items,
+  choices,
+  builtInScan,
+  proposals,
+  maxPerDay,
+  canEdit,
+}: {
+  items: ScheduleItem[];
+  choices: ScheduleChoices;
+  builtInScan: boolean;
+  proposals: ProposalItem[];
+  maxPerDay: number | null;
+  canEdit: boolean;
+}) {
   const [editing, setEditing] = useState<ScheduleItem | 'new' | null>(null);
+  const [capOpen, setCapOpen] = useState(false);
   const running = items.some((s) => s.running || s.runs[0]?.status === 'running');
   return (
     <>
@@ -117,14 +154,21 @@ export function SchedulesView({ items, choices, builtInScan, canEdit }: { items:
       )}
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <p className="mr-auto text-[13.5px] text-ink-3">
-          {items.length ? `${items.length} schedule${items.length === 1 ? '' : 's'} · ${items.filter((s) => s.enabled).length} on` : 'No schedules yet'} · times in {choices.tz}
+          {items.length ? `${items.length} schedule${items.length === 1 ? '' : 's'} · ${items.filter((s) => s.enabled).length} on` : 'No schedules yet'} · times in {choices.tz} ·{' '}
+          {maxPerDay ? `all schedules: at most ${maxPerDay} videos a day` : 'no daily limit for all schedules'}
         </p>
+        {canEdit && (
+          <Button size="sm" variant="ghost" onClick={() => setCapOpen(true)}>
+            Daily limit
+          </Button>
+        )}
         {canEdit && (
           <Button size="sm" variant="primary" onClick={() => setEditing('new')}>
             + New schedule
           </Button>
         )}
       </div>
+      {proposals.length > 0 && <Proposals list={proposals} canEdit={canEdit} />}
       {items.length === 0 ? (
         <Empty
           icon={CLOCK_ICON}
@@ -148,7 +192,120 @@ export function SchedulesView({ items, choices, builtInScan, canEdit }: { items:
         </div>
       )}
       {editing && <ScheduleDialog item={editing === 'new' ? null : editing} choices={choices} onClose={() => setEditing(null)} />}
+      {capOpen && <CapDialog value={maxPerDay} onClose={() => setCapOpen(false)} />}
     </>
+  );
+}
+
+/** The limit for all schedules together: videos a day. */
+function CapDialog({ value, onClose }: { value: number | null; onClose: () => void }) {
+  const router = useRouter();
+  const [v, setV] = useState(value ? String(value) : '');
+  const [busy, setBusy] = useState(false);
+  async function save() {
+    setBusy(true);
+    const r = await send('/api/schedules/settings', 'PATCH', { maxPerDay: v.trim() ? Number(v) : null });
+    setBusy(false);
+    if (!r.ok) return toast.error(r.error ?? 'Could not save.');
+    toast.success(v.trim() ? `At most ${v} videos a day for all schedules.` : 'No daily limit for all schedules.');
+    onClose();
+    router.refresh();
+  }
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="Daily limit for all schedules"
+      description="Videos all batch and clone schedules may start together in a day. A run over it starts fewer, or none, and tells you. Outliers you pick yourself are never held back."
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="primary" onClick={() => void save()} disabled={busy}>
+            {busy ? 'Saving…' : 'Save'}
+          </Button>
+        </>
+      }
+    >
+      <Field label="Videos a day, at most" hint="Empty = no limit.">
+        <Input controlSize="sm" type="number" min={1} max={500} value={v} onChange={(e) => setV(e.target.value)} className="w-32" />
+      </Field>
+    </Modal>
+  );
+}
+
+/** Outliers clone schedules found, waiting for a product to be picked: Clone or Dismiss. */
+function Proposals({ list, canEdit }: { list: ProposalItem[]; canEdit: boolean }) {
+  return (
+    <section className="mb-5">
+      <h2 className="mb-1 text-[15px] font-medium text-ink">
+        Outliers waiting for your pick · {list.length}
+      </h2>
+      <p className="mb-3 text-caption text-ink-3">Pick the product each one is cloned for. Nothing is made until you press Clone; the clone stops at its frame review like any video.</p>
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+        {list.map((p) => (
+          <ProposalCard key={p.id} p={p} canEdit={canEdit} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function ProposalCard({ p, canEdit }: { p: ProposalItem; canEdit: boolean }) {
+  const router = useRouter();
+  const [product, setProduct] = useState(String(p.suggested));
+  const [busy, setBusy] = useState<string | null>(null);
+  async function act(action: 'clone' | 'dismiss') {
+    setBusy(action);
+    const r = await send(`/api/schedules/proposals/${p.id}`, 'POST', action === 'clone' ? { action, productIndex: Number(product) } : { action });
+    setBusy(null);
+    if (!r.ok) return toast.error(r.error ?? 'Could not do it.');
+    toast.success(action === 'clone' ? 'Cloning: it stops at its frame review.' : 'Dismissed: it will not be offered again.');
+    router.refresh();
+  }
+  const score = p.score != null ? `×${Math.round(p.score * 10) / 10}` : '';
+  return (
+    <article className="flex gap-3 rounded-card border border-line bg-surface p-3">
+      <a href={p.url} target="_blank" rel="noreferrer" className="block h-32 w-[72px] shrink-0 overflow-hidden rounded-control bg-subtle">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        {p.thumbnailUrl && <img src={p.thumbnailUrl} alt="" className="size-full object-cover" referrerPolicy="no-referrer" />}
+      </a>
+      <div className="min-w-0 flex-1 space-y-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {score && <Badge tone="accent">{score}</Badge>}
+          <span className="truncate text-caption text-ink-3">
+            {p.handle} · {PLATFORM_LABEL[p.platform as Platform] ?? p.platform}
+            {p.views != null ? ` · ${p.views.toLocaleString()} views` : ''}
+          </span>
+        </div>
+        <a href={p.url} target="_blank" rel="noreferrer" className="line-clamp-2 text-[13.5px] text-ink hover:underline" title={p.title}>
+          {p.title || 'Untitled video'}
+        </a>
+        <p className="truncate text-caption text-ink-3">
+          {p.publishedAt ? `Posted ${fmt(p.publishedAt).replace(/, \d\d:\d\d$/, '')} · ` : ''}from “{p.scheduleName}”
+        </p>
+        {canEdit && (
+          <div className="space-y-1.5">
+            <Select controlSize="sm" value={product} onChange={(e) => setProduct(e.target.value)} aria-label="Product" className="w-full">
+              {p.products.map((x, i) => (
+                <option key={i} value={i}>
+                  {x.productName || x.link}
+                </option>
+              ))}
+            </Select>
+            <div className="flex items-center gap-1.5">
+              <Button size="sm" variant="primary" disabled={busy !== null || !p.products.length} onClick={() => void act('clone')}>
+                {busy === 'clone' ? 'Starting…' : 'Clone'}
+              </Button>
+              <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void act('dismiss')}>
+                Dismiss
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+    </article>
   );
 }
 
@@ -232,7 +389,7 @@ function ScheduleCard({ s, choices, canEdit, onEdit }: { s: ScheduleItem; choice
               <Badge tone={STATUS[r.status].tone}>{STATUS[r.status].label}</Badge>
               <span className="whitespace-nowrap text-ink-3">
                 {fmt(r.startedAt)}
-                {r.trigger === 'now' ? ' · Run now' : r.trigger === 'missed' ? ' · late' : ''}
+                {r.trigger === 'now' ? ' · Run now' : r.trigger === 'missed' ? ' · late' : r.trigger === 'picked' ? ' · picked by you' : ''}
               </span>
               <span className="min-w-0 flex-1 basis-[260px] whitespace-pre-line text-ink-2">{r.message ?? (r.status === 'running' ? 'Working…' : '')}</span>
               {r.batchId && (
@@ -317,6 +474,11 @@ function ScheduleDialog({ item, choices, onClose }: { item: ScheduleItem | null;
   const [minScore, setMinScore] = useState(String(clone.minScore ?? 3));
   const [withinDays, setWithinDays] = useState(String(clone.withinDays ?? 7));
   const [scanFirst, setScanFirst] = useState(clone.scanFirst ?? false);
+  const [pick, setPick] = useState(clone.pick ?? true);
+  const lim = cfg as unknown as Partial<Limits>;
+  const [maxDay, setMaxDay] = useState(lim.maxPerDay ? String(lim.maxPerDay) : '');
+  const [maxWeek, setMaxWeek] = useState(lim.maxPerWeek ? String(lim.maxPerWeek) : '');
+  const [maxWaiting, setMaxWaiting] = useState(item ? (lim.maxWaiting ? String(lim.maxWaiting) : '') : '5');
   const [busy, setBusy] = useState(false);
   const ours = choices.channels.filter((c) => c.kind === 'own');
   const rivals = choices.channels.filter((c) => c.kind === 'competitor');
@@ -324,12 +486,13 @@ function ScheduleDialog({ item, choices, onClose }: { item: ScheduleItem | null;
 
   async function save() {
     const timing = mode === 'every' ? { mode, everyHours: Number(every), tz } : { mode, times: times.split(/[,\s]+/).filter(Boolean), days, tz };
+    const limits = { maxPerDay: maxDay.trim() || null, maxPerWeek: maxWeek.trim() || null, maxWaiting: maxWaiting.trim() || null };
     const config =
       kind === 'scan'
         ? { scope, platforms, channelIds: [] }
         : kind === 'batch'
-          ? { templateId, products: parsed, perRun: Number(perRun), channelIds: tagIds, adKind: null }
-          : { sourceIds, minScore: Number(minScore), withinDays: Number(withinDays), perRun: Number(perRun), products: parsed, channelIds: tagIds, adKind: null, scanFirst };
+          ? { templateId, products: parsed, perRun: Number(perRun), channelIds: tagIds, adKind: null, ...limits }
+          : { sourceIds, minScore: Number(minScore), withinDays: Number(withinDays), perRun: Number(perRun), products: parsed, channelIds: tagIds, adKind: null, scanFirst, pick, ...limits };
     const body = { name: name.trim() || KIND_LABEL[kind], kind, timing, config };
     setBusy(true);
     const r = item ? await send(`/api/schedules/${item.id}`, 'PATCH', body) : await send('/api/schedules', 'POST', body);
@@ -473,11 +636,22 @@ function ScheduleDialog({ item, choices, onClose }: { item: ScheduleItem | null;
               <Field label="Posted in the last (days)">
                 <Input controlSize="sm" type="number" min={1} max={60} value={withinDays} onChange={(e) => setWithinDays(e.target.value)} />
               </Field>
-              <Field label="Clones per run">
+              <Field label="Outliers per run">
                 <Input controlSize="sm" type="number" min={1} max={5} value={perRun} onChange={(e) => setPerRun(e.target.value)} />
               </Field>
             </div>
             <Checkbox label="Scan those competitors first, for the newest outliers" checked={scanFirst} onChange={(e) => setScanFirst(e.target.checked)} />
+            <Group label="When it finds outliers" hint={pick ? 'They wait at the top of Schedules: pick a product for each and press Clone, or Dismiss. Nothing is made before.' : 'Cloned at once for the next products in turn, within the limits below.'}>
+              <Segmented
+                size="sm"
+                options={[
+                  { id: 'pick' as const, label: 'Ask me to pick' },
+                  { id: 'auto' as const, label: 'Clone at once' },
+                ]}
+                value={pick ? 'pick' : 'auto'}
+                onChange={(v) => setPick(v === 'pick')}
+              />
+            </Group>
             {productsField}
             <p className="text-caption text-ink-3">An outlier is cloned once: never again by this schedule, and not when a video of ours already clones it.</p>
           </>
@@ -486,6 +660,21 @@ function ScheduleDialog({ item, choices, onClose }: { item: ScheduleItem | null;
         {kind !== 'scan' && (
           <Group label="For our channels (optional)" hint="Each video is tagged for these channels, so it shows in their To post list.">
             <ChannelPicks list={ours} picked={tagIds} onChange={setTagIds} empty="No channel of ours yet." />
+          </Group>
+        )}
+        {(kind === 'batch' || (kind === 'clone_outliers' && !pick)) && (
+          <Group label="Limits" hint="Empty = no limit. A run over a limit starts fewer videos, or none, and tells you (Settings › Notifications › Schedules).">
+            <div className="grid gap-3 sm:grid-cols-3">
+              <Field label="Videos a day, at most">
+                <Input controlSize="sm" type="number" min={1} value={maxDay} onChange={(e) => setMaxDay(e.target.value)} />
+              </Field>
+              <Field label="Videos in 7 days, at most">
+                <Input controlSize="sm" type="number" min={1} value={maxWeek} onChange={(e) => setMaxWeek(e.target.value)} />
+              </Field>
+              <Field label="Hold back while waiting" hint="Its videos not yet past their frame review.">
+                <Input controlSize="sm" type="number" min={1} value={maxWaiting} onChange={(e) => setMaxWaiting(e.target.value)} />
+              </Field>
+            </div>
           </Group>
         )}
         {kind !== 'scan' && (

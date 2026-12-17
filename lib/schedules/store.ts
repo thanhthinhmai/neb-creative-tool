@@ -6,6 +6,7 @@ import { channelName } from '../channels/format';
 import { cleanConfig, SCHEDULE_KINDS } from './types';
 import { cleanTiming, describeTiming, nextRun } from './when';
 import { isRunning } from './run';
+import { ScheduleError } from './errors';
 
 /** The schedules of /schedules: read, add, change, remove. */
 
@@ -21,14 +22,7 @@ export async function hasScanSchedule(brandId: string): Promise<boolean> {
   return Boolean(s);
 }
 
-export class ScheduleError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
+export { ScheduleError };
 
 /** Each schedule with how its time reads, its next time and its last runs (newest first). */
 export async function listSchedules(brandId: string) {

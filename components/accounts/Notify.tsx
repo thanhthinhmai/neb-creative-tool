@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Badge, Button, Card, CardHeader, Checkbox, Input, confirmDialog, toast } from '@/components/ui';
 
-type Kind = 'needs-login' | 'all-resting' | 'proxy-down' | 'ip-change' | 'strike' | 'rest' | 'switch' | 'pace' | 'success' | 'manual' | 'frames-ready' | 'video-ready' | 'run-failed' | 'clips-ready' | 'qc-stopped' | 'qc-done' | 'api-token' | 'backup-failed' | 'channel-ready' | 'channel-outlier' | 'channel-digest';
+type Kind = 'needs-login' | 'all-resting' | 'proxy-down' | 'ip-change' | 'strike' | 'rest' | 'switch' | 'pace' | 'success' | 'manual' | 'frames-ready' | 'video-ready' | 'run-failed' | 'clips-ready' | 'qc-stopped' | 'qc-done' | 'api-token' | 'backup-failed' | 'channel-ready' | 'channel-outlier' | 'channel-digest' | 'schedule-pick' | 'schedule-problem' | 'schedule-done';
 
 interface Settings {
   telegram: { token: string; chatId: string } | null;
@@ -35,6 +35,9 @@ const KINDS: { kind: Kind; label: string }[] = [
   { kind: 'channel-ready', label: 'A video tagged to one of our channels is ready to post (once per video and channel)' },
   { kind: 'channel-outlier', label: 'A competitor has a new outlier (once per video)' },
   { kind: 'channel-digest', label: 'Daily: today’s posts not yet posted, by channel (around 8:00)' },
+  { kind: 'schedule-pick', label: 'A clone schedule found outliers waiting for your pick' },
+  { kind: 'schedule-problem', label: 'A schedule failed or was held back (over its cap, videos still waiting, the app was off)' },
+  { kind: 'schedule-done', label: 'A schedule ran (each run: scans, batches started)' },
 ];
 
 /**
@@ -116,6 +119,7 @@ export function NotifySection() {
     { title: 'API tokens', kinds: ['api-token'] },
     { title: 'Backup', kinds: ['backup-failed'] },
     { title: 'Channels', kinds: ['channel-ready', 'channel-outlier', 'channel-digest'] },
+    { title: 'Schedules', kinds: ['schedule-pick', 'schedule-problem', 'schedule-done'] },
   ];
   const labelOf = (k: Kind) => KINDS.find((x) => x.kind === k)?.label ?? k;
 

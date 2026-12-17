@@ -43,11 +43,30 @@ Khi có ít nhất một lịch **Scan channels** đang bật, việc quét mỗ
 - **From which competitors**: kênh đối thủ để lấy video; không tick là tất cả.
 - **Outlier at least (×median)**: chỉ lấy video đạt từ mức này trở lên, mặc định ×3.
 - **Posted in the last (days)**: chỉ lấy video đăng trong N ngày gần đây, mặc định 7.
-- **Clones per run**: số video clone mỗi lần, mặc định 1, tối đa 5.
+- **Outliers per run**: số outlier mỗi lần, mặc định 1, tối đa 5.
 - **Scan those competitors first**: quét đối thủ trước khi chọn, để có số liệu mới nhất.
-- **Products**: như ở Batch. Mỗi video clone dùng một sản phẩm, lần lượt.
+- **When it finds outliers**:
+  - **Ask me to pick** (mặc định): lịch không tự clone. Outlier tìm được nằm ở đầu trang Schedules, mục **Outliers waiting for your pick**, và Telegram báo cho bạn. Với mỗi outlier, chọn sản phẩm trong ô bên dưới rồi bấm **Clone**, hoặc **Dismiss** để bỏ (lịch không đưa lại video đó nữa). Chưa bấm Clone thì không tốn gì.
+  - **Clone at once**: tự clone luôn cho các sản phẩm kế tiếp, trong giới hạn (xem bên dưới).
+- **Products**: như ở Batch. Mỗi video clone dùng một sản phẩm, lần lượt; ở chế độ Ask me to pick, ô chọn sản phẩm gợi ý sẵn sản phẩm đến lượt.
 
 Mỗi outlier chỉ được clone một lần: lịch không clone lại video đã clone, và bỏ qua video mà app đã có project clone từ chính link đó. Không có outlier mới thì lần chạy ghi **Skipped**.
+
+## Giới hạn để không tiêu quá tay
+
+Lịch **Batch** và lịch **Clone at once** có mục **Limits** (để trống là không giới hạn):
+
+- **Videos a day, at most**: số video tối đa mỗi ngày (theo múi giờ của lịch).
+- **Videos in 7 days, at most**: số video tối đa trong 7 ngày gần nhất.
+- **Hold back while waiting** (mặc định 5): nếu còn từng ấy video của lịch chưa qua bước duyệt frame (đang chuẩn bị hoặc đang chờ duyệt), lần chạy này không làm thêm. Duyệt bớt ở [Videos](/videos) thì lịch chạy tiếp.
+
+Ngoài ra, nút **Daily limit** đầu trang đặt giới hạn chung cho **tất cả lịch cộng lại**, tính bằng số video mỗi ngày.
+
+Khi chạm giới hạn, lần chạy làm ít video hơn hoặc không làm, ghi **Skipped: Held back…** kèm lý do, và Telegram báo cho bạn. Outlier bạn tự bấm **Clone** không bị chặn bởi giới hạn, nhưng vẫn được tính vào số video của lịch.
+
+## Thông báo Telegram
+
+Bật ở **Settings › Notifications**, nhóm **Schedules** (xem [Quản trị](10-quan-tri.md)): có outlier chờ chọn, lịch lỗi hoặc bị chặn, và (tuỳ chọn) mỗi lần lịch chạy. Khi frame của video do lịch tạo đã xong, bạn nhận thông báo **frames are ready for your review** như mọi video khác.
 
 ## Theo dõi và điều khiển
 
@@ -56,7 +75,7 @@ Mỗi thẻ lịch cho biết lịch chạy khi nào, lần kế tiếp (ví d�
 | Trạng thái | Nghĩa |
 |---|---|
 | **Done** | Đã chạy xong; dòng bên cạnh nói đã làm gì |
-| **Skipped** | Không có gì để làm (không có outlier mới, không kênh nào khớp), hoặc lỡ giờ vì app tắt |
+| **Skipped** | Không có gì để làm (không có outlier mới, không kênh nào khớp), bị chặn vì giới hạn, hoặc lỡ giờ vì app tắt |
 | **Failed** | Lỗi; dòng bên cạnh nói lý do |
 | **Running** | Đang chạy |
 

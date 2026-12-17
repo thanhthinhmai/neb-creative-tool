@@ -2,7 +2,7 @@
   "tags": [
     {
       "name": "Schedules",
-      "description": "Jobs that run by themselves at set times (/schedules, lib/schedules): `scan` scans channels (all, ours or competitors', some platforms or some channels); `batch` makes a batch from one template for the next products of a list, in turn (as POST /api/social/batches); `clone_outliers` clones competitors' new outliers (score ≥ minScore, posted in the last withinDays days, never cloned before by this schedule nor by any project of the brand with that source link) for the next products, as an import (/create/import). Every video they make stops at its frame review: nothing is approved on anyone's behalf. Timing: `times` (clock times HH:MM on some weekdays, none = every day, in an IANA time zone, the computer's by default) or `every` (every N hours after the last run). The app server's clock (instrumentation.ts) checks once a minute; a schedule's next time is moved on before it runs, so two processes never run it twice. Late runs (the app was off): a scan runs once; a batch or a clone more than 2 hours late is skipped and its run says so. While a scan schedule is on, the built-in daily channel scan is off. SCHEDULES=off turns the clock off. Each run is one schedule_runs row (trigger clock / now / missed; status running / ok / failed / skipped; the batch it started)."
+      "description": "Jobs that run by themselves at set times (/schedules, lib/schedules): `scan` scans channels (all, ours or competitors', some platforms or some channels); `batch` makes a batch from one template for the next products of a list, in turn (as POST /api/social/batches); `clone_outliers` clones competitors' new outliers (score ≥ minScore, posted in the last withinDays days, never cloned before by this schedule nor by any project of the brand with that source link) for the next products, as an import (/create/import). Every video they make stops at its frame review: nothing is approved on anyone's behalf. Timing: `times` (clock times HH:MM on some weekdays, none = every day, in an IANA time zone, the computer's by default) or `every` (every N hours after the last run). The app server's clock (instrumentation.ts) checks once a minute; a schedule's next time is moved on before it runs, so two processes never run it twice. Late runs (the app was off): a scan runs once; a batch or a clone more than 2 hours late is skipped and its run says so. While a scan schedule is on, the built-in daily channel scan is off. SCHEDULES=off turns the clock off. Each run is one schedule_runs row (trigger clock / now / missed; status running / ok / failed / skipped; the batch it started). Limits (batch and clone schedules that clone at once): maxPerDay (videos a day, in the schedule's time zone), maxPerWeek (videos in any 7 days), maxWaiting (hold back while that many of its videos are not past their frame review; 5 by default), and one limit for all schedules together (GET/PATCH /api/schedules/settings); a run over a limit starts fewer videos or none and says why. A clone schedule with pick: true (the default) does not clone: it offers the outliers it finds (schedule_proposals, never the same one twice per schedule), and a person picks the product and clones each one, or dismisses it (POST /api/schedules/proposals/{id}); a pick is never held back by limits and is recorded as a run with trigger picked. Notices (Settings › Notifications, group Schedules): schedule-pick (outliers wait for a pick), schedule-problem (failed, or held back: over a limit, videos waiting, missed while the app was off), schedule-done (off by default)."
     }
   ],
   "paths": {
@@ -360,6 +360,226 @@
           }
         }
       }
+    },
+    "/api/schedules/settings": {
+      "get": {
+        "summary": "Read the limit for all schedules",
+        "description": "Videos all batch and clone schedules may start together in a day (schedules-settings.json next to the browser profiles folder); null = no limit. Anyone signed in.",
+        "operationId": "Schedules_getSettings",
+        "tags": [
+          "Schedules"
+        ],
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleSettingsDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Set the limit for all schedules",
+        "description": "Owner only. maxPerDay: a whole number from 1 to 500, or null / empty for no limit.",
+        "operationId": "Schedules_updateSettings",
+        "tags": [
+          "Schedules"
+        ],
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduleSettingsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleSettingsDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a whole number from 1 to 500.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member (\"Only the owner can do this.\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/schedules/proposals/{id}": {
+      "post": {
+        "summary": "Clone or dismiss an offered outlier",
+        "description": "Owner only. `clone` with productIndex (an index into its schedule's products): starts an import batch cloning the outlier for that product (it stops at its frame review), recorded as a run of the schedule with trigger picked; claimed first, so a second click is 409. `dismiss`: never offered again by that schedule.",
+        "operationId": "Schedules_decideProposal",
+        "tags": [
+          "Schedules"
+        ],
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "schedule_proposals.id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduleProposalActionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Dismissed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleOkDto"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Cloning (clone).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleProposalClonedDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No such product in the schedule's list, or an unknown action.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member (\"Only the owner can do this.\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such offered outlier in the brand. Message: \"That outlier is gone — reload the page.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Cloned or dismissed already.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "schemas": {
@@ -430,7 +650,7 @@
     },
     "ScheduleConfigDto": {
       "type": "object",
-      "description": "By kind. scan: scope (all | own | competitor), platforms (none = all), channelIds (some channels only). batch: templateId, products (1–100, in turn), perRun (1–10), channelIds (ours to tag), adKind (social | ugc | vsl | null). clone_outliers: sourceIds (competitor channels; none = all), minScore (1.5–100, default 3), withinDays (1–60, default 7), perRun (1–5, default 1), products (in turn, one per clone), channelIds (ours to tag), adKind, scanFirst (scan those competitors first).",
+      "description": "By kind. scan: scope (all | own | competitor), platforms (none = all), channelIds (some channels only). batch: templateId, products (1–100, in turn), perRun (1–10), channelIds (ours to tag), adKind (social | ugc | vsl | null). clone_outliers: sourceIds (competitor channels; none = all), minScore (1.5–100, default 3), withinDays (1–60, default 7), perRun (1–5, default 1), products (in turn, one per clone), channelIds (ours to tag), adKind, scanFirst (scan those competitors first). Limits (batch, and clone with pick false): maxPerDay (1–100), maxPerWeek (1–500), maxWaiting (1–100, default 5); null or empty = none. clone_outliers also: pick (default true: offer the outliers for a person to pick instead of cloning them).",
       "additionalProperties": true,
       "properties": {
         "scope": {
@@ -496,6 +716,21 @@
           "type": "integer"
         },
         "scanFirst": {
+          "type": "boolean"
+        },
+        "maxPerDay": {
+          "type": "integer",
+          "nullable": true
+        },
+        "maxPerWeek": {
+          "type": "integer",
+          "nullable": true
+        },
+        "maxWaiting": {
+          "type": "integer",
+          "nullable": true
+        },
+        "pick": {
           "type": "boolean"
         }
       }
@@ -572,7 +807,8 @@
           "enum": [
             "clock",
             "now",
-            "missed"
+            "missed",
+            "picked"
           ]
         },
         "status": {
@@ -682,7 +918,9 @@
         "schedules",
         "choices",
         "builtInScan",
-        "canEdit"
+        "canEdit",
+        "proposals",
+        "settings"
       ],
       "properties": {
         "schedules": {
@@ -745,6 +983,16 @@
         },
         "canEdit": {
           "type": "boolean"
+        },
+        "proposals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ScheduleProposalDto"
+          },
+          "description": "Outliers offered by clone schedules, waiting for a pick (up to 100, newest first)."
+        },
+        "settings": {
+          "$ref": "#/components/schemas/ScheduleSettingsDto"
         }
       }
     },
@@ -784,6 +1032,112 @@
           "type": "string",
           "format": "uuid",
           "description": "schedule_runs.id"
+        }
+      }
+    },
+    "ScheduleSettingsDto": {
+      "type": "object",
+      "required": [
+        "maxPerDay"
+      ],
+      "properties": {
+        "maxPerDay": {
+          "type": "integer",
+          "nullable": true,
+          "minimum": 1,
+          "maximum": 500,
+          "description": "Videos all schedules may start together in a day; null = no limit."
+        }
+      }
+    },
+    "ScheduleProposalActionDto": {
+      "type": "object",
+      "required": [
+        "action"
+      ],
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "clone",
+            "dismiss"
+          ]
+        },
+        "productIndex": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "clone: the product of the schedule's list."
+        }
+      }
+    },
+    "ScheduleProposalClonedDto": {
+      "type": "object",
+      "required": [
+        "batchId"
+      ],
+      "properties": {
+        "batchId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    },
+    "ScheduleProposalDto": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "scheduleId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "scheduleName": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "handle": {
+          "type": "string"
+        },
+        "platform": {
+          "type": "string"
+        },
+        "score": {
+          "type": "number",
+          "nullable": true
+        },
+        "views": {
+          "type": "number",
+          "nullable": true
+        },
+        "thumbnailUrl": {
+          "type": "string",
+          "nullable": true
+        },
+        "publishedAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "products": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ScheduleProductDto"
+          }
+        },
+        "suggested": {
+          "type": "integer",
+          "description": "Index of the product next in turn."
         }
       }
     }

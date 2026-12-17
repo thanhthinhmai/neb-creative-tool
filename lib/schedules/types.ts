@@ -26,7 +26,17 @@ export interface ScanConfig {
   channelIds: string[];
 }
 
-export interface BatchConfig {
+/** Limits a batch or a clone schedule keeps to (null = none). */
+export interface Limits {
+  /** At most this many videos a day (the schedule's time zone). */
+  maxPerDay: number | null;
+  /** At most this many videos in any 7 days. */
+  maxPerWeek: number | null;
+  /** Hold back while this many of its videos still wait for their frame review. */
+  maxWaiting: number | null;
+}
+
+export interface BatchConfig extends Limits {
   templateId: string;
   products: Product[];
   /** Products per run, taken in turn from the list (1–10). */
@@ -36,15 +46,17 @@ export interface BatchConfig {
   adKind: 'social' | 'ugc' | 'vsl' | null;
 }
 
-export interface CloneConfig {
+export interface CloneConfig extends Limits {
   /** Competitor channels to take from; none = every competitor. */
   sourceIds: string[];
   /** At least this many times the channel's median (≥ 1.5). */
   minScore: number;
   /** Posted in the last N days (1–60). */
   withinDays: number;
-  /** Clones per run (1–5). */
+  /** Outliers per run (1–5): offered for a pick, or cloned. */
   perRun: number;
+  /** Offer the outliers found for a person to pick a product and clone (true), or clone them at once (false). */
+  pick: boolean;
   /** The products to clone them for, one per clone, in turn. */
   products: Product[];
   /** Our channels each video is meant for. */
@@ -55,6 +67,20 @@ export interface CloneConfig {
 }
 
 export type ScheduleConfig = ScanConfig | BatchConfig | CloneConfig;
+
+/** null, or a whole number from 1 to `hi`. */
+const limit = (x: unknown, hi: number, what: string, dflt: number | null = null): number | null => {
+  if (x === undefined) return dflt;
+  if (x === null || x === '' || x === 0 || x === '0') return null;
+  const n = Number(x);
+  if (!Number.isInteger(n) || n < 1 || n > hi) throw new Error(`${what}: a whole number from 1 to ${hi}, or empty for no limit.`);
+  return n;
+};
+const limits = (r: Record<string, unknown>): Limits => ({
+  maxPerDay: limit(r.maxPerDay, 100, 'Videos a day at most'),
+  maxPerWeek: limit(r.maxPerWeek, 500, 'Videos a week at most'),
+  maxWaiting: limit(r.maxWaiting, 100, 'Hold back while videos wait', 5),
+});
 
 const ids = (x: unknown): string[] => [...new Set((Array.isArray(x) ? x : []).map(String).filter((s) => /^[0-9a-f-]{36}$/i.test(s)))];
 const adKind = (x: unknown) => (['social', 'ugc', 'vsl'] as const).find((k) => k === x) ?? null;
@@ -87,7 +113,7 @@ export function cleanConfig(kind: ScheduleKind, raw: unknown): ScheduleConfig {
   if (kind === 'batch') {
     const templateId = String(r.templateId ?? '');
     if (!/^[0-9a-f-]{36}$/i.test(templateId)) throw new Error('Pick the template to make the videos from.');
-    return { templateId, products: products(r.products, true), perRun: intIn(r.perRun, 1, 10, 1, 'Videos per run'), channelIds: ids(r.channelIds), adKind: adKind(r.adKind) };
+    return { templateId, products: products(r.products, true), perRun: intIn(r.perRun, 1, 10, 1, 'Videos per run'), channelIds: ids(r.channelIds), adKind: adKind(r.adKind), ...limits(r) };
   }
   const minScore = r.minScore === undefined || r.minScore === '' ? 3 : Number(r.minScore);
   if (!Number.isFinite(minScore) || minScore < 1.5 || minScore > 100) throw new Error('Outlier at least: from ×1.5 to ×100 the channel’s median.');
@@ -95,11 +121,13 @@ export function cleanConfig(kind: ScheduleKind, raw: unknown): ScheduleConfig {
     sourceIds: ids(r.sourceIds),
     minScore: Math.round(minScore * 10) / 10,
     withinDays: intIn(r.withinDays, 1, 60, 7, 'Posted in the last days'),
-    perRun: intIn(r.perRun, 1, 5, 1, 'Clones per run'),
+    perRun: intIn(r.perRun, 1, 5, 1, 'Outliers per run'),
+    pick: r.pick !== false,
     products: products(r.products, true),
     channelIds: ids(r.channelIds),
     adKind: adKind(r.adKind),
     scanFirst: r.scanFirst === true,
+    ...limits(r),
   };
 }
 

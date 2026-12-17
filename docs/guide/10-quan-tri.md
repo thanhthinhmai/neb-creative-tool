@@ -39,6 +39,14 @@ Nhóm **Channels** (xem [Channels](09-kenh.md), mục Thông báo Telegram):
 - **A competitor has a new outlier**: lần quét kênh đối thủ thấy outlier mới (mặc định bật). Mỗi video chỉ báo một lần.
 - **Daily: today’s posts not yet posted**: mỗi sáng (khoảng 8 giờ) báo các video hẹn đăng hôm nay mà chưa đăng, theo từng kênh (mặc định tắt).
 
+Nhóm **Schedules** (xem [Schedules](13-lich-tu-dong.md)):
+
+- **A clone schedule found outliers waiting for your pick**: lịch clone tìm thấy outlier, chờ bạn chọn sản phẩm (mặc định bật).
+- **A schedule failed or was held back**: lịch lỗi, hoặc bị chặn vì vượt giới hạn, còn nhiều video chờ duyệt frame, hay lỡ giờ vì app tắt (mặc định bật).
+- **A schedule ran**: mỗi lần lịch chạy xong (mặc định tắt, vì lịch quét chạy nhiều lần mỗi ngày).
+
+Video do lịch tạo vẫn báo **A video’s frames wait for review** như mọi video khác, kèm link mở trang duyệt.
+
 ## Sao lưu
 
 Tab **Backup** có hai phần:

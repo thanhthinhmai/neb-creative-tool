@@ -1,24 +1,37 @@
 import { and, desc, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm';
 import { db } from '../db';
-import { channels, channelVideos, scheduleRuns, schedules, socialProjects, socialTemplates } from '../db/schema';
+import { channels, channelVideos, scheduleProposals, scheduleRuns, schedules, socialProjects, socialTemplates } from '../db/schema';
 import { listChannels, scanChannelNow } from '../channels/store';
 import { estimateBatch, startBatch, startImport } from '../social/batch';
-import { inTurn, type BatchConfig, type CloneConfig, type ScanConfig } from './types';
+import { notifyEvent, type AccountEventKind } from '../notify';
+import { inTurn, type BatchConfig, type CloneConfig, type Product, type ScanConfig } from './types';
+import { allowanceNow } from './limits';
 
 /**
  * Running one schedule (lib/schedules/engine.ts at its time, or Run now):
- * a schedule_runs row says how it went and links the batch it started.
+ * a schedule_runs row says how it went and links the batch it started, and a
+ * notice goes out (Settings › Notifications, group Schedules) when it failed or
+ * was held back, when outliers wait for a pick, or (off by default) when it ran.
+ * A batch or a clone first checks its limits (lib/schedules/limits.ts).
  * Never throws: a failure is written on the run.
  */
 
 type Schedule = typeof schedules.$inferSelect;
-type Outcome = { status: 'ok' | 'failed' | 'skipped'; message: string; batchId?: string | null; state?: Record<string, unknown> };
+type Outcome = {
+  status: 'ok' | 'failed' | 'skipped';
+  message: string;
+  batchId?: string | null;
+  state?: Record<string, unknown>;
+  /** The notice it is worth: none for "nothing to do". */
+  notice?: AccountEventKind | null;
+};
 
 /** A schedule running right now in this process: never twice at once. */
 const busy = new Set<string>();
 export const isRunning = (id: string) => busy.has(id);
 
 const day = (d = new Date()) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+const x10 = (n: number | null) => Math.round((n ?? 0) * 10) / 10;
 
 async function runScan(s: Schedule): Promise<Outcome> {
   const c = s.config as unknown as ScanConfig;
@@ -26,7 +39,7 @@ async function runScan(s: Schedule): Promise<Outcome> {
   const picked = c.channelIds.length
     ? all.filter((x) => c.channelIds.includes(x.id))
     : all.filter((x) => (c.scope === 'all' || x.kind === c.scope) && (!c.platforms.length || c.platforms.includes(x.platform)));
-  if (!picked.length) return { status: 'skipped', message: 'No channel matches this schedule.' };
+  if (!picked.length) return { status: 'skipped', message: 'No channel matches this schedule.', notice: 'schedule-problem' };
   const failed: string[] = [];
   for (const ch of picked) {
     const r = await scanChannelNow(ch.id);
@@ -34,14 +47,17 @@ async function runScan(s: Schedule): Promise<Outcome> {
   }
   const ok = picked.length - failed.length;
   const head = `Scanned ${picked.length} channel${picked.length === 1 ? '' : 's'}: ${ok} read${failed.length ? `, ${failed.length} failed` : ''}.`;
-  return { status: ok ? 'ok' : 'failed', message: [head, ...failed.slice(0, 5)].join('\n').slice(0, 2000) };
+  return { status: ok ? 'ok' : 'failed', message: [head, ...failed.slice(0, 5)].join('\n').slice(0, 2000), notice: ok ? 'schedule-done' : 'schedule-problem' };
 }
 
 async function runBatch(s: Schedule): Promise<Outcome> {
   const c = s.config as unknown as BatchConfig;
   const [t] = await db.select({ id: socialTemplates.id, name: socialTemplates.name }).from(socialTemplates).where(and(eq(socialTemplates.id, c.templateId), eq(socialTemplates.brandId, s.brandId)));
-  if (!t) return { status: 'failed', message: 'Its template was deleted: pick another one.' };
-  const turn = inTurn(c.products, Number(s.state.next ?? 0), Math.min(c.perRun, c.products.length));
+  if (!t) return { status: 'failed', message: 'Its template was deleted: pick another one.', notice: 'schedule-problem' };
+  const want = Math.min(c.perRun, c.products.length);
+  const allow = await allowanceNow(s, want, c);
+  if (!allow.n) return { status: 'skipped', message: `Held back: ${allow.why}`, notice: 'schedule-problem' };
+  const turn = inTurn(c.products, Number(s.state.next ?? 0), allow.n);
   const est = await estimateBatch(t.id, turn.picked.length);
   const { batchId } = await startBatch({
     brandId: s.brandId,
@@ -52,19 +68,31 @@ async function runBatch(s: Schedule): Promise<Outcome> {
     estimateTotal: est.total,
     createdBy: s.createdBy,
   });
+  const fewer = allow.why ? ` Only ${allow.n} of ${want}: ${allow.why}.` : '';
   return {
     status: 'ok',
-    message: `Started ${turn.picked.length} video${turn.picked.length === 1 ? '' : 's'} from “${t.name}”: ${turn.picked.map((p) => p.productName || p.link).join(', ')}. Each stops at its frame review.`,
+    message: `Started ${turn.picked.length} video${turn.picked.length === 1 ? '' : 's'} from “${t.name}”: ${turn.picked.map((p) => p.productName || p.link).join(', ')}. Each stops at its frame review.${fewer}`,
     batchId,
     state: { ...s.state, next: turn.next },
+    notice: allow.why ? 'schedule-problem' : 'schedule-done',
   };
 }
 
-/** Competitors' outliers worth cloning now: newest score first, none cloned before. */
+/** Competitors' outliers worth cloning now: best score first, none cloned or offered before. */
 export async function pickOutliers(s: Schedule, c: CloneConfig, now = new Date()) {
   const since = new Date(now.getTime() - c.withinDays * 86_400_000);
   const rows = await db
-    .select({ url: channelVideos.url, title: channelVideos.title, score: channelVideos.score, handle: channels.handle })
+    .select({
+      id: channelVideos.id,
+      url: channelVideos.url,
+      title: channelVideos.title,
+      score: channelVideos.score,
+      views: channelVideos.views,
+      thumbnailUrl: channelVideos.thumbnailUrl,
+      publishedAt: channelVideos.publishedAt,
+      handle: channels.handle,
+      platform: channels.platform,
+    })
     .from(channelVideos)
     .innerJoin(channels, eq(channels.id, channelVideos.channelId))
     .where(
@@ -84,29 +112,30 @@ export async function pickOutliers(s: Schedule, c: CloneConfig, now = new Date()
   if (urls.length) {
     const made = await db.select({ u: socialProjects.sourceUrl }).from(socialProjects).where(and(eq(socialProjects.brandId, s.brandId), inArray(socialProjects.sourceUrl, urls)));
     for (const m of made) if (m.u) done.add(m.u);
+    const offered = await db.select({ u: scheduleProposals.url }).from(scheduleProposals).where(and(eq(scheduleProposals.scheduleId, s.id), inArray(scheduleProposals.url, urls)));
+    for (const o of offered) done.add(o.u);
   }
   return rows.filter((r) => !done.has(r.url));
 }
 
-async function runClone(s: Schedule): Promise<Outcome> {
-  const c = s.config as unknown as CloneConfig;
-  if (c.scanFirst) {
-    const all = await listChannels(s.brandId, 'competitor');
-    for (const ch of all.filter((x) => !c.sourceIds.length || c.sourceIds.includes(x.id))) await scanChannelNow(ch.id);
-  }
-  const fresh = (await pickOutliers(s, c)).slice(0, c.perRun);
-  if (!fresh.length) return { status: 'skipped', message: `No new outlier of ×${c.minScore} or more posted in the last ${c.withinDays} day${c.withinDays === 1 ? '' : 's'}.` };
-  const turn = inTurn(c.products, Number(s.state.next ?? 0), fresh.length);
+/** Clone these outliers, one product each (an import batch); returns the batch. */
+export async function cloneOutliers(
+  s: Schedule,
+  c: CloneConfig,
+  list: { url: string; handle: string; score: number | null }[],
+  products: Product[],
+  createdBy: string | null,
+): Promise<string> {
   const { batchId } = await startImport({
     brandId: s.brandId,
     name: `${s.name} · ${day()}`.slice(0, 140),
-    rows: fresh.map((v, i) => ({
+    rows: list.map((v, i) => ({
       videoLink: v.url,
-      productName: turn.picked[i].productName,
-      productLink: turn.picked[i].link,
+      productName: products[i].productName,
+      productLink: products[i].link,
       photoLinks: [],
       adKind: c.adKind,
-      name: `${turn.picked[i].productName || 'Clone'} · ${v.handle} ×${Math.round((v.score ?? 0) * 10) / 10}`.slice(0, 140),
+      name: `${products[i].productName || 'Clone'} · ${v.handle} ×${x10(v.score)}`.slice(0, 140),
       brief: '',
       facts: '',
       imageModel: null,
@@ -116,15 +145,69 @@ async function runClone(s: Schedule): Promise<Outcome> {
       channelIds: c.channelIds,
     })),
     options: { autoApprove: 'no' },
-    createdBy: s.createdBy,
+    createdBy,
   });
+  return batchId;
+}
+
+async function runClone(s: Schedule): Promise<Outcome> {
+  const c = s.config as unknown as CloneConfig;
+  if (c.scanFirst) {
+    const all = await listChannels(s.brandId, 'competitor');
+    for (const ch of all.filter((x) => !c.sourceIds.length || c.sourceIds.includes(x.id))) await scanChannelNow(ch.id);
+  }
+  const found = await pickOutliers(s, c);
+  const nothing = `No new outlier of ×${c.minScore} or more posted in the last ${c.withinDays} day${c.withinDays === 1 ? '' : 's'}.`;
+  if (!found.length) return { status: 'skipped', message: nothing, notice: null };
+
+  // Offered for a pick: nothing is made or paid for until a person clones one.
+  if (c.pick) {
+    const offer = found.slice(0, c.perRun);
+    await db
+      .insert(scheduleProposals)
+      .values(
+        offer.map((v) => ({
+          scheduleId: s.id,
+          brandId: s.brandId,
+          channelVideoId: v.id,
+          url: v.url,
+          title: v.title,
+          handle: v.handle,
+          platform: v.platform,
+          score: v.score,
+          views: v.views,
+          thumbnailUrl: v.thumbnailUrl,
+          publishedAt: v.publishedAt,
+        })),
+      )
+      .onConflictDoNothing();
+    return {
+      status: 'ok',
+      message: `Found ${offer.length} outlier${offer.length === 1 ? '' : 's'} to pick: ${offer.map((v) => `${v.handle} ×${x10(v.score)}`).join(', ')}. Choose a product for each on Schedules and clone, or dismiss.`,
+      notice: 'schedule-pick',
+    };
+  }
+
+  const allow = await allowanceNow(s, Math.min(c.perRun, found.length), c);
+  if (!allow.n) return { status: 'skipped', message: `Held back: ${allow.why}`, notice: 'schedule-problem' };
+  const fresh = found.slice(0, allow.n);
+  const turn = inTurn(c.products, Number(s.state.next ?? 0), fresh.length);
+  const batchId = await cloneOutliers(s, c, fresh, turn.picked, s.createdBy);
   const cloned = [...fresh.map((v) => v.url), ...(Array.isArray(s.state.cloned) ? s.state.cloned.map(String) : [])].slice(0, 500);
   return {
     status: 'ok',
-    message: `Cloning ${fresh.length} outlier${fresh.length === 1 ? '' : 's'}: ${fresh.map((v) => `${v.handle} ×${Math.round((v.score ?? 0) * 10) / 10}`).join(', ')}. Each stops at its frame review.`,
+    message: `Cloning ${fresh.length} outlier${fresh.length === 1 ? '' : 's'}: ${fresh.map((v) => `${v.handle} ×${x10(v.score)}`).join(', ')}. Each stops at its frame review.${allow.why ? ` Only ${allow.n}: ${allow.why}.` : ''}`,
     batchId,
     state: { ...s.state, next: turn.next, cloned },
+    notice: allow.why ? 'schedule-problem' : 'schedule-done',
   };
+}
+
+/** Tell the notice channels how a run went (Settings › Notifications › Schedules). Never throws. */
+export async function noticeRun(runId: string, name: string, kind: AccountEventKind, message: string): Promise<void> {
+  const base = process.env.APP_URL?.replace(/\/$/, '');
+  const link = base ? `${base}/schedules` : '/schedules';
+  await notifyEvent({ at: Date.now(), account: `schedule:${runId}`, kind, text: `Schedule “${name}”: ${message.split('\n')[0].slice(0, 400)} ${link}` });
 }
 
 /** Run a schedule now; returns its run's id, or null when it is already running. */
@@ -133,9 +216,13 @@ export async function runSchedule(id: string, trigger: 'clock' | 'now' | 'missed
   const [s] = await db.select().from(schedules).where(eq(schedules.id, id));
   if (!s) return null;
   busy.add(id);
-  const [r] = await db.insert(scheduleRuns).values({ scheduleId: id, trigger, status: opts.skip ? 'skipped' : 'running', message: opts.skip ?? null, finishedAt: opts.skip ? new Date() : null }).returning({ id: scheduleRuns.id });
+  const [r] = await db
+    .insert(scheduleRuns)
+    .values({ scheduleId: id, trigger, status: opts.skip ? 'skipped' : 'running', message: opts.skip ?? null, finishedAt: opts.skip ? new Date() : null })
+    .returning({ id: scheduleRuns.id });
   if (opts.skip) {
     busy.delete(id);
+    await noticeRun(r.id, s.name, 'schedule-problem', opts.skip);
     return r.id;
   }
   void (async () => {
@@ -143,7 +230,7 @@ export async function runSchedule(id: string, trigger: 'clock' | 'now' | 'missed
     try {
       out = s.kind === 'scan' ? await runScan(s) : s.kind === 'batch' ? await runBatch(s) : await runClone(s);
     } catch (err) {
-      out = { status: 'failed', message: err instanceof Error ? err.message : String(err) };
+      out = { status: 'failed', message: err instanceof Error ? err.message : String(err), notice: 'schedule-problem' };
     }
     try {
       await db.update(scheduleRuns).set({ status: out.status, message: out.message, batchId: out.batchId ?? null, finishedAt: new Date() }).where(eq(scheduleRuns.id, r.id));
@@ -153,6 +240,7 @@ export async function runSchedule(id: string, trigger: 'clock' | 'now' | 'missed
     } finally {
       busy.delete(id);
     }
+    if (out.notice) await noticeRun(r.id, s.name, out.notice, out.message);
   })();
   return r.id;
 }

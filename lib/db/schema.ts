@@ -1427,8 +1427,8 @@ export const scheduleRuns = pgTable(
     scheduleId: uuid('schedule_id')
       .notNull()
       .references(() => schedules.id, { onDelete: 'cascade' }),
-    /** clock: at its time; now: Run now; missed: late, the app was off at its time. */
-    trigger: text('trigger').$type<'clock' | 'now' | 'missed'>().notNull(),
+    /** clock: at its time; now: Run now; missed: late, the app was off at its time; picked: a person cloned an outlier it found. */
+    trigger: text('trigger').$type<'clock' | 'now' | 'missed' | 'picked'>().notNull(),
     status: text('status').$type<'running' | 'ok' | 'failed' | 'skipped'>().notNull().default('running'),
     message: text('message'),
     batchId: uuid('batch_id'),
@@ -1436,4 +1436,37 @@ export const scheduleRuns = pgTable(
     finishedAt: timestamp('finished_at', { withTimezone: true }),
   },
   (t) => [index('schedule_runs_schedule_idx').on(t.scheduleId, t.startedAt)],
+);
+
+/**
+ * A competitor's outlier a clone schedule found, waiting for a person to pick
+ * the product and clone it, or dismiss it (/schedules). Never offered twice
+ * by the same schedule.
+ */
+export const scheduleProposals = pgTable(
+  'schedule_proposals',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    scheduleId: uuid('schedule_id')
+      .notNull()
+      .references(() => schedules.id, { onDelete: 'cascade' }),
+    brandId: uuid('brand_id')
+      .notNull()
+      .references(() => brands.id, { onDelete: 'cascade' }),
+    channelVideoId: uuid('channel_video_id').references(() => channelVideos.id, { onDelete: 'set null' }),
+    url: text('url').notNull(),
+    title: text('title').notNull().default(''),
+    handle: text('handle').notNull().default(''),
+    platform: text('platform').notNull(),
+    score: real('score'),
+    views: bigint('views', { mode: 'number' }),
+    thumbnailUrl: text('thumbnail_url'),
+    publishedAt: timestamp('published_at', { withTimezone: true }),
+    status: text('status').$type<'open' | 'cloned' | 'dismissed'>().notNull().default('open'),
+    batchId: uuid('batch_id'),
+    decidedBy: uuid('decided_by'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+  },
+  (t) => [uniqueIndex('schedule_proposals_schedule_url_uidx').on(t.scheduleId, t.url), index('schedule_proposals_brand_status_idx').on(t.brandId, t.status)],
 );

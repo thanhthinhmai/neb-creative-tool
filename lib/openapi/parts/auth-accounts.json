@@ -4611,6 +4611,21 @@
           "type": "boolean",
           "description": "Send \"channel-digest\": once a day from about 08:00, today's planned posts not yet posted, by channel (default off)",
           "example": false
+        },
+        "schedule-pick": {
+          "type": "boolean",
+          "description": "Send \"schedule-pick\" notices: a clone schedule (/schedules) found competitors' outliers that wait for a person to pick a product and clone, or dismiss (default on)",
+          "example": true
+        },
+        "schedule-problem": {
+          "type": "boolean",
+          "description": "Send \"schedule-problem\" notices: a schedule failed, or was held back — over its video cap, too many of its videos still waiting for their frame review, or missed while the app was off (default on)",
+          "example": true
+        },
+        "schedule-done": {
+          "type": "boolean",
+          "description": "Send \"schedule-done\" notices: a schedule ran and scanned channels or started videos (default off)",
+          "example": false
         }
       }
     },

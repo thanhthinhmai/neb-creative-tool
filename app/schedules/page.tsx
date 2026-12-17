@@ -2,7 +2,9 @@ import { currentBrand } from '@/lib/db/brand';
 import { describeDbError } from '@/lib/db';
 import { currentUser } from '@/lib/auth/server';
 import { hasScanSchedule, listSchedules, scheduleChoices } from '@/lib/schedules/store';
-import { SchedulesView, type ScheduleChoices, type ScheduleItem } from '@/components/schedules/SchedulesView';
+import { openProposals } from '@/lib/schedules/proposals';
+import { readScheduleSettings } from '@/lib/schedules/limits';
+import { SchedulesView, type ProposalItem, type ScheduleChoices, type ScheduleItem } from '@/components/schedules/SchedulesView';
 import { Notice, PageHeader, PageShell } from '@/components/ui';
 
 export const dynamic = 'force-dynamic';
@@ -17,6 +19,7 @@ export default async function SchedulesPage() {
   let items: ScheduleItem[] = [];
   let choices: ScheduleChoices = { templates: [], channels: [], tz: 'UTC' };
   let builtInScan = true;
+  let proposals: ProposalItem[] = [];
   let dbError: string | null = null;
   try {
     const brand = await currentBrand();
@@ -24,6 +27,7 @@ export default async function SchedulesPage() {
       items = (await listSchedules(brand.id)) as ScheduleItem[];
       choices = await scheduleChoices(brand.id);
       builtInScan = !(await hasScanSchedule(brand.id));
+      proposals = await openProposals(brand.id);
     }
   } catch (err) {
     dbError = describeDbError(err);
@@ -40,7 +44,7 @@ export default async function SchedulesPage() {
           Database not reachable: {dbError}
         </Notice>
       )}
-      <SchedulesView items={items} choices={choices} builtInScan={builtInScan} canEdit={user?.role === 'owner'} />
+      <SchedulesView items={items} choices={choices} builtInScan={builtInScan} proposals={proposals} maxPerDay={readScheduleSettings().maxPerDay} canEdit={user?.role === 'owner'} />
     </PageShell>
   );
 }

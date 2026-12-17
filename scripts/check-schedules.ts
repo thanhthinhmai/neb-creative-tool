@@ -1,6 +1,8 @@
 // npm run check:schedules — lib/schedules/when.ts and types.ts (pure): next run times across days, weekdays and time zones, cleaning what a person types, products in turn.
 import { cleanTiming, describeTiming, nextRun, zoned } from '../lib/schedules/when';
 import { cleanConfig, inTurn } from '../lib/schedules/types';
+import { allowance } from '../lib/schedules/limits';
+import { startOfDay } from '../lib/schedules/when';
 
 let ok = 0;
 let bad = 0;
@@ -73,6 +75,24 @@ const r1 = inTurn(P, 0, 2);
 const r2 = inTurn(P, r1.next, 2);
 t('in turn: A B, then C A', r1.picked.map((p) => p.productName).join('') === 'AB' && r2.picked.map((p) => p.productName).join('') === 'CA' && r2.next === 1);
 t('in turn: a list that shrank wraps', inTurn(P, 7, 1).picked[0].productName === 'B');
+
+// limits
+const L = { maxPerDay: 4, maxPerWeek: 10, maxWaiting: 3 };
+const u = (day: number, week: number, waiting: number, allDay = 0) => ({ day, week, waiting, allDay });
+t('limits: room for all', JSON.stringify(allowance(2, L, u(0, 0, 0), null)) === JSON.stringify({ n: 2, why: null }));
+t('limits: day cap trims', allowance(3, L, u(2, 2, 0), null).n === 2 && /4 videos a day/.test(allowance(3, L, u(2, 2, 0), null).why ?? ''));
+t('limits: week cap stops', allowance(2, L, u(0, 10, 0), null).n === 0 && /7 days/.test(allowance(2, L, u(0, 10, 0), null).why ?? ''));
+t('limits: waiting holds back', allowance(1, L, u(0, 0, 3), null).n === 0 && /3 of its videos still wait for/.test(allowance(1, L, u(0, 0, 3), null).why ?? ''));
+t('limits: all schedules cap', allowance(3, L, u(0, 0, 0, 9), 10).n === 1 && /all schedules/.test(allowance(3, L, u(0, 0, 0, 9), 10).why ?? ''));
+t('limits: none set', allowance(5, { maxPerDay: null, maxPerWeek: null, maxWaiting: null }, u(99, 999, 99, 999), null).n === 5);
+const lc = cleanConfig('batch', { templateId: TPL, products: [{ productName: 'A', link: 'https://x.com/a' }] });
+t('limits: new defaults hold back at 5, no caps', 'maxWaiting' in lc && lc.maxWaiting === 5 && lc.maxPerDay === null && lc.maxPerWeek === null, lc);
+const lc2 = cleanConfig('batch', { templateId: TPL, products: [{ productName: 'A', link: 'https://x.com/a' }], maxPerDay: '3', maxWaiting: null });
+t('limits: typed caps kept, empty = none', 'maxPerDay' in lc2 && lc2.maxPerDay === 3 && lc2.maxWaiting === null, lc2);
+t('limits: 0.5 refused', throws(() => cleanConfig('batch', { templateId: TPL, products: [{ productName: 'A', link: 'https://x.com/a' }], maxPerDay: 0.5 }), /whole number/));
+const cp = cleanConfig('clone_outliers', { products: [{ productName: 'A', link: 'https://x.com/a' }] });
+t('clone: asks to pick unless told', 'pick' in cp && cp.pick === true && cleanConfig('clone_outliers', { pick: false, products: [{ productName: 'A', link: 'https://x.com/a' }] }).hasOwnProperty('pick'));
+t('start of day in Vietnam', iso(startOfDay(new Date('2026-12-18T03:00:00Z'), VN)) === '2026-12-17T17:00:00.000Z');
 
 console.log(`\n${ok} ok, ${bad} failed`);
 process.exit(bad ? 1 : 0);

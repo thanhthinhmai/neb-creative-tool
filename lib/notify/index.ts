@@ -40,7 +40,11 @@ export type AccountEventKind =
   // Channels (account = "channel:<key>", lib/channels/notices.ts; each sent once ever):
   | 'channel-ready' // a video tagged to one of our channels is ready to post
   | 'channel-outlier' // a competitor's scan found a new outlier
-  | 'channel-digest'; // the day's posts still to go out (once a day)
+  | 'channel-digest' // the day's posts still to go out (once a day)
+  // Schedules (account = "schedule:<run id>", lib/schedules/run.ts):
+  | 'schedule-done' // a schedule ran and started or scanned something
+  | 'schedule-problem' // a schedule failed, or was held back (over its cap, videos still waiting, the app was off)
+  | 'schedule-pick'; // a clone schedule found outliers that wait for a person's pick
 
 export interface AccountEvent {
   at: number;
@@ -72,6 +76,9 @@ export const EVENT_KINDS: AccountEventKind[] = [
   'channel-ready',
   'channel-outlier',
   'channel-digest',
+  'schedule-pick',
+  'schedule-problem',
+  'schedule-done',
 ];
 
 /** On unless turned off: the ones that need a person. */
@@ -97,6 +104,9 @@ export const DEFAULT_KINDS: Record<AccountEventKind, boolean> = {
   'channel-ready': true,
   'channel-outlier': true,
   'channel-digest': false,
+  'schedule-pick': true,
+  'schedule-problem': true,
+  'schedule-done': false,
 };
 
 export interface NotifySettings {
@@ -227,6 +237,9 @@ const ICON: Record<AccountEventKind, string> = {
   'channel-ready': '📣',
   'channel-outlier': '🔥',
   'channel-digest': '🗓',
+  'schedule-done': '⏰',
+  'schedule-problem': '⚠',
+  'schedule-pick': '🔥',
 };
 
 /** The account in words: a kind ("browser:flow") or an account id. */
@@ -235,6 +248,7 @@ function who(account: string): string {
   if (account.startsWith('token:')) return 'API token';
   if (account.startsWith('backup:')) return 'Backup';
   if (account.startsWith('channel:')) return 'Channels';
+  if (account.startsWith('schedule:')) return 'Schedules';
   if (/^browser:[a-z]+$/.test(account)) return accountLabel(account).replace(/ #\d+$/, '');
   if (account === 'codex') return 'ChatGPT · direct';
   if (account === 'claude') return 'Claude · plan';
