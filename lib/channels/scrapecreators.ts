@@ -124,7 +124,8 @@ export function clearSc() {
 
 const n = (x: unknown): number | null => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? Math.round(x) : null);
 const s = (x: unknown): string => (typeof x === 'string' ? x : '');
-const firstLine = (t: string) => t.split('\n')[0].replace(/\s+/g, ' ').trim().slice(0, 200);
+// By characters, not UTF-16 units: an emoji is never cut in half.
+const firstLine = (t: string) => Array.from(t.split('\n')[0].replace(/\s+/g, ' ').trim()).slice(0, 200).join('');
 const unix = (x: unknown): Date | null => (n(x) ? new Date(n(x)! * 1000) : null);
 const isoDate = (x: unknown): Date | null => {
   if (typeof x === 'number') return unix(x);
