@@ -1,0 +1,71 @@
+# Schedules: lịch tự động
+
+Cho app tự làm việc theo giờ: quét kênh, làm một loạt video từ template, clone video outlier mới của đối thủ. Mở [Schedules](/schedules) ở thanh bên.
+
+Mọi người đều xem được các lịch, lần chạy kế tiếp và kết quả. Chỉ chủ app thêm, sửa, bật/tắt và bấm **Run now**.
+
+## Ba loại lịch
+
+| Loại | Làm gì khi đến giờ |
+|---|---|
+| **Scan channels** | Quét kênh: tất cả, chỉ kênh mình (**Ours**) hoặc chỉ đối thủ (**Competitors**), có thể chọn nền tảng |
+| **Batch from a template** | Làm video từ một template cho các sản phẩm kế tiếp trong danh sách, lần lượt |
+| **Clone new outliers** | Tìm outlier mới của đối thủ rồi clone cho các sản phẩm kế tiếp trong danh sách |
+
+**Video do lịch tạo luôn dừng ở bước duyệt frame**, giống Batch bình thường. App chỉ tự vẽ frame; chưa làm clip nào trước khi bạn duyệt. Video nằm trong một batch, xem ở nút **Open batch →** của lần chạy.
+
+## Tạo lịch
+
+1. Bấm **+ New schedule**.
+2. **What it does**: chọn một trong ba loại.
+3. **Name**: đặt tên dễ nhận ra, ví dụ "Quét sáng tối" hay "Clone outlier Dodgers".
+4. **When**:
+   - **At set times**: gõ giờ dạng `08:00, 20:00`. Bấm các ngày (Sun…Sat) để chỉ chạy những ngày đó; không chọn ngày nào là chạy mỗi ngày.
+   - **Every few hours**: chạy cách nhau N giờ (1–24).
+   - **Time zone**: mặc định là múi giờ của máy (ví dụ `Asia/Ho_Chi_Minh`).
+5. Điền phần riêng của từng loại (xem bên dưới), rồi bấm **Add schedule**.
+
+### Scan channels
+
+Chọn **All**, **Ours** hoặc **Competitors**, và tích nền tảng nếu chỉ muốn quét một số nền tảng (không tích là tất cả). Kênh Instagram và Facebook đọc qua ScrapeCreators tốn credit mỗi lần quét, nên đừng đặt quét quá dày.
+
+Khi có ít nhất một lịch **Scan channels** đang bật, việc quét mỗi ngày mặc định của app sẽ tắt: lịch của bạn quyết định giờ quét. Tắt hết lịch quét thì việc quét mặc định chạy lại.
+
+### Batch from a template
+
+- **Template**: template dùng để làm video (lưu từ một video đã xong, xem [Thư viện](08-thu-vien.md)).
+- **Products, one a line, in turn**: mỗi dòng một sản phẩm, dạng `Tên | link trang sản phẩm`. App đọc ảnh và thông tin sản phẩm từ link (Etsy, Shopify hoặc trang bất kỳ).
+- **Videos per run**: số video mỗi lần chạy. Mỗi lần app lấy các sản phẩm kế tiếp; hết danh sách thì quay lại sản phẩm đầu.
+- **For our channels**: tick kênh sẽ đăng, video sẽ nằm sẵn trong danh sách **To post** của kênh đó.
+
+### Clone new outliers
+
+- **From which competitors**: kênh đối thủ để lấy video; không tick là tất cả.
+- **Outlier at least (×median)**: chỉ lấy video đạt từ mức này trở lên, mặc định ×3.
+- **Posted in the last (days)**: chỉ lấy video đăng trong N ngày gần đây, mặc định 7.
+- **Clones per run**: số video clone mỗi lần, mặc định 1, tối đa 5.
+- **Scan those competitors first**: quét đối thủ trước khi chọn, để có số liệu mới nhất.
+- **Products**: như ở Batch. Mỗi video clone dùng một sản phẩm, lần lượt.
+
+Mỗi outlier chỉ được clone một lần: lịch không clone lại video đã clone, và bỏ qua video mà app đã có project clone từ chính link đó. Không có outlier mới thì lần chạy ghi **Skipped**.
+
+## Theo dõi và điều khiển
+
+Mỗi thẻ lịch cho biết lịch chạy khi nào, lần kế tiếp (ví dụ "next Fri 18 Dec, 20:00 (in 3 h)") và các lần chạy gần nhất:
+
+| Trạng thái | Nghĩa |
+|---|---|
+| **Done** | Đã chạy xong; dòng bên cạnh nói đã làm gì |
+| **Skipped** | Không có gì để làm (không có outlier mới, không kênh nào khớp), hoặc lỡ giờ vì app tắt |
+| **Failed** | Lỗi; dòng bên cạnh nói lý do |
+| **Running** | Đang chạy |
+
+- Công tắc **On/Off**: tạm dừng hoặc chạy lại. Bật lại thì lịch tính giờ từ lúc bật, không chạy bù các lần đã lỡ.
+- **Run now**: chạy ngay, không đổi giờ chạy kế tiếp.
+- **Edit** và **Delete**: xoá lịch không xoá video hay batch nó đã tạo.
+
+## Khi app tắt đúng giờ chạy
+
+Lịch chỉ chạy khi app đang mở. Nếu app tắt đúng giờ:
+- **Scan channels** chạy bù một lần khi app mở lại.
+- **Batch** và **Clone** trễ quá 2 tiếng thì **không chạy bù** (ghi **Skipped**), để app không tự tiêu tiền vào giờ bạn không chọn. Lần kế tiếp vẫn chạy đúng giờ.

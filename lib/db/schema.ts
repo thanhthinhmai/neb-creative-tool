@@ -1373,3 +1373,67 @@ export const licenseDevices = pgTable(
   },
   (t) => [uniqueIndex('license_devices_license_device_idx').on(t.licenseId, t.deviceId)],
 );
+
+/**
+ * Schedules (/schedules, lib/schedules): jobs that run by themselves at set
+ * times — scan channels, make a batch from a template, clone competitors' new
+ * outliers. Every video made stops at its frame review, like any batch.
+ */
+export const schedules = pgTable(
+  'schedules',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    brandId: uuid('brand_id')
+      .notNull()
+      .references(() => brands.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    kind: text('kind').$type<ScheduleKind>().notNull(),
+    enabled: boolean('enabled').notNull().default(true),
+    /** When it runs (lib/schedules/when.ts). */
+    timing: jsonb('timing').$type<ScheduleTiming>().notNull(),
+    /** What it does, by kind (lib/schedules/types.ts). */
+    config: jsonb('config').$type<Record<string, unknown>>().notNull().default({}),
+    /** Kept between runs: the next product in turn, the outliers already cloned. */
+    state: jsonb('state').$type<Record<string, unknown>>().notNull().default({}),
+    nextRunAt: timestamp('next_run_at', { withTimezone: true }),
+    lastRunAt: timestamp('last_run_at', { withTimezone: true }),
+    createdBy: uuid('created_by'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('schedules_brand_idx').on(t.brandId), index('schedules_due_idx').on(t.enabled, t.nextRunAt)],
+);
+
+export type ScheduleKind = 'scan' | 'batch' | 'clone_outliers';
+
+export interface ScheduleTiming {
+  /** times: at these clock times on these days; every: every N hours. */
+  mode: 'times' | 'every';
+  /** "08:00", "20:30" (mode times). */
+  times?: string[];
+  /** 0 = Sunday … 6 = Saturday; empty = every day (mode times). */
+  days?: number[];
+  /** 1–24 (mode every). */
+  everyHours?: number;
+  /** IANA time zone the clock times are in, e.g. "Asia/Ho_Chi_Minh". */
+  tz: string;
+}
+
+/** One run of a schedule: when, how it went, and the batch it started. */
+export const scheduleRuns = pgTable(
+  'schedule_runs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    scheduleId: uuid('schedule_id')
+      .notNull()
+      .references(() => schedules.id, { onDelete: 'cascade' }),
+    /** clock: at its time; now: Run now; missed: late, the app was off at its time. */
+    trigger: text('trigger').$type<'clock' | 'now' | 'missed'>().notNull(),
+    status: text('status').$type<'running' | 'ok' | 'failed' | 'skipped'>().notNull().default('running'),
+    message: text('message'),
+    batchId: uuid('batch_id'),
+    startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+  },
+  (t) => [index('schedule_runs_schedule_idx').on(t.scheduleId, t.startedAt)],
+);

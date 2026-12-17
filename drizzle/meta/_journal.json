@@ -85,6 +85,13 @@
       "when": 1797319150344,
       "tag": "0011_channel_suggestions",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797509471313,
+      "tag": "0012_schedules",
+      "breakpoints": true
     }
   ]
 }

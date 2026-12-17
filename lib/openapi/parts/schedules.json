@@ -1,0 +1,791 @@
+{
+  "tags": [
+    {
+      "name": "Schedules",
+      "description": "Jobs that run by themselves at set times (/schedules, lib/schedules): `scan` scans channels (all, ours or competitors', some platforms or some channels); `batch` makes a batch from one template for the next products of a list, in turn (as POST /api/social/batches); `clone_outliers` clones competitors' new outliers (score ≥ minScore, posted in the last withinDays days, never cloned before by this schedule nor by any project of the brand with that source link) for the next products, as an import (/create/import). Every video they make stops at its frame review: nothing is approved on anyone's behalf. Timing: `times` (clock times HH:MM on some weekdays, none = every day, in an IANA time zone, the computer's by default) or `every` (every N hours after the last run). The app server's clock (instrumentation.ts) checks once a minute; a schedule's next time is moved on before it runs, so two processes never run it twice. Late runs (the app was off): a scan runs once; a batch or a clone more than 2 hours late is skipped and its run says so. While a scan schedule is on, the built-in daily channel scan is off. SCHEDULES=off turns the clock off. Each run is one schedule_runs row (trigger clock / now / missed; status running / ok / failed / skipped; the batch it started)."
+    }
+  ],
+  "paths": {
+    "/api/schedules": {
+      "get": {
+        "summary": "List schedules",
+        "description": "Every schedule of the brand with how its time reads, its next time (null when off), whether it is running, and its last 10 runs (newest first); what a schedule can pick from (templates, channels, the computer's time zone); whether the built-in daily scan is on (true until a scan schedule is on); and whether the caller may change them (owner). Anyone signed in.",
+        "operationId": "Schedules_list",
+        "tags": [
+          "Schedules"
+        ],
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The schedules.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulesListDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Add a schedule",
+        "description": "Owner only. `kind` and `timing` and `config` are checked (see ScheduleTimingDto and ScheduleConfigDto); a wrong one is 400 with a message for the person. Its first time is the next one after now.",
+        "operationId": "Schedules_create",
+        "tags": [
+          "Schedules"
+        ],
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduleInputDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Added.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleCreatedDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A missing name, an unknown kind, a wrong time (\"25:00\"), no product, a product without its page link, a number out of range.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member (\"Only the owner can do this.\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/schedules/{id}": {
+      "patch": {
+        "summary": "Change a schedule",
+        "description": "Owner only. Any of name, enabled, timing, config (its kind stays). A new timing, or turning it back on, counts its next time from now: a time missed while it was off is not made late.",
+        "operationId": "Schedules_update",
+        "tags": [
+          "Schedules"
+        ],
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Schedule id (schedules.id)",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduleUpdateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleOkDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A wrong value, as when adding.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member (\"Only the owner can do this.\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such schedule in the brand. Message: \"That schedule is gone — reload the page.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete a schedule",
+        "description": "Owner only. Its runs go with it; batches and videos it started stay.",
+        "operationId": "Schedules_delete",
+        "tags": [
+          "Schedules"
+        ],
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Schedule id (schedules.id)",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleOkDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member (\"Only the owner can do this.\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such schedule in the brand.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/schedules/{id}/run": {
+      "post": {
+        "summary": "Run a schedule now",
+        "description": "Owner only. Runs it at once in the background, whatever its time and even when it is off; its next time does not move. Answers with the run's id; GET /api/schedules shows how it went. A batch or a clone starts videos whose frames are drawn (paid) and that stop at their frame review.",
+        "operationId": "Schedules_run",
+        "tags": [
+          "Schedules"
+        ],
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Schedule id (schedules.id)",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Started.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleRunStartedDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member (\"Only the owner can do this.\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such schedule in the brand.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It is running already. Message: \"It is running already.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "schemas": {
+    "ScheduleTimingDto": {
+      "type": "object",
+      "required": [
+        "mode",
+        "tz"
+      ],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "times",
+            "every"
+          ]
+        },
+        "times": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+          },
+          "description": "mode times: clock times, 1–12, e.g. [\"08:00\",\"20:00\"].",
+          "example": [
+            "08:00",
+            "20:00"
+          ]
+        },
+        "days": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 6
+          },
+          "description": "mode times: weekdays, 0 = Sunday … 6 = Saturday; empty (or all 7) = every day."
+        },
+        "everyHours": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 24,
+          "description": "mode every: hours between runs."
+        },
+        "tz": {
+          "type": "string",
+          "description": "IANA time zone; unknown or missing = the computer's.",
+          "example": "Asia/Ho_Chi_Minh"
+        }
+      }
+    },
+    "ScheduleProductDto": {
+      "type": "object",
+      "required": [
+        "productName",
+        "link"
+      ],
+      "properties": {
+        "productName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "link": {
+          "type": "string",
+          "description": "The product page (Etsy, Shopify, any page): its photos and facts are read from it."
+        }
+      }
+    },
+    "ScheduleConfigDto": {
+      "type": "object",
+      "description": "By kind. scan: scope (all | own | competitor), platforms (none = all), channelIds (some channels only). batch: templateId, products (1–100, in turn), perRun (1–10), channelIds (ours to tag), adKind (social | ugc | vsl | null). clone_outliers: sourceIds (competitor channels; none = all), minScore (1.5–100, default 3), withinDays (1–60, default 7), perRun (1–5, default 1), products (in turn, one per clone), channelIds (ours to tag), adKind, scanFirst (scan those competitors first).",
+      "additionalProperties": true,
+      "properties": {
+        "scope": {
+          "type": "string",
+          "enum": [
+            "all",
+            "own",
+            "competitor"
+          ]
+        },
+        "platforms": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "tiktok",
+              "youtube",
+              "instagram",
+              "facebook"
+            ]
+          }
+        },
+        "channelIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "templateId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "products": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ScheduleProductDto"
+          }
+        },
+        "perRun": {
+          "type": "integer"
+        },
+        "adKind": {
+          "type": "string",
+          "nullable": true,
+          "enum": [
+            "social",
+            "ugc",
+            "vsl"
+          ]
+        },
+        "sourceIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "minScore": {
+          "type": "number"
+        },
+        "withinDays": {
+          "type": "integer"
+        },
+        "scanFirst": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ScheduleInputDto": {
+      "type": "object",
+      "required": [
+        "name",
+        "kind",
+        "timing",
+        "config"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "scan",
+            "batch",
+            "clone_outliers"
+          ]
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "timing": {
+          "$ref": "#/components/schemas/ScheduleTimingDto"
+        },
+        "config": {
+          "$ref": "#/components/schemas/ScheduleConfigDto"
+        }
+      }
+    },
+    "ScheduleUpdateDto": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "timing": {
+          "$ref": "#/components/schemas/ScheduleTimingDto"
+        },
+        "config": {
+          "$ref": "#/components/schemas/ScheduleConfigDto"
+        }
+      }
+    },
+    "ScheduleRunDto": {
+      "type": "object",
+      "required": [
+        "id",
+        "trigger",
+        "status",
+        "message",
+        "batchId",
+        "startedAt",
+        "finishedAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "trigger": {
+          "type": "string",
+          "enum": [
+            "clock",
+            "now",
+            "missed"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "running",
+            "ok",
+            "failed",
+            "skipped"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "nullable": true,
+          "description": "What it did or why not, for the person."
+        },
+        "batchId": {
+          "type": "string",
+          "format": "uuid",
+          "nullable": true,
+          "description": "The batch it started (/create/batch/{id})."
+        },
+        "startedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "finishedAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true
+        }
+      }
+    },
+    "ScheduleDto": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "enabled",
+        "timing",
+        "when",
+        "config",
+        "nextRunAt",
+        "lastRunAt",
+        "running",
+        "runs",
+        "createdAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "scan",
+            "batch",
+            "clone_outliers"
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "timing": {
+          "$ref": "#/components/schemas/ScheduleTimingDto"
+        },
+        "when": {
+          "type": "string",
+          "example": "Weekdays at 09:00"
+        },
+        "config": {
+          "$ref": "#/components/schemas/ScheduleConfigDto"
+        },
+        "nextRunAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true
+        },
+        "lastRunAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true
+        },
+        "running": {
+          "type": "boolean"
+        },
+        "runs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ScheduleRunDto"
+          }
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "SchedulesListDto": {
+      "type": "object",
+      "required": [
+        "schedules",
+        "choices",
+        "builtInScan",
+        "canEdit"
+      ],
+      "properties": {
+        "schedules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ScheduleDto"
+          }
+        },
+        "choices": {
+          "type": "object",
+          "properties": {
+            "templates": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "channels": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "platform": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "own",
+                      "competitor"
+                    ]
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "tz": {
+              "type": "string"
+            }
+          }
+        },
+        "builtInScan": {
+          "type": "boolean",
+          "description": "The built-in daily channel scan is on (no scan schedule is on)."
+        },
+        "canEdit": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ScheduleCreatedDto": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    },
+    "ScheduleOkDto": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "enum": [
+            true
+          ]
+        }
+      }
+    },
+    "ScheduleRunStartedDto": {
+      "type": "object",
+      "required": [
+        "runId"
+      ],
+      "properties": {
+        "runId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "schedule_runs.id"
+        }
+      }
+    }
+  }
+}

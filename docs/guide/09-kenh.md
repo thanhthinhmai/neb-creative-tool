@@ -81,7 +81,7 @@ Chi phí: mỗi lần gọi tốn 1 credit. Một lần quét tốn khoảng 2�
 
 ## Quét hằng ngày
 
-App tự quét lại mỗi kênh khoảng một lần mỗi ngày (vài kênh mỗi nửa tiếng, khi app đang chạy). Mỗi lần quét ghi lại số liệu của ngày hôm đó, nên cột **Views over time** dần thành đường lượt xem theo ngày. Muốn xem ngay thì bấm **Scan now**.
+App tự quét lại mỗi kênh khoảng một lần mỗi ngày (vài kênh mỗi nửa tiếng, khi app đang chạy). Mỗi lần quét ghi lại số liệu của ngày hôm đó, nên cột **Views over time** dần thành đường lượt xem theo ngày. Muốn xem ngay thì bấm **Scan now**. Muốn tự chọn giờ quét (ví dụ 8h và 20h mỗi ngày) thì tạo lịch **Scan channels** ở [Schedules](13-lich-tu-dong.md); khi lịch đó bật, việc quét hằng ngày mặc định tắt.
 
 ## Trang của một kênh
 

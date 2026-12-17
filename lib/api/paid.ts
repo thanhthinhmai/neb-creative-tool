@@ -19,6 +19,7 @@ export const PAID_OPERATIONS: { method: 'POST' | 'PATCH' | 'PUT' | 'DELETE'; pat
   { method: 'POST', path: '/api/runs/{id}/transcript' },
   { method: 'POST', path: '/api/runs/{id}/variants' },
   { method: 'POST', path: '/api/runs/{id}/voice' },
+  { method: 'POST', path: '/api/schedules/{id}/run' },
   { method: 'POST', path: '/api/editor/{runId}/clips' },
   { method: 'POST', path: '/api/segments/{id}/generate' },
   { method: 'POST', path: '/api/social' },

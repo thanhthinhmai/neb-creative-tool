@@ -48,6 +48,13 @@ const ICONS: Record<string, React.ReactNode> = {
       <path d="M7 3v18M3 7.5h4M3 12h18M3 16.5h4M17 3v18M17 7.5h4M17 16.5h4" />
     </>
   ),
+  // A clock: jobs that run by themselves at set times.
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </>
+  ),
   folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />,
   // A rising line over bars: views of the channels' videos over time.
   channels: (
@@ -138,6 +145,7 @@ const LIBRARY: Item[] = [
   { href: '/templates', label: 'Templates', icon: 'template' },
   { href: '/folders', label: 'Folders', icon: 'folder' },
   { href: '/channels', label: 'Channels', icon: 'channels' },
+  { href: '/schedules', label: 'Schedules', icon: 'clock' },
 ];
 /** For everyone: the Guide (how to use the app, docs/guide) and the API reference (Swagger) for people and agents working with the API. */
 const DEVELOPER: Item[] = [

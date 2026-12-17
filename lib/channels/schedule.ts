@@ -2,12 +2,14 @@ import { currentBrand } from '../db/brand';
 import { dueForScan } from './score';
 import { scanCandidates, scanChannelNow } from './store';
 import { maybeSendDigest } from './notices';
+import { hasScanSchedule } from '../schedules/store';
 
 /**
  * The daily channel scan (started by instrumentation.ts in the app server):
  * every 30 minutes, up to 3 channels not scanned for a day are scanned, one
  * after another, so the numbers by day fill in without anyone pressing Scan.
- * CHANNEL_SCAN=off turns it off. Each tick also sends the daily digest of
+ * CHANNEL_SCAN=off turns it off, and so does an enabled scan schedule
+ * (/schedules, lib/schedules), which then decides when channels are scanned. Each tick also sends the daily digest of
  * posts still to go out, when that notice is on (lib/channels/notices.ts).
  */
 
@@ -25,7 +27,9 @@ async function tick(): Promise<void> {
   try {
     const brand = await currentBrand();
     if (!brand) return;
-    for (const c of dueForScan(await scanCandidates(brand.id), new Date(), STALE_MS, PER_TICK)) await scanChannelNow(c.id);
+    // A scan schedule of the owner's (/schedules) replaces the built-in daily scan.
+    if (!(await hasScanSchedule(brand.id)))
+      for (const c of dueForScan(await scanCandidates(brand.id), new Date(), STALE_MS, PER_TICK)) await scanChannelNow(c.id);
     // The day's posts still to go out, once a day when turned on (Settings › Notifications).
     await maybeSendDigest(brand.id);
   } catch {

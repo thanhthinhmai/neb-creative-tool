@@ -1,0 +1,78 @@
+// npm run check:schedules — lib/schedules/when.ts and types.ts (pure): next run times across days, weekdays and time zones, cleaning what a person types, products in turn.
+import { cleanTiming, describeTiming, nextRun, zoned } from '../lib/schedules/when';
+import { cleanConfig, inTurn } from '../lib/schedules/types';
+
+let ok = 0;
+let bad = 0;
+const t = (name: string, cond: boolean, extra?: unknown) => {
+  console.log(cond ? 'OK  ' : 'FAIL', name, cond || extra === undefined ? '' : JSON.stringify(extra));
+  if (cond) ok++;
+  else bad++;
+};
+const throws = (f: () => unknown, re: RegExp) => {
+  try {
+    f();
+    return false;
+  } catch (e) {
+    return re.test((e as Error).message);
+  }
+};
+const iso = (d: Date) => d.toISOString();
+const VN = 'Asia/Ho_Chi_Minh'; // UTC+7, no clock changes
+const NY = 'America/New_York';
+
+t('zoned: 08:00 in Vietnam is 01:00 UTC', iso(zoned(2026, 12, 18, 8, 0, VN)) === '2026-12-18T01:00:00.000Z');
+t('zoned: winter New York is UTC-5', iso(zoned(2026, 12, 18, 8, 0, NY)) === '2026-12-18T13:00:00.000Z');
+t('zoned: summer New York is UTC-4', iso(zoned(2026, 7, 1, 8, 0, NY)) === '2026-07-01T12:00:00.000Z');
+
+const daily = cleanTiming({ mode: 'times', times: ['20:00', '08:00'], tz: VN }, 'UTC');
+t('times sorted, every day', JSON.stringify(daily) === JSON.stringify({ mode: 'times', times: ['08:00', '20:00'], days: [], tz: VN }), daily);
+// 2026-12-18 10:00 in Vietnam = 03:00 UTC
+const from = new Date('2026-12-18T03:00:00Z');
+t('next: later today at 20:00', iso(nextRun(daily, from)) === '2026-12-18T13:00:00.000Z', iso(nextRun(daily, from)));
+t('next: exactly at a time moves to the next one', iso(nextRun(daily, new Date('2026-12-18T13:00:00Z'))) === '2026-12-19T01:00:00.000Z');
+t('next: after the last time, tomorrow morning', iso(nextRun(daily, new Date('2026-12-18T14:00:00Z'))) === '2026-12-19T01:00:00.000Z');
+// Vietnam's day starts 7 h before UTC's: 2026-12-18 23:30 UTC is already the 19th at 06:30 there.
+t('next: the day in the time zone, not UTC', iso(nextRun(daily, new Date('2026-12-18T23:30:00Z'))) === '2026-12-19T01:00:00.000Z');
+
+const weekdays = cleanTiming({ mode: 'times', times: ['09:00'], days: [1, 2, 3, 4, 5], tz: VN }, 'UTC');
+// 2026-12-18 is a Friday; after 09:00 there the next weekday is Monday the 21st.
+t('weekdays: Friday afternoon → Monday', iso(nextRun(weekdays, new Date('2026-12-18T05:00:00Z'))) === '2026-12-21T02:00:00.000Z', iso(nextRun(weekdays, new Date('2026-12-18T05:00:00Z'))));
+t('describe weekdays', describeTiming(weekdays) === 'Weekdays at 09:00');
+const some = cleanTiming({ mode: 'times', times: ['07:30'], days: [6, 0], tz: VN }, 'UTC');
+t('describe some days', describeTiming(some) === 'Every day at 07:30'.replace('Every day', 'Sun, Sat'), describeTiming(some));
+t('all 7 days = every day', cleanTiming({ mode: 'times', times: ['07:30'], days: [0, 1, 2, 3, 4, 5, 6], tz: VN }, 'UTC').days?.length === 0);
+
+const every = cleanTiming({ mode: 'every', everyHours: 6 }, VN);
+t('every: falls back to the given zone', every.tz === VN && every.everyHours === 6);
+t('every: 6 h after the last run', iso(nextRun(every, from, new Date('2026-12-18T01:00:00Z'))) === '2026-12-18T07:00:00.000Z');
+t('every: never in the past', nextRun(every, from, new Date('2026-12-10T00:00:00Z')).getTime() > from.getTime());
+t('describe every', describeTiming(every) === 'Every 6 hours' && describeTiming({ mode: 'every', everyHours: 1, tz: VN }) === 'Every hour');
+
+t('bad time refused', throws(() => cleanTiming({ mode: 'times', times: ['25:00'] }, VN), /not a time/));
+t('no time refused', throws(() => cleanTiming({ mode: 'times', times: [] }, VN), /at least one time/));
+t('every 0 refused', throws(() => cleanTiming({ mode: 'every', everyHours: 0 }, VN), /1 to 24/));
+t('unknown zone falls back', cleanTiming({ mode: 'every', everyHours: 2, tz: 'Mars/Base' }, VN).tz === VN);
+
+// configs
+const scan = cleanConfig('scan', { scope: 'competitor', platforms: ['tiktok', 'myspace'] });
+t('scan: scope and known platforms', JSON.stringify(scan) === JSON.stringify({ scope: 'competitor', platforms: ['tiktok'], channelIds: [] }), scan);
+const TPL = '11111111-1111-4111-8111-111111111111';
+t('batch: needs a template', throws(() => cleanConfig('batch', { products: [{ productName: 'A', link: 'https://x.com/a' }] }), /template/));
+t('batch: needs a product', throws(() => cleanConfig('batch', { templateId: TPL, products: [] }), /at least one product/));
+t('batch: a product needs its link', throws(() => cleanConfig('batch', { templateId: TPL, products: [{ productName: 'A', link: 'shop' }] }), /Product 1 \(A\)/));
+const b = cleanConfig('batch', { templateId: TPL, products: [{ productName: 'A', link: 'https://x.com/a' }], perRun: '3' });
+t('batch: per run kept', 'perRun' in b && b.perRun === 3);
+t('batch: per run over 10 refused', throws(() => cleanConfig('batch', { templateId: TPL, products: [{ productName: 'A', link: 'https://x.com/a' }], perRun: 50 }), /1 to 10/));
+const c = cleanConfig('clone_outliers', { products: [{ productName: 'A', link: 'https://x.com/a' }] });
+t('clone: defaults ×3, 7 days, 1 a run, no scan first', 'minScore' in c && c.minScore === 3 && c.withinDays === 7 && c.perRun === 1 && c.scanFirst === false, c);
+t('clone: ×1 refused', throws(() => cleanConfig('clone_outliers', { minScore: 1, products: [{ productName: 'A', link: 'https://x.com/a' }] }), /×1\.5/));
+
+const P = ['A', 'B', 'C'].map((n) => ({ productName: n, link: `https://x.com/${n}` }));
+const r1 = inTurn(P, 0, 2);
+const r2 = inTurn(P, r1.next, 2);
+t('in turn: A B, then C A', r1.picked.map((p) => p.productName).join('') === 'AB' && r2.picked.map((p) => p.productName).join('') === 'CA' && r2.next === 1);
+t('in turn: a list that shrank wraps', inTurn(P, 7, 1).picked[0].productName === 'B');
+
+console.log(`\n${ok} ok, ${bad} failed`);
+process.exit(bad ? 1 : 0);
