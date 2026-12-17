@@ -44,7 +44,20 @@ export function MetaAppSection() {
     const err = q.get('meta_error');
     if (q.get('meta') === 'connected') toast('Connected. Our channels it covers are being read now.', { tone: 'success' });
     else if (err) toast(err, { tone: 'error' });
-    if (q.has('meta') || err) window.history.replaceState(null, '', '/settings?tab=meta');
+    if (q.has('meta') || err) {
+      // Opened in the sign-in window of a browser: show the answer in the page that opened it, and close.
+      if (window.opener && window.name === 'meta-login') {
+        try {
+          q.delete('tab');
+          window.opener.location.href = `/settings?tab=meta&${q.toString()}`;
+          window.close();
+          return;
+        } catch {
+          /* not ours: stay here */
+        }
+      }
+      window.history.replaceState(null, '', '/settings?tab=meta');
+    }
   }, []);
 
   useEffect(() => {
@@ -84,6 +97,27 @@ export function MetaAppSection() {
     if (!ok) return toast(j.error ?? 'Could not check.', { tone: 'error' });
     const c = j.app?.check;
     toast(c?.ok ? `Works${c.appName ? `: ${c.appName}` : ''}.` : (c?.error ?? 'Meta refused it.'), { tone: c?.ok ? 'success' : 'error' });
+  }
+
+  /** Facebook's sign-in in a small window of its own (the desktop app keeps it out of the app's session). */
+  async function connect() {
+    const features = 'popup,width=640,height=780';
+    // Opened before the wait, so a browser does not block it as a popup no one asked for.
+    const w = window.open('about:blank', 'meta-login', features);
+    const res = await fetch('/api/channels/meta/connect?json=1', { cache: 'no-store' }).catch(() => null);
+    const j = res ? ((await res.json().catch(() => ({}))) as { url?: string; error?: string }) : {};
+    if (!j.url) {
+      w?.close();
+      return toast(j.error ?? 'Could not start the Facebook sign-in.', { tone: 'error' });
+    }
+    try {
+      if (!w) throw new Error('blocked');
+      w.location.href = j.url;
+      w.focus();
+    } catch {
+      w?.close();
+      if (!window.open(j.url, 'meta-login', features)) window.location.href = j.url;
+    }
   }
 
   async function disconnect(c: Connection) {
@@ -218,9 +252,9 @@ export function MetaAppSection() {
               </div>
             ))}
             <div className="flex flex-wrap items-center gap-2">
-              <a href="/api/channels/meta/connect" className="inline-flex h-8 items-center rounded-control bg-accent px-3 text-[13px] font-medium text-white hover:opacity-90">
+              <Button size="sm" onClick={() => void connect()} disabled={busy !== null}>
                 Connect with Facebook
-              </a>
+              </Button>
               <span className="text-[13px] text-ink-3">Another person, or the same one to add Pages: connect again.</span>
             </div>
           </div>

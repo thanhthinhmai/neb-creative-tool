@@ -14,6 +14,8 @@ export function isPublic(path: string): boolean {
   if (path === '/api/health') return true;
   // The desktop app renewing its license key and fetching new versions: the key / lease is the credential.
   if (path.startsWith('/api/license/')) return true;
+  // Facebook's answer in the sign-in window, which has no app session: its one-time state is the credential (lib/channels/meta/connect.ts).
+  if (path === '/api/channels/meta/callback') return true;
   // Review links sent to people outside: the page, its verdict API, and the images it shows.
   if (path.startsWith('/share/') || path.startsWith('/api/share/')) return true;
   // Files from /public: the exports a share page shows live in /generated under random

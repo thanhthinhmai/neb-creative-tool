@@ -6,6 +6,7 @@ import { startUrl } from '@/lib/channels/meta/connect';
  * Start connecting our Instagram and Facebook channels (lib/channels/meta/connect.ts):
  * sends the browser to Facebook's sign-in for the Meta app saved in Settings › Meta app.
  *   GET ?back=/channels/<id>   the page of this app to come back to (default Settings › Meta app)
+ *   GET ?json=1                { url } instead of the redirect: the page opens it in a small window of its own
  * Anyone signed in, from a browser: the person who manages the Pages signs in with Facebook.
  */
 export async function GET(req: Request) {
@@ -16,8 +17,11 @@ export async function GET(req: Request) {
   const host = req.headers.get('x-forwarded-host') ?? req.headers.get('host') ?? u.host;
   const proto = req.headers.get('x-forwarded-proto') ?? u.protocol.replace(/:$/, '');
   try {
-    return NextResponse.redirect(startUrl(`${proto}://${host}`, u.searchParams.get('back')), 302);
+    const to = startUrl(`${proto}://${host}`, u.searchParams.get('back'));
+    if (u.searchParams.get('json')) return NextResponse.json({ url: to });
+    return NextResponse.redirect(to, 302);
   } catch (err) {
+    if (u.searchParams.get('json')) return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 400 });
     const back = new URL('/settings?tab=meta', `${proto}://${host}`);
     back.searchParams.set('meta_error', err instanceof Error ? err.message : String(err));
     return NextResponse.redirect(back, 302);

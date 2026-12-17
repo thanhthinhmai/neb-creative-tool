@@ -660,6 +660,52 @@ async function waitForApp(timeoutMs: number) {
   throw new Error('The app did not answer in time (logs/next.log).');
 }
 
+const META_LOGIN_FRAME = 'meta-login';
+
+function sameOrigin(a: string, b: string): boolean {
+  try {
+    return new URL(a).origin === new URL(b).origin;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Facebook's sign-in window: once it is sent back to the app (Facebook's answer went to
+ * /api/channels/meta/callback, which forwards to Settings), it closes and the main window
+ * opens that page, where the app's own sign-in is.
+ */
+function watchMetaLogin(child: BrowserWindow) {
+  const back = (e: Electron.Event, to: string) => {
+    if (!sameOrigin(to, url)) return;
+    if (new URL(to).pathname.startsWith('/api/channels/meta/')) return;
+    e.preventDefault();
+    child.close();
+    void win?.loadURL(to);
+    win?.focus();
+  };
+  child.webContents.on('will-redirect', back);
+  child.webContents.on('will-navigate', back);
+  // A link Facebook opens in yet another window goes to the browser.
+  child.webContents.setWindowOpenHandler(({ url: to }) => {
+    void shell.openExternal(to);
+    return { action: 'deny' };
+  });
+}
+
+/** Facebook pages opened in the main window by 0.2.34's Connect left a Facebook sign-in there: remove it. */
+async function forgetFacebookInMainWindow() {
+  const { session } = await import('electron');
+  const jar = session.defaultSession.cookies;
+  const all = await jar.get({}).catch(() => []);
+  for (const c of all) {
+    const domain = (c.domain ?? '').replace(/^\./, '');
+    if (!/(^|\.)(facebook\.com|instagram\.com|messenger\.com|fbcdn\.net)$/.test(domain)) continue;
+    await jar.remove(`http${c.secure ? 's' : ''}://${domain}${c.path ?? '/'}`, c.name).catch(() => {});
+  }
+  await session.defaultSession.clearStorageData({ origin: 'https://www.facebook.com' }).catch(() => {});
+}
+
 function showWindow() {
   if (locked) return showLockWindow(licenseState().reason ?? 'The license stopped.');
   if (!win) {
@@ -670,10 +716,27 @@ function showWindow() {
       splash = null;
     });
     // Links to other sites open in the browser; the app's own stay in the window.
-    win.webContents.setWindowOpenHandler(({ url: to }) => {
+    win.webContents.setWindowOpenHandler(({ url: to, frameName }) => {
+      // Connecting our Instagram and Facebook channels (Settings › Meta app): Facebook's sign-in in a
+      // small window of its own, with a session that is never saved, so no Facebook sign-in stays in the app.
+      if (frameName === META_LOGIN_FRAME) {
+        return {
+          action: 'allow',
+          overrideBrowserWindowOptions: { parent: win ?? undefined, width: 640, height: 780, autoHideMenuBar: true, title: 'Connect with Facebook', webPreferences: { partition: META_LOGIN_FRAME } },
+        };
+      }
       if (to.startsWith(url)) return { action: 'allow' };
       void shell.openExternal(to);
       return { action: 'deny' };
+    });
+    win.webContents.on('did-create-window', (child, { frameName }) => {
+      if (frameName === META_LOGIN_FRAME) watchMetaLogin(child);
+    });
+    // The window shows the app only: a link to another site opens in the browser, never in here.
+    win.webContents.on('will-navigate', (e, to) => {
+      if (sameOrigin(to, url)) return;
+      e.preventDefault();
+      void shell.openExternal(to);
     });
     win.on('close', (e) => {
       if (quitting) return;
@@ -685,7 +748,7 @@ function showWindow() {
         writeConfig({ trayHintShown: true });
       }
     });
-    void win.loadURL(url);
+    void forgetFacebookInMainWindow().finally(() => void win?.loadURL(url));
     return;
   }
   if (win.isMinimized()) win.restore();

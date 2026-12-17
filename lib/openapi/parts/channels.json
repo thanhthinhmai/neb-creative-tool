@@ -1776,11 +1776,48 @@
               "type": "string"
             },
             "description": "A path of this app to come back to afterwards (default /settings?tab=meta). Anything else is ignored."
+          },
+          {
+            "name": "json",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Any value: answer 200 { url } (the Facebook sign-in address) instead of the redirect, or 400 { error }. Settings › Meta app opens it in a small window of its own; the desktop app gives that window a session that is never saved."
           }
         ],
         "responses": {
+          "200": {
+            "description": "With ?json: { url }.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "url"
+                  ],
+                  "properties": {
+                    "url": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "302": {
             "description": "To Facebook's sign-in, or back to Settings with meta_error."
+          },
+          "400": {
+            "description": "With ?json and no Meta app saved: { error }.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
           },
           "401": {
             "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\"",
@@ -1810,14 +1847,10 @@
         "tags": [
           "Channels"
         ],
-        "security": [
-          {
-            "session": []
-          }
-        ],
+        "security": [],
         "summary": "Connect our Instagram and Facebook channels (finish)",
         "operationId": "Channels_metaCallback",
-        "description": "Where the redirect page sends Facebook's answer. Checks state against a sign-in started here, trades the code for a long-lived token with the App Secret, reads the person's Pages (with their Page tokens) and linked Instagram business accounts, and saves them sealed (meta-connections.json; one entry per Facebook account, replaced when the same account connects again). Then starts a scan of our Instagram and Facebook channels the connection covers: an Instagram channel whose handle is a linked account's username, a Facebook channel whose handle is a Page's id or username. From then on scans of those channels read through Meta: Instagram reels with views, likes and comments; Facebook Page videos and reels with views, likes, comments and length; Instagram competitors that are business or creator accounts with likes and comments (Business Discovery). Redirects (302) to the `back` page with ?meta=connected, or ?meta_error=<why> (cancelled, too late, Meta refused). Anyone signed in, only from a browser.",
+        "description": "Where the redirect page sends Facebook's answer. Checks state against a sign-in started here, trades the code for a long-lived token with the App Secret, reads the person's Pages (with their Page tokens) and linked Instagram business accounts, and saves them sealed (meta-connections.json; one entry per Facebook account, replaced when the same account connects again). Then starts a scan of our Instagram and Facebook channels the connection covers: an Instagram channel whose handle is a linked account's username, a Facebook channel whose handle is a Page's id or username. From then on scans of those channels read through Meta: Instagram reels with views, likes and comments; Facebook Page videos and reels with views, likes, comments and length; Instagram competitors that are business or creator accounts with likes and comments (Business Discovery). Redirects (302) to the `back` page with ?meta=connected, or ?meta_error=<why> (cancelled, too late, Meta refused). No session needed (the sign-in window may have none): the state's nonce, made by GET /api/channels/meta/connect for a signed-in person, kept in the app process, single use, 15 minutes at most, is what makes the answer count; any other state only redirects to Settings with meta_error.",
         "parameters": [
           {
             "name": "code",
@@ -1848,26 +1881,6 @@
         "responses": {
           "302": {
             "description": "Back to the page the sign-in started from."
-          },
-          "401": {
-            "description": "No session cookie, or the session is invalid or expired. Message: \"Sign in first.\"",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The request used an API token: \"Not with an API token: sign in to the app for this.\"",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ForbiddenResponseDto"
-                }
-              }
-            }
           }
         }
       }
