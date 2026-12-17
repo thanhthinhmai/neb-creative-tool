@@ -2,7 +2,7 @@
   "tags": [
     {
       "name": "Schedules",
-      "description": "Jobs that run by themselves at set times (/schedules, lib/schedules): `scan` scans channels (all, ours or competitors', some platforms or some channels); `batch` makes a batch from one template for the next products of a list, in turn (as POST /api/social/batches); `clone_outliers` clones competitors' new outliers (score ≥ minScore, posted in the last withinDays days, never cloned before by this schedule nor by any project of the brand with that source link) for the next products, as an import (/create/import). Every video they make stops at its frame review: nothing is approved on anyone's behalf. Timing: `times` (clock times HH:MM on some weekdays, none = every day, in an IANA time zone, the computer's by default) or `every` (every N hours after the last run). The app server's clock (instrumentation.ts) checks once a minute; a schedule's next time is moved on before it runs, so two processes never run it twice. Late runs (the app was off): a scan runs once; a batch or a clone more than 2 hours late is skipped and its run says so. While a scan schedule is on, the built-in daily channel scan is off. SCHEDULES=off turns the clock off. Each run is one schedule_runs row (trigger clock / now / missed; status running / ok / failed / skipped; the batch it started). Limits (batch and clone schedules that clone at once): maxPerDay (videos a day, in the schedule's time zone), maxPerWeek (videos in any 7 days), maxWaiting (hold back while that many of its videos are not past their frame review; 5 by default), and one limit for all schedules together (GET/PATCH /api/schedules/settings); a run over a limit starts fewer videos or none and says why. A clone schedule with pick: true (the default) does not clone: it offers the outliers it finds (schedule_proposals, never the same one twice per schedule), and a person picks the product and clones each one, or dismisses it (POST /api/schedules/proposals/{id}); a pick is never held back by limits and is recorded as a run with trigger picked. Notices (Settings › Notifications, group Schedules): schedule-pick (outliers wait for a pick), schedule-problem (failed, or held back: over a limit, videos waiting, missed while the app was off), schedule-done (off by default)."
+      "description": "Jobs that run by themselves at set times (/schedules, lib/schedules): `scan` scans channels (all, ours or competitors', some platforms or some channels); `batch` makes a batch from one template for the next products of a list, in turn (as POST /api/social/batches); `clone_outliers` clones competitors' new outliers (score ≥ minScore, posted in the last withinDays days, never cloned before by this schedule nor by any project of the brand with that source link) for the next products, as an import (/create/import). Every video they make stops at its frame review: nothing is approved on anyone's behalf. Timing: `times` (clock times HH:MM on some weekdays, none = every day, in an IANA time zone, the computer's by default) or `every` (every N hours after the last run). The app server's clock (instrumentation.ts) checks once a minute; a schedule's next time is moved on before it runs, so two processes never run it twice. Late runs (the app was off): a scan runs once; a batch or a clone more than 2 hours late is skipped and its run says so. While a scan schedule is on, the built-in daily channel scan is off. SCHEDULES=off turns the clock off. Each run is one schedule_runs row (trigger clock / now / missed; status running / ok / failed / skipped; the batch it started). Limits (batch and clone schedules that clone at once): maxPerDay (videos a day, in the schedule's time zone), maxPerWeek (videos in any 7 days), maxWaiting (hold back while that many of its videos are not past their frame review; 5 by default), and one limit for all schedules together (GET/PATCH /api/schedules/settings); a run over a limit starts fewer videos or none and says why. A clone schedule with pick: true (the default) does not clone: it offers the outliers it finds (schedule_proposals, never the same one twice per schedule), and a person picks the product and clones each one, or dismisses it (POST /api/schedules/proposals/{id}); a pick is never held back by limits and is recorded as a run with trigger picked. Notices (Settings › Notifications, group Schedules): schedule-pick (outliers wait for a pick), schedule-problem (failed, or held back: over a limit, videos waiting, missed while the app was off), schedule-done (off by default). Dry run (POST /api/schedules/preview): what a schedule would do at its next time, from what is known now — channels it would scan, products next in turn with the credit estimate, outliers it would offer or clone and the product each one is for — without scanning, making or paying for anything. Pause (PATCH pausedUntil, a day): it does not run by the clock before that day starts in its time zone, then goes on by itself; Run now still works. Duplicate (POST /api/schedules/{id}/duplicate): a copy, off. Products can be picked from the product library (/api/products, productId): its current name, link, facts and tags are used at each run. A clone schedule with match tags (the default) clones each outlier for the product whose library tags appear in the video's title (case and accents ignored, whole words; most tags found first, then the one nearest in turn), else the next in turn."
     }
   ],
   "paths": {
@@ -117,7 +117,7 @@
     "/api/schedules/{id}": {
       "patch": {
         "summary": "Change a schedule",
-        "description": "Owner only. Any of name, enabled, timing, config (its kind stays). A new timing, or turning it back on, counts its next time from now: a time missed while it was off is not made late.",
+        "description": "Owner only. Any of name, enabled, timing, config (its kind stays). A new timing, or turning it back on, counts its next time from now: a time missed while it was off is not made late. pausedUntil pauses it until a day, or ends the pause (null): its next time counts from the end of the pause.",
         "operationId": "Schedules_update",
         "tags": [
           "Schedules"
@@ -580,6 +580,149 @@
           }
         }
       }
+    },
+    "/api/schedules/preview": {
+      "post": {
+        "summary": "Dry run a schedule",
+        "description": "Anyone signed in. What a schedule would do at its next time, from what is known now. Nothing is scanned, made or paid for. A clone schedule that scans first is shown with the numbers read last.",
+        "operationId": "Schedules_preview",
+        "tags": [
+          "Schedules"
+        ],
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SchedulePreviewInputDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What it would do.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulePreviewDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A wrong value, as when adding; or no kind for a new one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such schedule in the brand.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/schedules/{id}/duplicate": {
+      "post": {
+        "summary": "Duplicate a schedule",
+        "description": "Owner only. A copy named \"(copy)\", off, with its turn and the outliers it offered starting afresh.",
+        "operationId": "Schedules_duplicate",
+        "tags": [
+          "Schedules"
+        ],
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Schedule id (schedules.id)",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "The copy.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleCreatedDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member (\"Only the owner can do this.\").",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such schedule in the brand.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "schemas": {
@@ -645,12 +788,17 @@
         "link": {
           "type": "string",
           "description": "The product page (Etsy, Shopify, any page): its photos and facts are read from it."
+        },
+        "productId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "Picked from the product library: its current name, link, facts and tags are used at each run (one since deleted keeps the name and link saved here)."
         }
       }
     },
     "ScheduleConfigDto": {
       "type": "object",
-      "description": "By kind. scan: scope (all | own | competitor), platforms (none = all), channelIds (some channels only). batch: templateId, products (1–100, in turn), perRun (1–10), channelIds (ours to tag), adKind (social | ugc | vsl | null). clone_outliers: sourceIds (competitor channels; none = all), minScore (1.5–100, default 3), withinDays (1–60, default 7), perRun (1–5, default 1), products (in turn, one per clone), channelIds (ours to tag), adKind, scanFirst (scan those competitors first). Limits (batch, and clone with pick false): maxPerDay (1–100), maxPerWeek (1–500), maxWaiting (1–100, default 5); null or empty = none. clone_outliers also: pick (default true: offer the outliers for a person to pick instead of cloning them).",
+      "description": "By kind. scan: scope (all | own | competitor), platforms (none = all), channelIds (some channels only). batch: templateId, products (1–100, in turn), perRun (1–10), channelIds (ours to tag), adKind (social | ugc | vsl | null). clone_outliers: sourceIds (competitor channels; none = all), minScore (1.5–100, default 3), withinDays (1–60, default 7), perRun (1–5, default 1), products (in turn, one per clone), channelIds (ours to tag), adKind, scanFirst (scan those competitors first). Limits (batch, and clone with pick false): maxPerDay (1–100), maxPerWeek (1–500), maxWaiting (1–100, default 5); null or empty = none. clone_outliers also: pick (default true: offer the outliers for a person to pick instead of cloning them). clone_outliers also: match (tags, the default: the product whose library tags are in the video's title, else in turn; turn: in turn only).",
       "additionalProperties": true,
       "properties": {
         "scope": {
@@ -732,6 +880,13 @@
         },
         "pick": {
           "type": "boolean"
+        },
+        "match": {
+          "type": "string",
+          "enum": [
+            "tags",
+            "turn"
+          ]
         }
       }
     },
@@ -783,6 +938,12 @@
         },
         "config": {
           "$ref": "#/components/schemas/ScheduleConfigDto"
+        },
+        "pausedUntil": {
+          "type": "string",
+          "nullable": true,
+          "example": "2027-01-02",
+          "description": "Pause until this day (YYYY-MM-DD: it comes back at the start of that day in its time zone; or an ISO time), after today and within a year. null ends the pause now."
         }
       }
     },
@@ -909,6 +1070,12 @@
         "createdAt": {
           "type": "string",
           "format": "date-time"
+        },
+        "pausedUntil": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true,
+          "description": "Paused until then (null: not paused). Its nextRunAt is after it."
         }
       }
     },
@@ -974,6 +1141,31 @@
             },
             "tz": {
               "type": "string"
+            },
+            "library": {
+              "type": "array",
+              "description": "The product library, to pick from.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "productName": {
+                    "type": "string"
+                  },
+                  "link": {
+                    "type": "string"
+                  },
+                  "tags": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
             }
           }
         },
@@ -1138,6 +1330,96 @@
         "suggested": {
           "type": "integer",
           "description": "Index of the product next in turn."
+        },
+        "matched": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The library tags found in its title that picked the suggested product (empty: next in turn)."
+        }
+      }
+    },
+    "SchedulePreviewInputDto": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "A saved schedule; what else is given replaces what it has (to try an edit before saving)."
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "scan",
+            "batch",
+            "clone_outliers"
+          ],
+          "description": "For a new one (no id)."
+        },
+        "timing": {
+          "$ref": "#/components/schemas/ScheduleTimingDto"
+        },
+        "config": {
+          "$ref": "#/components/schemas/ScheduleConfigDto"
+        }
+      }
+    },
+    "SchedulePreviewDto": {
+      "type": "object",
+      "required": [
+        "when",
+        "next",
+        "summary",
+        "items",
+        "notes",
+        "credits"
+      ],
+      "properties": {
+        "when": {
+          "type": "string",
+          "example": "Every day at 08:00"
+        },
+        "next": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "description": "Its next 3 times, from now or from the end of its pause."
+        },
+        "summary": {
+          "type": "string",
+          "example": "It would start 2 videos from “Dodgers jersey reel”."
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "detail": {
+                "type": "string"
+              },
+              "href": {
+                "type": "string"
+              }
+            }
+          },
+          "description": "Channels it would scan, products it would make, or outliers it would offer or clone with the product for each."
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "credits": {
+          "type": "number",
+          "nullable": true,
+          "description": "Credits the run would cost, frames and clips (clips only after the frames are approved); 0 when nothing is made; null when not known before (scans, clones)."
         }
       }
     }

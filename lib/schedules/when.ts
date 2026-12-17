@@ -98,3 +98,23 @@ export function describeTiming(t: ScheduleTiming): string {
   const on = !days.length ? 'Every day' : days.length === 5 && [1, 2, 3, 4, 5].every((d) => days.includes(d)) ? 'Weekdays' : days.map((d) => DAY_SHORT[d]).join(', ');
   return `${on} at ${(t.times ?? []).join(', ')}`;
 }
+
+/**
+ * Its first time from `from`; from the end of a pause, "every N hours" starts right then.
+ */
+export function firstRun(t: ScheduleTiming, from: Date, pausedUntil: Date | null): Date {
+  if (pausedUntil && pausedUntil > from) return t.mode === 'every' ? new Date(pausedUntil.getTime() + 60_000) : nextRun(t, new Date(pausedUntil.getTime() - 1));
+  return nextRun(t, from);
+}
+
+/** "2027-01-02" (the day it comes back, at midnight in its time zone), an ISO time, or null (not paused). */
+export function cleanPause(x: unknown, tz: string, now = new Date()): Date | null {
+  if (x === null || x === '' || x === undefined) return null;
+  const str = String(x);
+  const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str);
+  const at = d ? zoned(+d[1], +d[2], +d[3], 0, 0, tz) : new Date(str);
+  if (Number.isNaN(at.getTime())) throw new Error('Paused until: pick a day.');
+  if (at <= now) throw new Error('Paused until: pick a day after today.');
+  if (at.getTime() - now.getTime() > 366 * 86_400_000) throw new Error('Paused until: at most a year ahead. Turn it off instead.');
+  return at;
+}

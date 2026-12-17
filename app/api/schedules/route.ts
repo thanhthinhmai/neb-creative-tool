@@ -18,7 +18,7 @@ export async function GET() {
   const auth = await requireUser();
   if (auth.error) return auth.error;
   const brand = await currentBrand();
-  if (!brand) return NextResponse.json({ schedules: [], choices: { templates: [], channels: [], tz: 'UTC' }, builtInScan: true, proposals: [], settings: readScheduleSettings(), canEdit: auth.user.role === 'owner' });
+  if (!brand) return NextResponse.json({ schedules: [], choices: { templates: [], channels: [], library: [], tz: 'UTC' }, builtInScan: true, proposals: [], settings: readScheduleSettings(), canEdit: auth.user.role === 'owner' });
   return NextResponse.json({
     schedules: await listSchedules(brand.id),
     choices: await scheduleChoices(brand.id),

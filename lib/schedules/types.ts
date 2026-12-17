@@ -13,6 +13,8 @@ export const KIND_LABEL: Record<ScheduleKind, string> = { scan: 'Scan channels',
 export const SCHEDULE_KINDS: ScheduleKind[] = ['scan', 'batch', 'clone_outliers'];
 
 export interface Product {
+  /** Picked from the product library (/products): its current name, link, facts and tags are used. */
+  productId?: string;
   productName: string;
   /** The product's page (Etsy, Shopify, any page): its photos and facts are read from it. */
   link: string;
@@ -59,6 +61,8 @@ export interface CloneConfig extends Limits {
   pick: boolean;
   /** The products to clone them for, one per clone, in turn. */
   products: Product[];
+  /** tags: a product whose library tags appear in the video's title first, then in turn; turn: in turn only. */
+  match: 'tags' | 'turn';
   /** Our channels each video is meant for. */
   channelIds: string[];
   adKind: 'social' | 'ugc' | 'vsl' | null;
@@ -92,7 +96,14 @@ const intIn = (x: unknown, lo: number, hi: number, dflt: number, what: string) =
 };
 
 function products(x: unknown, need: boolean): Product[] {
-  const list = (Array.isArray(x) ? x : []).map((p) => ({ productName: String((p as Product)?.productName ?? '').trim().slice(0, 200), link: String((p as Product)?.link ?? '').trim() }));
+  const list = (Array.isArray(x) ? x : []).map((p) => {
+    const id = String((p as Product)?.productId ?? '');
+    return {
+      ...(/^[0-9a-f-]{36}$/i.test(id) ? { productId: id } : {}),
+      productName: String((p as Product)?.productName ?? '').trim().slice(0, 200),
+      link: String((p as Product)?.link ?? '').trim(),
+    };
+  });
   const kept = list.filter((p) => p.productName || p.link);
   for (const [i, p] of kept.entries()) {
     if (!/^https?:\/\/\S+\.\S+/.test(p.link)) throw new Error(`Product ${i + 1}${p.productName ? ` (${p.productName})` : ''}: paste its page link (https://…), where its photos are read from.`);
@@ -124,6 +135,7 @@ export function cleanConfig(kind: ScheduleKind, raw: unknown): ScheduleConfig {
     perRun: intIn(r.perRun, 1, 5, 1, 'Outliers per run'),
     pick: r.pick !== false,
     products: products(r.products, true),
+    match: r.match === 'turn' ? 'turn' : 'tags',
     channelIds: ids(r.channelIds),
     adKind: adKind(r.adKind),
     scanFirst: r.scanFirst === true,
@@ -132,7 +144,7 @@ export function cleanConfig(kind: ScheduleKind, raw: unknown): ScheduleConfig {
 }
 
 /** The next `n` products from the list, starting at `next` (wrapping around); and where the next run starts. Pure. */
-export function inTurn(list: Product[], next: number, n: number): { picked: Product[]; next: number } {
+export function inTurn<P>(list: P[], next: number, n: number): { picked: P[]; next: number } {
   if (!list.length) return { picked: [], next: 0 };
   const start = ((next % list.length) + list.length) % list.length;
   const picked = Array.from({ length: n }, (_, i) => list[(start + i) % list.length]);

@@ -34,7 +34,7 @@ Khi có ít nhất một lịch **Scan channels** đang bật, việc quét mỗ
 ### Batch from a template
 
 - **Template**: template dùng để làm video (lưu từ một video đã xong, xem [Thư viện](08-thu-vien.md)).
-- **Products, one a line, in turn**: mỗi dòng một sản phẩm, dạng `Tên | link trang sản phẩm`. App đọc ảnh và thông tin sản phẩm từ link (Etsy, Shopify hoặc trang bất kỳ).
+- **Products, one a line, in turn**: mỗi dòng một sản phẩm, dạng `Tên | link trang sản phẩm`. App đọc ảnh và thông tin sản phẩm từ link (Etsy, Shopify hoặc trang bất kỳ). Bấm **+ From the library** để chọn sản phẩm đã lưu trong [Products](14-san-pham.md) thay vì dán link: sửa sản phẩm trong thư viện thì lịch dùng bản mới ở lần chạy sau.
 - **Videos per run**: số video mỗi lần chạy. Mỗi lần app lấy các sản phẩm kế tiếp; hết danh sách thì quay lại sản phẩm đầu.
 - **For our channels**: tick kênh sẽ đăng, video sẽ nằm sẵn trong danh sách **To post** của kênh đó.
 
@@ -48,7 +48,12 @@ Khi có ít nhất một lịch **Scan channels** đang bật, việc quét mỗ
 - **When it finds outliers**:
   - **Ask me to pick** (mặc định): lịch không tự clone. Outlier tìm được nằm ở đầu trang Schedules, mục **Outliers waiting for your pick**, và Telegram báo cho bạn. Với mỗi outlier, chọn sản phẩm trong ô bên dưới rồi bấm **Clone**, hoặc **Dismiss** để bỏ (lịch không đưa lại video đó nữa). Chưa bấm Clone thì không tốn gì.
   - **Clone at once**: tự clone luôn cho các sản phẩm kế tiếp, trong giới hạn (xem bên dưới).
-- **Products**: như ở Batch. Mỗi video clone dùng một sản phẩm, lần lượt; ở chế độ Ask me to pick, ô chọn sản phẩm gợi ý sẵn sản phẩm đến lượt.
+- **Products**: như ở Batch.
+- **Which product for each outlier**:
+  - **By its tags, then in turn** (mặc định): nếu tiêu đề video đối thủ có tag của một sản phẩm (đặt tag ở [Products](14-san-pham.md), ví dụ "Dodgers", "Día de los Muertos"), video đó được clone cho sản phẩm ấy. Không khớp tag nào thì lấy sản phẩm đến lượt.
+  - **In turn**: luôn lấy sản phẩm đến lượt, bất kể video nói về gì.
+
+  Ở chế độ Ask me to pick, ô chọn sản phẩm gợi ý sẵn theo cách này; nếu gợi ý do tag, bên dưới ghi "Matches “…” in its title".
 
 Mỗi outlier chỉ được clone một lần: lịch không clone lại video đã clone, và bỏ qua video mà app đã có project clone từ chính link đó. Không có outlier mới thì lần chạy ghi **Skipped**.
 
@@ -63,6 +68,18 @@ Lịch **Batch** và lịch **Clone at once** có mục **Limits** (để trốn
 Ngoài ra, nút **Daily limit** đầu trang đặt giới hạn chung cho **tất cả lịch cộng lại**, tính bằng số video mỗi ngày.
 
 Khi chạm giới hạn, lần chạy làm ít video hơn hoặc không làm, ghi **Skipped: Held back…** kèm lý do, và Telegram báo cho bạn. Outlier bạn tự bấm **Clone** không bị chặn bởi giới hạn, nhưng vẫn được tính vào số video của lịch.
+
+## Chạy thử (Dry run)
+
+Muốn biết lịch sẽ làm gì mà không tốn gì, bấm **Dry run** trên thẻ lịch, hoặc ở góc trái hộp thoại khi đang tạo hay sửa lịch (thử luôn cấu hình chưa lưu). App cho xem:
+
+- 3 lần chạy kế tiếp.
+- **Scan**: những kênh sẽ quét.
+- **Batch**: sản phẩm đến lượt, và khoảng bao nhiêu credit cho cả video (clip chỉ làm sau khi bạn duyệt frame).
+- **Clone**: outlier sẽ đưa ra chọn hoặc sẽ clone, mỗi cái cho sản phẩm nào và vì sao (khớp tag hay đến lượt).
+- Có bị chặn vì giới hạn không.
+
+Chạy thử không quét, không tạo và không trả tiền gì. Lịch Clone có **Scan those competitors first** thì chạy thử dùng số liệu đã quét lần trước.
 
 ## Thông báo Telegram
 
@@ -81,7 +98,12 @@ Mỗi thẻ lịch cho biết lịch chạy khi nào, lần kế tiếp (ví d�
 
 - Công tắc **On/Off**: tạm dừng hoặc chạy lại. Bật lại thì lịch tính giờ từ lúc bật, không chạy bù các lần đã lỡ.
 - **Run now**: chạy ngay, không đổi giờ chạy kế tiếp.
-- **Edit** và **Delete**: xoá lịch không xoá video hay batch nó đã tạo.
+- **Dry run**: chạy thử (xem trên).
+- **Edit**.
+- Nút **⋯**:
+  - **Pause until…**: tạm dừng đến một ngày (ví dụ nghỉ Tết). Lịch không chạy theo giờ cho đến đầu ngày đó, rồi tự chạy lại; thẻ ghi **Paused until …**. Muốn chạy lại sớm, bấm **⋯ › Resume now**. Trong lúc tạm dừng, **Run now** vẫn dùng được.
+  - **Duplicate**: tạo bản sao (tên thêm "(copy)", đang tắt) để sửa nhanh thành lịch khác rồi bật.
+  - **Delete**: xoá lịch không xoá video hay batch nó đã tạo.
 
 ## Khi app tắt đúng giờ chạy
 

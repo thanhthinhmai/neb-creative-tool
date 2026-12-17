@@ -1,10 +1,11 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Badge, Button, Checkbox, Empty, Field, Input, Modal, Notice, Segmented, Select, Switch, Textarea, confirmDialog, toast } from '@/components/ui';
+import { Badge, Button, Checkbox, Empty, Field, Input, Menu, Modal, Notice, Segmented, Select, Switch, Textarea, confirmDialog, toast } from '@/components/ui';
 import { AutoRefresh } from '@/components/videos/AutoRefresh';
+import { LibraryPicker, type LibraryItem } from '@/components/products/LibraryPicker';
 import { DAY_SHORT } from '@/lib/schedules/when';
 import { KIND_LABEL, type BatchConfig, type CloneConfig, type Limits, type Product, type ScanConfig } from '@/lib/schedules/types';
 import type { ScheduleKind, ScheduleTiming } from '@/lib/db/schema';
@@ -29,6 +30,7 @@ export interface ScheduleItem {
   config: Record<string, unknown>;
   nextRunAt: string | null;
   lastRunAt: string | null;
+  pausedUntil: string | null;
   running: boolean;
   runs: ScheduleRunItem[];
 }
@@ -45,12 +47,15 @@ export interface ProposalItem {
   thumbnailUrl: string | null;
   publishedAt: string | null;
   createdAt: string;
-  products: Product[];
+  products: (Product & { tags: string[] })[];
   suggested: number;
+  matched: string[];
 }
+export type { LibraryItem } from '@/components/products/LibraryPicker';
 export interface ScheduleChoices {
   templates: { id: string; name: string }[];
   channels: { id: string; platform: Platform; kind: 'own' | 'competitor'; label: string }[];
+  library: LibraryItem[];
   tz: string;
 }
 
@@ -78,11 +83,148 @@ const STATUS: Record<ScheduleRunItem['status'], { label: string; tone: 'neutral'
   skipped: { label: 'Skipped', tone: 'warn' },
 };
 
-async function send(url: string, method: string, body?: unknown) {
+async function send<T = Record<string, unknown>>(url: string, method: string, body?: unknown) {
   const res = await fetch(url, { method, headers: body === undefined ? undefined : { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }).catch(() => null);
-  const j = res ? ((await res.json().catch(() => ({}))) as { error?: string }) : {};
-  return { ok: Boolean(res?.ok), error: j.error };
+  const j = res ? ((await res.json().catch(() => ({}))) as T & { error?: string }) : ({} as T & { error?: string });
+  return { ok: Boolean(res?.ok), error: j.error, data: j };
 }
+
+/** What a dry run says (lib/schedules/preview.ts). */
+interface Preview {
+  when: string;
+  next: string[];
+  summary: string;
+  items: { title: string; detail?: string; href?: string }[];
+  notes: string[];
+  credits: number | null;
+}
+
+function PreviewDialog({ title, body, onClose }: { title: string; body: unknown; onClose: () => void }) {
+  const [p, setP] = useState<Preview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void send<Preview>('/api/schedules/preview', 'POST', body).then((r) => {
+      if (!live) return;
+      if (r.ok) setP(r.data);
+      else setError(r.error ?? 'Could not work it out.');
+    });
+    return () => {
+      live = false;
+    };
+  }, [body]);
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      width={600}
+      title={`Dry run · ${title}`}
+      description="What it would do at its next time, from what is known now. Nothing is scanned, made or paid for."
+      footer={
+        <Button variant="primary" onClick={onClose}>
+          Close
+        </Button>
+      }
+    >
+      {error ? (
+        <Notice tone="warn">{error}</Notice>
+      ) : !p ? (
+        <p className="text-body text-ink-3">Working it out…</p>
+      ) : (
+        <div className="space-y-3">
+          <p className="text-body text-ink">{p.summary}</p>
+          {p.items.length > 0 && (
+            <ul className="max-h-72 space-y-1.5 overflow-y-auto rounded-control border border-line p-2">
+              {p.items.map((x, i) => (
+                <li key={i} className="text-[13.5px]">
+                  {x.href ? (
+                    <a href={x.href} target="_blank" rel="noreferrer" className="text-ink hover:underline">
+                      {x.title}
+                    </a>
+                  ) : (
+                    <span className="text-ink">{x.title}</span>
+                  )}
+                  {x.detail && <span className="block truncate text-caption text-ink-3">{x.detail}</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+          {p.credits != null && p.credits > 0 && (
+            <p className="text-[13.5px] text-ink-2">
+              About <b className="font-medium text-ink">{Math.round(p.credits * 100) / 100} credits</b> for the whole videos, frames and clips; the clips only after you approve the frames.
+            </p>
+          )}
+          {p.notes.map((n, i) => (
+            <p key={i} className="text-caption text-ink-3">
+              {n}
+            </p>
+          ))}
+          <p className="text-caption text-ink-3">
+            {p.when} · next {p.next.map(fmt).join(' · ')}
+          </p>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+/** Pause until a day: it does not run by the clock before, then goes on by itself. */
+function PauseDialog({ s, onClose }: { s: ScheduleItem; onClose: () => void }) {
+  const router = useRouter();
+  const [today] = useState(() => new Date());
+  const day = (n: number) => {
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + n);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+  const [until, setUntil] = useState(() => day(7));
+  const [busy, setBusy] = useState(false);
+  async function save() {
+    setBusy(true);
+    const r = await send(`/api/schedules/${s.id}`, 'PATCH', { pausedUntil: until });
+    setBusy(false);
+    if (!r.ok) return toast.error(r.error ?? 'Could not pause it.');
+    toast.success('Paused: it goes on by itself on that day.');
+    onClose();
+    router.refresh();
+  }
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={`Pause “${s.name}”`}
+      description={`It does not run by the clock until the start of that day (${s.timing.tz}), then goes on by itself. Run now still works.`}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="primary" onClick={() => void save()} disabled={busy || !until}>
+            {busy ? 'Pausing…' : 'Pause'}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-2">
+        <Field label="Back on">
+          <Input controlSize="sm" type="date" min={day(1)} value={until} onChange={(e) => setUntil(e.target.value)} className="w-44" />
+        </Field>
+        <div className="flex flex-wrap gap-1">
+          {[
+            ['Tomorrow', 1],
+            ['In 3 days', 3],
+            ['In a week', 7],
+            ['In 2 weeks', 14],
+          ].map(([label, n]) => (
+            <Button key={label} size="sm" variant={until === day(n as number) ? 'primary' : 'secondary'} onClick={() => setUntil(day(n as number))}>
+              {label}
+            </Button>
+          ))}
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 
 /** "Name | https://link" per line ↔ products. */
 const productsText = (list: Product[] = []) => list.map((p) => (p.productName ? `${p.productName} | ${p.link}` : p.link)).join('\n');
@@ -294,6 +436,7 @@ function ProposalCard({ p, canEdit }: { p: ProposalItem; canEdit: boolean }) {
                 </option>
               ))}
             </Select>
+            {String(p.suggested) === product && p.matched.length > 0 && <p className="text-caption text-ink-3">Matches “{p.matched.join('”, “')}” in its title</p>}
             <div className="flex items-center gap-1.5">
               <Button size="sm" variant="primary" disabled={busy !== null || !p.products.length} onClick={() => void act('clone')}>
                 {busy === 'clone' ? 'Starting…' : 'Clone'}
@@ -313,6 +456,9 @@ function ScheduleCard({ s, choices, canEdit, onEdit }: { s: ScheduleItem; choice
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [all, setAll] = useState(false);
+  const [dry, setDry] = useState(false);
+  const [pausing, setPausing] = useState(false);
+  const dryBody = useMemo(() => ({ id: s.id }), [s.id]);
   const last = s.runs[0];
   const isRunning = s.running || last?.status === 'running';
   async function toggle(on: boolean) {
@@ -338,6 +484,18 @@ function ScheduleCard({ s, choices, canEdit, onEdit }: { s: ScheduleItem; choice
     toast.success('Running.');
     router.refresh();
   }
+  async function resume() {
+    const r = await send(`/api/schedules/${s.id}`, 'PATCH', { pausedUntil: null });
+    if (!r.ok) return toast.error(r.error ?? 'Could not change it.');
+    toast.success('Back on: it runs at its next time.');
+    router.refresh();
+  }
+  async function duplicate() {
+    const r = await send(`/api/schedules/${s.id}/duplicate`, 'POST');
+    if (!r.ok) return toast.error(r.error ?? 'Could not copy it.');
+    toast.success('Copied: the copy is off. Change it, then turn it on.');
+    router.refresh();
+  }
   async function remove() {
     const ok = await confirmDialog({ title: `Delete “${s.name}”?`, message: 'It stops running. Videos and batches it already started stay.', confirmLabel: 'Delete', danger: true });
     if (!ok) return;
@@ -354,6 +512,7 @@ function ScheduleCard({ s, choices, canEdit, onEdit }: { s: ScheduleItem; choice
           <div className="mb-1 flex flex-wrap items-center gap-1.5">
             <Badge>{KIND_LABEL[s.kind]}</Badge>
             {!s.enabled && <Badge tone="warn">Off</Badge>}
+            {s.enabled && s.pausedUntil && <Badge tone="warn">Paused until {fmt(s.pausedUntil).replace(/, \d\d:\d\d$/, '')}</Badge>}
             {isRunning && (
               <Badge tone="accent" pulse>
                 Running
@@ -373,15 +532,31 @@ function ScheduleCard({ s, choices, canEdit, onEdit }: { s: ScheduleItem; choice
             <Button size="sm" variant="secondary" onClick={() => void runNow()} disabled={busy || isRunning}>
               Run now
             </Button>
+            <Button size="sm" variant="ghost" onClick={() => setDry(true)}>
+              Dry run
+            </Button>
             <Button size="sm" variant="ghost" onClick={onEdit}>
               Edit
             </Button>
-            <Button size="sm" variant="ghost" className="text-danger" onClick={() => void remove()}>
-              Delete
-            </Button>
+            <Menu
+              label="More"
+              items={[
+                s.pausedUntil ? { label: 'Resume now', onSelect: () => void resume() } : { label: 'Pause until…', onSelect: () => setPausing(true), disabled: !s.enabled },
+                { label: 'Duplicate', onSelect: () => void duplicate() },
+                'divider',
+                { label: 'Delete', danger: true, onSelect: () => void remove() },
+              ]}
+            />
           </div>
         )}
+        {!canEdit && (
+          <Button size="sm" variant="ghost" onClick={() => setDry(true)}>
+            Dry run
+          </Button>
+        )}
       </div>
+      {dry && <PreviewDialog title={s.name} body={dryBody} onClose={() => setDry(false)} />}
+      {pausing && <PauseDialog s={s} onClose={() => setPausing(false)} />}
       {s.runs.length > 0 && (
         <ul className="mt-3 space-y-1.5 border-t border-line pt-3">
           {runs.map((r) => (
@@ -467,7 +642,16 @@ function ScheduleDialog({ item, choices, onClose }: { item: ScheduleItem | null;
   const [scope, setScope] = useState<ScanConfig['scope']>(scan.scope ?? 'all');
   const [platforms, setPlatforms] = useState<Platform[]>(scan.platforms ?? []);
   const [templateId, setTemplateId] = useState(batch.templateId ?? choices.templates[0]?.id ?? '');
-  const [products, setProducts] = useState(productsText((batch.products ?? clone.products) as Product[] | undefined));
+  // A product picked from the library shows as it is there now.
+  const [products, setProducts] = useState(() =>
+    productsText(((batch.products ?? clone.products ?? []) as Product[]).map((p) => {
+      const l = p.productId ? choices.library.find((x) => x.id === p.productId) : undefined;
+      return l ? { productName: l.productName || p.productName, link: l.link } : p;
+    })),
+  );
+  const [match, setMatch] = useState<CloneConfig['match']>(clone.match ?? 'tags');
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [dryBody, setDryBody] = useState<unknown>(null);
   const [perRun, setPerRun] = useState(String(batch.perRun ?? clone.perRun ?? 1));
   const [tagIds, setTagIds] = useState<string[]>((batch.channelIds ?? clone.channelIds ?? []) as string[]);
   const [sourceIds, setSourceIds] = useState<string[]>(clone.sourceIds ?? []);
@@ -483,17 +667,26 @@ function ScheduleDialog({ item, choices, onClose }: { item: ScheduleItem | null;
   const ours = choices.channels.filter((c) => c.kind === 'own');
   const rivals = choices.channels.filter((c) => c.kind === 'competitor');
   const parsed = parseProducts(products);
+  // Lines whose link is in the library keep to it: its facts and tags are used, and a change there shows here.
+  const linked = parsed.map((p) => ({ ...p, lib: choices.library.find((l) => l.link === p.link) }));
+  const inLibrary = linked.filter((p) => p.lib);
+  const tagged = inLibrary.filter((p) => p.lib!.tags.length);
 
-  async function save() {
+  function build() {
     const timing = mode === 'every' ? { mode, everyHours: Number(every), tz } : { mode, times: times.split(/[,\s]+/).filter(Boolean), days, tz };
     const limits = { maxPerDay: maxDay.trim() || null, maxPerWeek: maxWeek.trim() || null, maxWaiting: maxWaiting.trim() || null };
+    const list = linked.map(({ lib, ...p }) => (lib ? { ...p, productId: lib.id } : p));
     const config =
       kind === 'scan'
         ? { scope, platforms, channelIds: [] }
         : kind === 'batch'
-          ? { templateId, products: parsed, perRun: Number(perRun), channelIds: tagIds, adKind: null, ...limits }
-          : { sourceIds, minScore: Number(minScore), withinDays: Number(withinDays), perRun: Number(perRun), products: parsed, channelIds: tagIds, adKind: null, scanFirst, pick, ...limits };
-    const body = { name: name.trim() || KIND_LABEL[kind], kind, timing, config };
+          ? { templateId, products: list, perRun: Number(perRun), channelIds: tagIds, adKind: null, ...limits }
+          : { sourceIds, minScore: Number(minScore), withinDays: Number(withinDays), perRun: Number(perRun), products: list, match, channelIds: tagIds, adKind: null, scanFirst, pick, ...limits };
+    return { name: name.trim() || KIND_LABEL[kind], kind, timing, config };
+  }
+
+  async function save() {
+    const body = build();
     setBusy(true);
     const r = item ? await send(`/api/schedules/${item.id}`, 'PATCH', body) : await send('/api/schedules', 'POST', body);
     setBusy(false);
@@ -504,12 +697,27 @@ function ScheduleDialog({ item, choices, onClose }: { item: ScheduleItem | null;
   }
 
   const productsField = (
-    <Field
-      label="Products, one a line, in turn"
-      hint={`Name | link to its page (Etsy, Shopify, any page): photos and facts are read from it. ${parsed.length ? `${parsed.length} product${parsed.length === 1 ? '' : 's'}.` : ''}`}
+    <Group
+      label={
+        <span className="flex items-center gap-2">
+          <span className="mr-auto">Products, one a line, in turn</span>
+          <Button size="sm" variant="ghost" onClick={() => setLibraryOpen(true)}>
+            + From the library
+          </Button>
+        </span>
+      }
+      hint={
+        <>
+          Name | link to its page (Etsy, Shopify, any page): photos and facts are read from it.{' '}
+          {parsed.length ? `${parsed.length} product${parsed.length === 1 ? '' : 's'}${inLibrary.length ? `, ${inLibrary.length} from the library${tagged.length ? ` (${tagged.length} with tags)` : ''}` : ''}. ` : ''}
+          <Link href="/products" className="underline" target="_blank">
+            Product library
+          </Link>
+        </>
+      }
     >
-      <Textarea rows={4} value={products} onChange={(e) => setProducts(e.target.value)} placeholder={'Dodgers Día de los Muertos jersey | https://shop.example.com/products/dodgers-dia\nPink Dodgers jersey | https://…'} className="font-mono text-[12.5px]" />
-    </Field>
+      <Textarea rows={4} value={products} onChange={(e) => setProducts(e.target.value)} aria-label="Products" placeholder={'Dodgers Día de los Muertos jersey | https://shop.example.com/products/dodgers-dia\nPink Dodgers jersey | https://…'} className="font-mono text-[12.5px]" />
+    </Group>
   );
 
   return (
@@ -520,6 +728,9 @@ function ScheduleDialog({ item, choices, onClose }: { item: ScheduleItem | null;
       title={item ? `Edit “${item.name}”` : 'New schedule'}
       footer={
         <>
+          <Button variant="ghost" className="mr-auto" onClick={() => setDryBody({ ...build(), id: item?.id })} disabled={(kind !== 'scan' && !parsed.length) || (kind === 'batch' && !templateId)}>
+            Dry run
+          </Button>
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
@@ -653,6 +864,20 @@ function ScheduleDialog({ item, choices, onClose }: { item: ScheduleItem | null;
               />
             </Group>
             {productsField}
+            <Group
+              label="Which product for each outlier"
+              hint={match === 'tags' ? 'A product whose tags (Product library) appear in the video’s title, like “Dodgers” or “Día de los Muertos”; else the next in turn.' : 'The next product in turn, whatever the video is about.'}
+            >
+              <Segmented
+                size="sm"
+                options={[
+                  { id: 'tags' as const, label: 'By its tags, then in turn' },
+                  { id: 'turn' as const, label: 'In turn' },
+                ]}
+                value={match}
+                onChange={setMatch}
+              />
+            </Group>
             <p className="text-caption text-ink-3">An outlier is cloned once: never again by this schedule, and not when a video of ours already clones it.</p>
           </>
         )}
@@ -681,6 +906,15 @@ function ScheduleDialog({ item, choices, onClose }: { item: ScheduleItem | null;
           <Notice tone="info">Each video stops at its frame review: only its frames are drawn by itself, and nothing is spent on clips before you approve them.</Notice>
         )}
       </div>
+      {libraryOpen && (
+        <LibraryPicker
+          library={choices.library}
+          have={parsed.map((p) => p.link)}
+          onClose={() => setLibraryOpen(false)}
+          onAdd={(list) => setProducts((t) => [t.trim(), productsText(list)].filter(Boolean).join('\n'))}
+        />
+      )}
+      {dryBody != null && <PreviewDialog title={name.trim() || KIND_LABEL[kind]} body={dryBody} onClose={() => setDryBody(null)} />}
     </Modal>
   );
 }

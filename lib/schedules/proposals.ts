@@ -3,7 +3,9 @@ import { db } from '../db';
 import { scheduleProposals, scheduleRuns, schedules } from '../db/schema';
 import { ScheduleError } from './errors';
 import { cloneOutliers } from './run';
-import { inTurn, type CloneConfig } from './types';
+import { type CloneConfig } from './types';
+import { resolveProducts, type ProductRef } from '../products/store';
+import { assignProducts } from '../products/match';
 
 /**
  * Outliers a clone schedule offered for a pick (/schedules): a person picks the
@@ -20,16 +22,23 @@ export async function openProposals(brandId: string) {
     .where(and(eq(scheduleProposals.brandId, brandId), eq(scheduleProposals.status, 'open')))
     .orderBy(desc(scheduleProposals.createdAt), desc(scheduleProposals.score))
     .limit(100);
-  // Each open outlier of a schedule suggests the next product after the one before it, oldest first.
-  const seen = new Map<string, number>();
-  const order = [...rows].sort((a, b) => a.p.createdAt.getTime() - b.p.createdAt.getTime() || (b.p.score ?? 0) - (a.p.score ?? 0));
-  const nth = new Map(order.map((r) => {
-    const k = seen.get(r.p.scheduleId) ?? 0;
-    seen.set(r.p.scheduleId, k + 1);
-    return [r.p.id, k];
-  }));
-  return rows.map(({ p, scheduleName, config, state }) => {
-    const products = ((config as unknown as CloneConfig).products ?? []).map((x) => ({ productName: x.productName, link: x.link }));
+  // Each schedule's open outliers, oldest first, take products as its runs would:
+  // a product whose tags are in the title, else the next in turn after the one before.
+  const bySchedule = new Map<string, typeof rows>();
+  for (const r of rows) bySchedule.set(r.p.scheduleId, [...(bySchedule.get(r.p.scheduleId) ?? []), r]);
+  const suggest = new Map<string, { index: number; tags: string[] }>();
+  const lists = new Map<string, ProductRef[]>();
+  for (const [scheduleId, group] of bySchedule) {
+    const c = group[0].config as unknown as CloneConfig;
+    const list = await resolveProducts(brandId, c.products ?? []);
+    lists.set(scheduleId, list);
+    const order = [...group].sort((a, b) => a.p.createdAt.getTime() - b.p.createdAt.getTime() || (b.p.score ?? 0) - (a.p.score ?? 0));
+    const { picks } = assignProducts(order.map((r) => r.p.title), list, Number(group[0].state.next ?? 0), c.match !== 'turn');
+    order.forEach((r, i) => suggest.set(r.p.id, picks[i]));
+  }
+  return rows.map(({ p, scheduleName }) => {
+    const products = (lists.get(p.scheduleId) ?? []).map((x) => ({ productName: x.productName, link: x.link, tags: x.tags ?? [] }));
+    const m = suggest.get(p.id) ?? { index: 0, tags: [] };
     return {
       id: p.id,
       scheduleId: p.scheduleId,
@@ -44,8 +53,10 @@ export async function openProposals(brandId: string) {
       publishedAt: p.publishedAt?.toISOString() ?? null,
       createdAt: p.createdAt.toISOString(),
       products,
-      /** The product next in turn: the one picked unless the person picks another. */
-      suggested: products.length ? (Number(state.next ?? 0) + (nth.get(p.id) ?? 0)) % products.length : 0,
+      /** The product suggested: by its tags found in the title, else the one next in turn. */
+      suggested: products.length ? m.index : 0,
+      /** The tags that picked it (none: in turn). */
+      matched: m.tags,
     };
   });
 }
@@ -66,6 +77,7 @@ async function load(brandId: string, id: string) {
 export async function cloneProposal(brandId: string, id: string, productIndex: unknown, userId: string | null): Promise<{ batchId: string }> {
   const { p, s } = await load(brandId, id);
   const c = s.config as unknown as CloneConfig;
+  const list = await resolveProducts(brandId, c.products);
   const i = Number(productIndex);
   if (!Number.isInteger(i) || i < 0 || i >= c.products.length) throw new ScheduleError(400, 'Pick one of the schedule’s products.');
   // Claimed first, so two clicks never make two clones.
@@ -76,7 +88,7 @@ export async function cloneProposal(brandId: string, id: string, productIndex: u
     .returning({ id: scheduleProposals.id });
   if (!claimed) throw new ScheduleError(409, 'It is being cloned already.');
   try {
-    const product = c.products[i];
+    const product = list[i];
     const batchId = await cloneOutliers(s, c, [{ url: p.url, handle: p.handle, score: p.score }], [product], userId ?? s.createdBy);
     await db.update(scheduleProposals).set({ batchId }).where(eq(scheduleProposals.id, id));
     await db.insert(scheduleRuns).values({
@@ -88,8 +100,8 @@ export async function cloneProposal(brandId: string, id: string, productIndex: u
       finishedAt: new Date(),
     });
     // The product used moves the turn on, when it was the one next in turn.
-    const next = inTurn(c.products, Number(s.state.next ?? 0), 1);
-    if (c.products.indexOf(next.picked[0]) === i) await db.update(schedules).set({ state: { ...s.state, next: next.next } }).where(eq(schedules.id, s.id));
+    const cur = ((Number(s.state.next ?? 0) % list.length) + list.length) % list.length;
+    if (cur === i) await db.update(schedules).set({ state: { ...s.state, next: (cur + 1) % list.length } }).where(eq(schedules.id, s.id));
     return { batchId };
   } catch (err) {
     await db.update(scheduleProposals).set({ status: 'open', decidedBy: null, decidedAt: null }).where(eq(scheduleProposals.id, id));

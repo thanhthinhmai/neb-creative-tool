@@ -5,8 +5,9 @@ import { deleteSchedule, ScheduleError, updateSchedule } from '@/lib/schedules/s
 
 /**
  * One schedule (owner).
- *   PATCH   { name?, enabled?, timing?, config? }: change it; a new time or turning it
- *           back on counts the next time from now
+ *   PATCH   { name?, enabled?, timing?, config?, pausedUntil? }: change it; a new time,
+ *           a pause ("YYYY-MM-DD", the day it comes back; null ends it) or turning it
+ *           back on counts the next time from now, or from the end of the pause
  *   DELETE  remove it with its runs (batches it started stay)
  */
 

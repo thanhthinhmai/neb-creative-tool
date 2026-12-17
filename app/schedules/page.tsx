@@ -17,7 +17,7 @@ export const dynamic = 'force-dynamic';
 export default async function SchedulesPage() {
   const user = await currentUser();
   let items: ScheduleItem[] = [];
-  let choices: ScheduleChoices = { templates: [], channels: [], tz: 'UTC' };
+  let choices: ScheduleChoices = { templates: [], channels: [], library: [], tz: 'UTC' };
   let builtInScan = true;
   let proposals: ProposalItem[] = [];
   let dbError: string | null = null;

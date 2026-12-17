@@ -1,7 +1,7 @@
 import { and, eq, isNotNull, lte } from 'drizzle-orm';
 import { db } from '../db';
 import { scheduleRuns, schedules } from '../db/schema';
-import { nextRun } from './when';
+import { firstRun, nextRun } from './when';
 import { runSchedule } from './run';
 
 /**
@@ -11,7 +11,7 @@ import { runSchedule } from './run';
  *
  * Late (the app was off at its time): a scan still runs once; a batch or a
  * clone more than LATE_MS late is skipped and the run says so, so nothing is
- * paid for at an hour no one chose. SCHEDULES=off turns the clock off.
+ * paid for at an hour no one chose. SCHEDULES=off turns the clock off. A paused schedule waits for the end of its pause.
  */
 
 const EVERY_MS = 60_000;
@@ -28,6 +28,11 @@ export async function tick(now = new Date()): Promise<void> {
     const due = await db.select().from(schedules).where(and(eq(schedules.enabled, true), isNotNull(schedules.nextRunAt), lte(schedules.nextRunAt, now)));
     for (const s of due) {
       const was = s.nextRunAt!;
+      if (s.pausedUntil && s.pausedUntil > now) {
+        // Paused (set by an older version, or by hand): its next time is after the pause.
+        await db.update(schedules).set({ nextRunAt: firstRun(s.timing, now, s.pausedUntil) }).where(and(eq(schedules.id, s.id), eq(schedules.nextRunAt, was)));
+        continue;
+      }
       const next = nextRun(s.timing, now, now);
       const [claimed] = await db
         .update(schedules)

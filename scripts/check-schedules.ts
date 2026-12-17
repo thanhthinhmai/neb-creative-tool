@@ -2,7 +2,9 @@
 import { cleanTiming, describeTiming, nextRun, zoned } from '../lib/schedules/when';
 import { cleanConfig, inTurn } from '../lib/schedules/types';
 import { allowance } from '../lib/schedules/limits';
-import { startOfDay } from '../lib/schedules/when';
+import { cleanPause, firstRun, startOfDay } from '../lib/schedules/when';
+import { assignProducts, matchProduct, tagHits } from '../lib/products/match';
+import { cleanTags } from '../lib/products/store';
 
 let ok = 0;
 let bad = 0;
@@ -93,6 +95,44 @@ t('limits: 0.5 refused', throws(() => cleanConfig('batch', { templateId: TPL, pr
 const cp = cleanConfig('clone_outliers', { products: [{ productName: 'A', link: 'https://x.com/a' }] });
 t('clone: asks to pick unless told', 'pick' in cp && cp.pick === true && cleanConfig('clone_outliers', { pick: false, products: [{ productName: 'A', link: 'https://x.com/a' }] }).hasOwnProperty('pick'));
 t('start of day in Vietnam', iso(startOfDay(new Date('2026-12-18T03:00:00Z'), VN)) === '2026-12-17T17:00:00.000Z');
+
+// pause until a day
+const now0 = new Date('2026-12-18T03:00:00Z'); // 10:00 in Vietnam
+const pu = cleanPause('2026-12-25', VN, now0)!;
+t('pause: a day is its midnight there', iso(pu) === '2026-12-24T17:00:00.000Z', iso(pu));
+t('pause: none', cleanPause(null, VN, now0) === null && cleanPause('', VN, now0) === null);
+t('pause: today or before refused', throws(() => cleanPause('2026-12-18', VN, now0), /after today/));
+t('pause: over a year refused', throws(() => cleanPause('2028-01-01', VN, now0), /a year/));
+t('pause: nonsense refused', throws(() => cleanPause('soon', VN, now0), /pick a day/));
+t('pause: set times start at the first time that day', iso(firstRun(daily, now0, pu)) === '2026-12-25T01:00:00.000Z', iso(firstRun(daily, now0, pu)));
+const midnight = cleanTiming({ mode: 'times', times: ['00:00'], tz: VN }, 'UTC');
+t('pause: a 00:00 time runs the day it comes back', iso(firstRun(midnight, now0, pu)) === iso(pu));
+const every6 = cleanTiming({ mode: 'every', everyHours: 6, tz: VN }, 'UTC');
+t('pause: every 6 hours starts as it comes back', iso(firstRun(every6, now0, pu)) === '2026-12-24T17:01:00.000Z');
+t('pause: a pause over runs as usual', iso(firstRun(daily, now0, new Date('2026-12-01T00:00:00Z'))) === iso(nextRun(daily, now0)));
+
+// tags: which product a competitor's video is cloned for
+t('tags: case and accents ignored', tagHits('POV: the DIA DE LOS MUERTOS jersey', ['Día de los Muertos']).length === 1);
+t('tags: whole words only', tagHits('dodgersfan haul', ['Dodgers']).length === 0 && tagHits('#dodgers haul', ['Dodgers']).length === 1);
+t('tags: đ folds to d', tagHits('áo đội tuyển', ['doi tuyen']).length === 1);
+t('tags: regex characters are plain', tagHits('49ers (gold) drop', ['(gold)']).length === 1 && tagHits('anything', ['.*']).length === 0);
+const lib = [
+  { productName: 'Dodgers home', tags: ['Dodgers'] },
+  { productName: 'Dodgers Día', tags: ['Dodgers', 'Día de los Muertos'] },
+  { productName: 'Lakers', tags: ['Lakers'] },
+  { productName: 'Plain', tags: [] },
+];
+t('tags: most tags found wins', matchProduct('Dodgers Dia de los Muertos drop', lib, 0).index === 1);
+t('tags: a tie goes to the one next in turn', matchProduct('Dodgers night', lib, 1).index === 1 && matchProduct('Dodgers night', lib, 2).index === 0);
+t('tags: none found = in turn', JSON.stringify(matchProduct('cute cat', lib, 3)) === JSON.stringify({ index: 3, tags: [] }));
+const as = assignProducts(['Lakers win', 'cat video', 'dog video'], lib, 0, true);
+t('tags: several — a match keeps the turn, others take it', as.picks.map((x) => x.index).join() === '2,0,1' && as.next === 2, as);
+const at = assignProducts(['Lakers win', 'cat video'], lib, 0, false);
+t('tags: off = in turn only', at.picks.map((x) => x.index).join() === '0,1' && at.next === 2, at);
+t('tags: cleaned, split by commas, no repeats', cleanTags(' Dodgers , dodgers,Día de los  Muertos,, ').join('|') === 'Dodgers|Día de los Muertos');
+t('tags: at most 20', throws(() => cleanTags(Array.from({ length: 21 }, (_, i) => 't' + i)), /20 tags/));
+const cm = cleanConfig('clone_outliers', { products: [{ productId: '11111111-1111-4111-8111-111111111111', productName: 'A', link: 'https://x.com/a' }, { productId: 'nope', productName: 'B', link: 'https://x.com/b' }] });
+t('clone: matches by tags unless told; a library product keeps its id', 'match' in cm && cm.match === 'tags' && cm.products[0].productId === '11111111-1111-4111-8111-111111111111' && !('productId' in cm.products[1]), cm);
 
 console.log(`\n${ok} ok, ${bad} failed`);
 process.exit(bad ? 1 : 0);

@@ -1397,6 +1397,8 @@ export const schedules = pgTable(
     state: jsonb('state').$type<Record<string, unknown>>().notNull().default({}),
     nextRunAt: timestamp('next_run_at', { withTimezone: true }),
     lastRunAt: timestamp('last_run_at', { withTimezone: true }),
+    /** Paused: it does not run by the clock before this (it stays on and comes back by itself). */
+    pausedUntil: timestamp('paused_until', { withTimezone: true }),
     createdBy: uuid('created_by'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -1469,4 +1471,28 @@ export const scheduleProposals = pgTable(
     decidedAt: timestamp('decided_at', { withTimezone: true }),
   },
   (t) => [uniqueIndex('schedule_proposals_schedule_url_uidx').on(t.scheduleId, t.url), index('schedule_proposals_brand_status_idx').on(t.brandId, t.status)],
+);
+
+/**
+ * The brand's products, kept once and picked in schedules and in Batch
+ * (/products): a name, its page (photos and facts are read from it), facts the
+ * writer should know, and tags (a team, a holiday…) a clone schedule matches
+ * against a competitor's video to pick the product it is cloned for.
+ */
+export const products = pgTable(
+  'products',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    brandId: uuid('brand_id')
+      .notNull()
+      .references(() => brands.id, { onDelete: 'cascade' }),
+    productName: text('product_name').notNull().default(''),
+    link: text('link').notNull(),
+    facts: text('facts').notNull().default(''),
+    tags: text('tags').array().notNull().default([]),
+    createdBy: uuid('created_by'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('products_brand_link_uidx').on(t.brandId, t.link), index('products_brand_idx').on(t.brandId)],
 );

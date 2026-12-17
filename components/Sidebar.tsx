@@ -48,6 +48,13 @@ const ICONS: Record<string, React.ReactNode> = {
       <path d="M7 3v18M3 7.5h4M3 12h18M3 16.5h4M17 3v18M17 7.5h4M17 16.5h4" />
     </>
   ),
+  // A tag: the product library.
+  tag: (
+    <>
+      <path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9-9-9Z" />
+      <circle cx="7.5" cy="7.5" r="1.5" />
+    </>
+  ),
   // A clock: jobs that run by themselves at set times.
   clock: (
     <>
@@ -145,6 +152,7 @@ const LIBRARY: Item[] = [
   { href: '/templates', label: 'Templates', icon: 'template' },
   { href: '/folders', label: 'Folders', icon: 'folder' },
   { href: '/channels', label: 'Channels', icon: 'channels' },
+  { href: '/products', label: 'Products', icon: 'tag' },
   { href: '/schedules', label: 'Schedules', icon: 'clock' },
 ];
 /** For everyone: the Guide (how to use the app, docs/guide) and the API reference (Swagger) for people and agents working with the API. */

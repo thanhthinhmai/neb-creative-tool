@@ -22,6 +22,7 @@ import {
   toast,
 } from '@/components/ui';
 import { ChannelMultiSelect, useOwnChannels } from '@/components/channels/ChannelPicker';
+import { LibraryPicker, type LibraryItem } from '@/components/products/LibraryPicker';
 
 interface Template {
   id: string;
@@ -86,6 +87,20 @@ export function BatchCreate() {
   }, []);
 
   const filled = useMemo(() => rows.filter((r) => r.productName.trim() || r.link.trim()), [rows]);
+  const [library, setLibrary] = useState<(LibraryItem & { facts: string })[] | null>(null);
+  function openLibrary() {
+    void fetch('/api/products', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => setLibrary(j?.products ?? []))
+      .catch(() => setLibrary([]));
+  }
+  function addFromLibrary(list: (LibraryItem & { facts: string })[]) {
+    setRows((l) => {
+      const kept = l.filter((r) => r.productName.trim() || r.link.trim() || r.photos.length);
+      const added = list.map((p) => ({ ...blank(), productName: p.productName, link: p.link, facts: p.facts }));
+      return [...kept, ...added].slice(0, 20);
+    });
+  }
 
   useEffect(() => {
     let alive = true;
@@ -202,9 +217,14 @@ export function BatchCreate() {
               title={`Products (${filled.length})`}
               description="A product page link (Etsy, Shopify, most shops — its title and photos are read), or a name with photos. Up to 20."
               actions={
-                <Button size="sm" onClick={() => setRows((l) => (l.length >= 20 ? l : [...l, blank()]))} disabled={rows.length >= 20}>
-                  + Add product
-                </Button>
+                <>
+                  <Button size="sm" variant="ghost" onClick={openLibrary} disabled={rows.length >= 20}>
+                    + From the library
+                  </Button>
+                  <Button size="sm" onClick={() => setRows((l) => (l.length >= 20 ? l : [...l, blank()]))} disabled={rows.length >= 20}>
+                    + Add product
+                  </Button>
+                </>
               }
             />
             <div className="space-y-3">
@@ -267,6 +287,7 @@ export function BatchCreate() {
               ))}
             </div>
           </Card>
+          {library && <LibraryPicker library={library} have={rows.map((r) => r.link.trim())} onAdd={addFromLibrary} onClose={() => setLibrary(null)} />}
         </div>
 
         <div className="space-y-4">

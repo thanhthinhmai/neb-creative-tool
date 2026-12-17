@@ -3,8 +3,9 @@ import { db } from '../db';
 import { scheduleRuns, schedules, socialTemplates, type ScheduleKind } from '../db/schema';
 import { listChannels } from '../channels/store';
 import { channelName } from '../channels/format';
+import { listProducts } from '../products/store';
 import { cleanConfig, SCHEDULE_KINDS } from './types';
-import { cleanTiming, describeTiming, nextRun } from './when';
+import { cleanPause, cleanTiming, describeTiming, firstRun, nextRun } from './when';
 import { isRunning } from './run';
 import { ScheduleError } from './errors';
 
@@ -45,6 +46,7 @@ export async function listSchedules(brandId: string) {
     config: s.config,
     nextRunAt: s.enabled ? (s.nextRunAt?.toISOString() ?? null) : null,
     lastRunAt: s.lastRunAt?.toISOString() ?? null,
+    pausedUntil: s.pausedUntil && s.pausedUntil > new Date() ? s.pausedUntil.toISOString() : null,
     running: isRunning(s.id),
     runs: runs
       .filter((r) => r.scheduleId === s.id)
@@ -54,13 +56,14 @@ export async function listSchedules(brandId: string) {
   }));
 }
 
-/** What a schedule can pick from: the brand's templates and channels. */
+/** What a schedule can pick from: the brand's templates, channels and product library. */
 export async function scheduleChoices(brandId: string) {
   const templates = await db.select({ id: socialTemplates.id, name: socialTemplates.name }).from(socialTemplates).where(eq(socialTemplates.brandId, brandId)).orderBy(socialTemplates.name);
   const chans = await listChannels(brandId);
   return {
     templates,
     channels: chans.map((c) => ({ id: c.id, platform: c.platform, kind: c.kind, label: channelName(c) })),
+    library: (await listProducts(brandId)).map((p) => ({ id: p.id, productName: p.productName, link: p.link, tags: p.tags })),
     tz: defaultTz(),
   };
 }
@@ -71,7 +74,9 @@ interface Input {
   enabled?: unknown;
   timing?: unknown;
   config?: unknown;
+  pausedUntil?: unknown;
 }
+
 
 function cleanName(x: unknown): string {
   const name = String(x ?? '').trim().slice(0, 120);
@@ -112,9 +117,27 @@ export async function updateSchedule(brandId: string, id: string, input: Input) 
   if (input.timing !== undefined) set.timing = timing;
   const enabled = input.enabled !== undefined ? input.enabled === true : s.enabled;
   set.enabled = enabled;
-  // A new time, or turned back on: the next time counts from now (a time missed while off is not made late).
-  if (input.timing !== undefined || (enabled && !s.enabled)) set.nextRunAt = nextRun(timing, new Date());
+  const now = new Date();
+  let paused = s.pausedUntil && s.pausedUntil > now ? s.pausedUntil : null;
+  if (input.pausedUntil !== undefined) {
+    paused = wrap(() => cleanPause(input.pausedUntil, timing.tz, now));
+    set.pausedUntil = paused;
+  }
+  // A new time, a pause or its end, or turned back on: the next time counts from now, or
+  // from the end of the pause (a time missed while off is not made late).
+  if (input.timing !== undefined || input.pausedUntil !== undefined || (enabled && !s.enabled)) set.nextRunAt = firstRun(timing, now, paused);
   await db.update(schedules).set(set).where(eq(schedules.id, id));
+}
+
+/** A copy to change: off, its name "(copy)", starting its turn and its outliers afresh. */
+export async function duplicateSchedule(brandId: string, id: string, createdBy: string | null): Promise<string> {
+  const s = await getSchedule(brandId, id);
+  if (!s) throw new ScheduleError(404, 'That schedule is gone — reload the page.');
+  const [row] = await db
+    .insert(schedules)
+    .values({ brandId, name: `${s.name} (copy)`.slice(0, 120), kind: s.kind, enabled: false, timing: s.timing, config: s.config, nextRunAt: nextRun(s.timing, new Date()), createdBy })
+    .returning({ id: schedules.id });
+  return row.id;
 }
 
 export async function deleteSchedule(brandId: string, id: string) {

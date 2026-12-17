@@ -4,8 +4,10 @@ import { channels, channelVideos, scheduleProposals, scheduleRuns, schedules, so
 import { listChannels, scanChannelNow } from '../channels/store';
 import { estimateBatch, startBatch, startImport } from '../social/batch';
 import { notifyEvent, type AccountEventKind } from '../notify';
-import { inTurn, type BatchConfig, type CloneConfig, type Product, type ScanConfig } from './types';
+import { inTurn, type BatchConfig, type CloneConfig, type ScanConfig } from './types';
 import { allowanceNow } from './limits';
+import { resolveProducts, type ProductRef } from '../products/store';
+import { assignProducts } from '../products/match';
 
 /**
  * Running one schedule (lib/schedules/engine.ts at its time, or Run now):
@@ -33,12 +35,17 @@ export const isRunning = (id: string) => busy.has(id);
 const day = (d = new Date()) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 const x10 = (n: number | null) => Math.round((n ?? 0) * 10) / 10;
 
-async function runScan(s: Schedule): Promise<Outcome> {
-  const c = s.config as unknown as ScanConfig;
-  const all = await listChannels(s.brandId);
-  const picked = c.channelIds.length
+/** The channels a scan schedule reads. */
+export async function scanTargets(brandId: string, c: ScanConfig) {
+  const all = await listChannels(brandId);
+  return c.channelIds.length
     ? all.filter((x) => c.channelIds.includes(x.id))
     : all.filter((x) => (c.scope === 'all' || x.kind === c.scope) && (!c.platforms.length || c.platforms.includes(x.platform)));
+}
+
+async function runScan(s: Schedule): Promise<Outcome> {
+  const c = s.config as unknown as ScanConfig;
+  const picked = await scanTargets(s.brandId, c);
   if (!picked.length) return { status: 'skipped', message: 'No channel matches this schedule.', notice: 'schedule-problem' };
   const failed: string[] = [];
   for (const ch of picked) {
@@ -57,13 +64,13 @@ async function runBatch(s: Schedule): Promise<Outcome> {
   const want = Math.min(c.perRun, c.products.length);
   const allow = await allowanceNow(s, want, c);
   if (!allow.n) return { status: 'skipped', message: `Held back: ${allow.why}`, notice: 'schedule-problem' };
-  const turn = inTurn(c.products, Number(s.state.next ?? 0), allow.n);
+  const turn = inTurn(await resolveProducts(s.brandId, c.products), Number(s.state.next ?? 0), allow.n);
   const est = await estimateBatch(t.id, turn.picked.length);
   const { batchId } = await startBatch({
     brandId: s.brandId,
     templateId: t.id,
     name: `${s.name} · ${day()}`.slice(0, 140),
-    items: turn.picked.map((p) => ({ productName: p.productName, link: p.link, photos: [], channelIds: c.channelIds })),
+    items: turn.picked.map((p) => ({ productName: p.productName, link: p.link, photos: [], facts: p.facts || null, channelIds: c.channelIds })),
     options: { adKind: c.adKind },
     estimateTotal: est.total,
     createdBy: s.createdBy,
@@ -123,7 +130,7 @@ export async function cloneOutliers(
   s: Schedule,
   c: CloneConfig,
   list: { url: string; handle: string; score: number | null }[],
-  products: Product[],
+  products: ProductRef[],
   createdBy: string | null,
 ): Promise<string> {
   const { batchId } = await startImport({
@@ -137,7 +144,7 @@ export async function cloneOutliers(
       adKind: c.adKind,
       name: `${products[i].productName || 'Clone'} · ${v.handle} ×${x10(v.score)}`.slice(0, 140),
       brief: '',
-      facts: '',
+      facts: products[i].facts ?? '',
       imageModel: null,
       videoModel: null,
       // Never approved on anyone's behalf: each run stops at its frame review.
@@ -191,8 +198,9 @@ async function runClone(s: Schedule): Promise<Outcome> {
   const allow = await allowanceNow(s, Math.min(c.perRun, found.length), c);
   if (!allow.n) return { status: 'skipped', message: `Held back: ${allow.why}`, notice: 'schedule-problem' };
   const fresh = found.slice(0, allow.n);
-  const turn = inTurn(c.products, Number(s.state.next ?? 0), fresh.length);
-  const batchId = await cloneOutliers(s, c, fresh, turn.picked, s.createdBy);
+  const list = await resolveProducts(s.brandId, c.products);
+  const turn = assignProducts(fresh.map((v) => v.title), list, Number(s.state.next ?? 0), c.match !== 'turn');
+  const batchId = await cloneOutliers(s, c, fresh, turn.picks.map((p) => list[p.index]), s.createdBy);
   const cloned = [...fresh.map((v) => v.url), ...(Array.isArray(s.state.cloned) ? s.state.cloned.map(String) : [])].slice(0, 500);
   return {
     status: 'ok',
