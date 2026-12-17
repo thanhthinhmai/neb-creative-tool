@@ -49,13 +49,18 @@ export function chipWhen(iso: string | Date): string {
   return `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
+/** A channel's name with its handle, so two channels with one name differ: "Shop VN (@shopvn)", or "@shopvn". */
+export function channelName(c: { handle: string; name: string | null | undefined }): string {
+  const name = (c.name ?? '').trim();
+  const same = name.replace(/^@/, '').toLowerCase() === c.handle.replace(/^@/, '').toLowerCase();
+  return name && !same ? `${name} (${c.handle})` : c.handle;
+}
+
 /**
  * A channel as pickers name it, handle always shown so two channels with one
  * name differ: "TikTok · Shop VN (@shopvn)", or "TikTok · @shopvn" with no name
  * (or a name that only repeats the handle).
  */
 export function channelPickLabel(c: { platform: Platform; handle: string; name: string | null | undefined }): string {
-  const name = (c.name ?? '').trim();
-  const same = name.replace(/^@/, '').toLowerCase() === c.handle.replace(/^@/, '').toLowerCase();
-  return `${PLATFORM_LABEL[c.platform] ?? c.platform} · ${name && !same ? `${name} (${c.handle})` : c.handle}`;
+  return `${PLATFORM_LABEL[c.platform] ?? c.platform} · ${channelName(c)}`;
 }

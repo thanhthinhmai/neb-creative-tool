@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Badge, Button } from '@/components/ui';
-import { compact } from '@/lib/channels/format';
+import { channelName, compact } from '@/lib/channels/format';
 import { PLATFORM_LABEL, type Platform } from '@/lib/channels/platform';
 import type { TargetStatus } from '@/lib/channels/rules';
 import { TargetsDialog } from './ChannelPicker';
@@ -89,7 +89,7 @@ export function RunChannels({ runId, name, ready }: { runId: string; name: strin
       {lines.map((l) => (
         <span key={l.key} className="inline-flex items-center gap-1.5">
           <Link href={`/channels/${l.channel.id}`} className="text-ink-2 hover:text-ink hover:underline">
-            {PLATFORM_LABEL[l.channel.platform]} · {l.channel.name || l.channel.handle}
+            {PLATFORM_LABEL[l.channel.platform]} · {channelName(l.channel)}
           </Link>
           {l.status === 'planned' && (
             <Badge tone="accent">

@@ -3553,7 +3553,7 @@
         },
         "products": {
           "type": "integer",
-          "description": "Number of products.",
+          "description": "Number of products. For a member in a batch someone else started: only the products whose video they may see (as GET /api/social/batches/{id} lists them); created and failed count those too.",
           "example": 5
         },
         "created": {
@@ -3565,6 +3565,10 @@
           "type": "integer",
           "description": "Products that failed.",
           "example": 1
+        },
+        "hiddenItems": {
+          "type": "integer",
+          "description": "Products left out of products/created/failed because this member may not see their video; 0 for the owner and for batches the member started."
         }
       }
     },

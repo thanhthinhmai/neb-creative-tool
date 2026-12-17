@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Badge, Button, Checkbox, Empty, Field, Input, Segmented, Select, Spinner, toast } from '@/components/ui';
 import type { Platform } from '@/lib/channels/platform';
-import { channelPickLabel, compact } from '@/lib/channels/format';
+import { channelName, channelPickLabel, compact } from '@/lib/channels/format';
 import { byDay, channelColour, dayKey, shiftAnchor, viewDays, viewRange, viewTitle, type CalendarView } from '@/lib/channels/calendar';
 import type { CalendarItem } from '@/lib/channels/targets';
 import type { TargetStatus } from '@/lib/channels/rules';
@@ -29,6 +29,9 @@ interface Data {
 
 const STATUS: Record<TargetStatus, string> = { planned: 'to post', published: 'posted', skipped: 'skipped' };
 const time = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+/** A tag still to post whose video failed or was cancelled: not something to post. */
+const broken = (i: CalendarItem) => i.status === 'planned' && (i.run?.status === 'failed' || i.run?.status === 'cancelled');
+const statusOf = (i: CalendarItem) => (broken(i) ? `video ${i.run?.status === 'cancelled' ? 'cancelled' : 'failed'}` : STATUS[i.status]);
 const nameOf = (i: CalendarItem) => i.run?.name ?? i.project?.name ?? 'Video';
 const chName = (c: CalChannel) => channelPickLabel(c);
 
@@ -219,7 +222,7 @@ export function PostingCalendar({ initialView = 'week' }: { initialView?: Calend
 
 function ItemChip({ item: i, channel, compactRow, active, onClick }: { item: CalendarItem; channel?: CalChannel; compactRow?: boolean; active: boolean; onClick: () => void }) {
   const colour = channel ? channelColour(channel.colour) : '#a3a3ab';
-  const label = `${i.plannedAt ? `${time(i.plannedAt)} · ` : ''}${nameOf(i)} — ${channel ? chName(channel) : 'channel'} · ${STATUS[i.status]}`;
+  const label = `${i.plannedAt ? `${time(i.plannedAt)} · ` : ''}${nameOf(i)} — ${channel ? chName(channel) : 'channel'} · ${statusOf(i)}`;
   return (
     <button
       type="button"
@@ -227,7 +230,7 @@ function ItemChip({ item: i, channel, compactRow, active, onClick }: { item: Cal
       title={label}
       aria-label={label}
       aria-pressed={active}
-      className={`w-full min-w-0 rounded-md border border-l-[3px] bg-surface px-1.5 py-1 text-left transition-colors hover:bg-subtle ${active ? 'border-accent ring-1 ring-accent' : 'border-line'} ${i.status === 'skipped' ? 'opacity-55' : ''}`}
+      className={`w-full min-w-0 rounded-md border border-l-[3px] bg-surface px-1.5 py-1 text-left transition-colors hover:bg-subtle ${active ? 'border-accent ring-1 ring-accent' : 'border-line'} ${i.status === 'skipped' ? 'opacity-55' : ''} ${broken(i) ? 'border-dashed' : ''}`}
       style={{ borderLeftColor: colour }}
       suppressHydrationWarning
     >
@@ -237,7 +240,7 @@ function ItemChip({ item: i, channel, compactRow, active, onClick }: { item: Cal
       </span>
       {!compactRow && (
         <span className="block truncate text-caption text-ink-3">
-          {channel ? channel.name || channel.handle : ''} · {STATUS[i.status]}
+          {channel ? channelName(channel) : ''} · <span className={broken(i) ? 'text-danger' : undefined}>{statusOf(i)}</span>
           {i.status === 'published' && i.post?.views != null ? ` · ${compact(i.post.views)} views` : ''}
         </span>
       )}
@@ -302,11 +305,12 @@ function SidePanel({ item: i, channel, onChanged, onClose }: { item: CalendarIte
             </p>
           )}
           <div className="mt-1 flex flex-wrap gap-1">
-            {i.status === 'planned' && <Badge tone="accent">To post</Badge>}
+            {i.status === 'planned' && !broken(i) && <Badge tone="accent">To post</Badge>}
+            {broken(i) && <Badge tone="danger">{i.run?.status === 'cancelled' ? 'Video cancelled' : 'Video failed'}: make it again or Skip</Badge>}
             {i.status === 'published' && <Badge tone="success">Posted{i.post?.views != null ? ` · ${compact(i.post.views)} views` : ''}</Badge>}
             {i.status === 'skipped' && <Badge>Skipped</Badge>}
             {!i.run && <Badge>Not made yet</Badge>}
-            {i.run && i.run.status !== 'ready' && <Badge tone="warn">Not ready yet</Badge>}
+            {i.run && i.run.status !== 'ready' && !broken(i) && <Badge tone="warn">Not ready yet</Badge>}
           </div>
         </div>
         <Button size="sm" variant="ghost" onClick={onClose} aria-label="Close">

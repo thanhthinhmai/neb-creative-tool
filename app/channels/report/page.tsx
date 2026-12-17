@@ -3,7 +3,7 @@ import { currentBrand } from '@/lib/db/brand';
 import { describeDbError } from '@/lib/db';
 import { currentUser } from '@/lib/auth/server';
 import { viewerOf } from '@/lib/channels/access';
-import { compact, shortDate } from '@/lib/channels/format';
+import { channelName, compact, shortDate } from '@/lib/channels/format';
 import { PLATFORM_LABEL } from '@/lib/channels/platform';
 import { readRange, REPORT_RANGES, type GroupRow } from '@/lib/channels/report';
 import { channelReport, type ChannelReport, type Report } from '@/lib/channels/reportData';
@@ -87,7 +87,7 @@ export default async function ChannelReportPage({ searchParams }: { searchParams
                         </Td>
                         <Td>
                           <Link href={`/channels/${p.channel.id}`} className="text-ink-2 hover:underline">
-                            {PLATFORM_LABEL[p.channel.platform]} · {p.channel.name || p.channel.handle}
+                            {PLATFORM_LABEL[p.channel.platform]} · {channelName(p.channel)}
                           </Link>
                         </Td>
                         <Td>
@@ -151,7 +151,7 @@ function ChannelCard({ c }: { c: ChannelReport }) {
       <div className="mb-2 flex items-center gap-2">
         <span className="size-2.5 rounded-full" style={{ background: channelColour(c.colour) }} aria-hidden />
         <Link href={`/channels/${c.id}`} className="min-w-0 truncate text-[15px] font-medium text-ink hover:underline">
-          {PLATFORM_LABEL[c.platform]} · {c.name || c.handle}
+          {PLATFORM_LABEL[c.platform]} · {channelName(c)}
         </Link>
       </div>
       <div className="mb-3 grid grid-cols-3 gap-2">
@@ -159,7 +159,7 @@ function ChannelCard({ c }: { c: ChannelReport }) {
         <Stat label="Posts" value={String(c.posts)} />
         <Stat label="Median / post" value={compact(c.medianViews)} />
       </div>
-      <svg viewBox={`0 0 ${W} ${H}`} className="h-24 w-full" role="img" aria-label={`Views gained by week on ${c.name || c.handle}: ${c.weeks.map((w) => `${weekLabel(w.week)} ${w.views}`).join(', ')}`}>
+      <svg viewBox={`0 0 ${W} ${H}`} className="h-24 w-full" role="img" aria-label={`Views gained by week on ${channelName(c)}: ${c.weeks.map((w) => `${weekLabel(w.week)} ${w.views}`).join(', ')}`}>
         <line x1="0" x2={W} y1={H - pad.bottom} y2={H - pad.bottom} stroke="var(--color-line-strong)" strokeWidth="1" />
         {c.weeks.map((w, i) => {
           const x = i * slot + (slot - bar) / 2;

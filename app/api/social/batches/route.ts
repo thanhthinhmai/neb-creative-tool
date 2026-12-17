@@ -4,7 +4,8 @@ import { currentBrand } from '@/lib/db/brand';
 import { db } from '@/lib/db';
 import { videoBatches } from '@/lib/db/schema';
 import { notFound, requestViewer, templateInBrand } from '@/lib/api/guard';
-import { visibleBatchSql } from '@/lib/channels/access';
+import { visibleBatchSql, visibleProjectIds } from '@/lib/channels/access';
+import { seesAll } from '@/lib/channels/rules';
 import { currentUser } from '@/lib/auth/server';
 import { saveProductPhoto } from '@/lib/social/project';
 import { estimateBatch, MAX_BATCH, startBatch } from '@/lib/social/batch';
@@ -43,14 +44,21 @@ export async function GET(req: Request) {
       return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 404 });
     }
   }
+  const viewer = await requestViewer();
   const list = await db
-    .select({ id: videoBatches.id, name: videoBatches.name, status: videoBatches.status, items: videoBatches.items, createdAt: videoBatches.createdAt })
+    .select({ id: videoBatches.id, name: videoBatches.name, status: videoBatches.status, items: videoBatches.items, createdAt: videoBatches.createdAt, createdBy: videoBatches.createdBy })
     .from(videoBatches)
-    .where(and(eq(videoBatches.brandId, brand.id), visibleBatchSql(await requestViewer(), 'video_batches')))
+    .where(and(eq(videoBatches.brandId, brand.id), visibleBatchSql(viewer, 'video_batches')))
     .orderBy(desc(videoBatches.createdAt))
     .limit(50);
+  // A member counts only the products they may see in a batch someone else started (as the batch page shows them).
+  const partial = new Set(list.filter((b) => !seesAll(viewer) && b.createdBy !== viewer?.id).map((b) => b.id));
+  const seen = new Set(partial.size ? await visibleProjectIds(viewer, list.filter((b) => partial.has(b.id)).flatMap((b) => b.items.map((i) => i.projectId).filter((x): x is string => Boolean(x)))) : []);
   return NextResponse.json({
-    batches: list.map((b) => ({ ...b, items: undefined, products: b.items.length, created: b.items.filter((i) => i.status === 'created').length, failed: b.items.filter((i) => i.status === 'failed').length })),
+    batches: list.map(({ createdBy: _by, ...b }) => {
+      const items = partial.has(b.id) ? b.items.filter((i) => i.projectId && seen.has(i.projectId)) : b.items;
+      return { ...b, items: undefined, products: items.length, created: items.filter((i) => i.status === 'created').length, failed: items.filter((i) => i.status === 'failed').length, hiddenItems: b.items.length - items.length };
+    }),
   });
 }
 

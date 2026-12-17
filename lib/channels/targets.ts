@@ -2,6 +2,7 @@ import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { db } from '../db';
 import { channels, channelVideos, runs, socialProjects, videoTargets } from '../db/schema';
 import type { Platform } from './platform';
+import { channelName } from './format';
 import { ChannelError } from './errors';
 import { duplicateText, duplicateWarnings, nextStatus, seesAll, sortChips, TARGET_REFUSED, type DupChannel, type TargetChip, type TargetStatus, type Viewer } from './rules';
 import { managedOf } from './access';
@@ -338,7 +339,7 @@ export async function chipsForRuns(brandId: string, runIds: string[]): Promise<M
       id: t.id,
       channelId: t.channelId,
       platform: t.platform as Platform,
-      channel: t.name || t.handle,
+      channel: channelName(t),
       status: t.status,
       plannedAt: t.plannedAt?.toISOString() ?? null,
       url: t.url ?? null,
@@ -350,7 +351,7 @@ export async function chipsForRuns(brandId: string, runIds: string[]): Promise<M
     if (!p.runId) continue;
     const list = out.get(p.runId) ?? [];
     if (list.some((x) => x.channelId === p.channelId)) continue;
-    list.push({ id: null, channelId: p.channelId, platform: p.platform as Platform, channel: p.name || p.handle, status: 'published', plannedAt: null, url: p.url, views: p.views });
+    list.push({ id: null, channelId: p.channelId, platform: p.platform as Platform, channel: channelName(p), status: 'published', plannedAt: null, url: p.url, views: p.views });
     out.set(p.runId, list);
   }
   for (const [k, list] of out) out.set(k, sortChips(list));
@@ -404,7 +405,7 @@ export async function toPost(channelId: string): Promise<ToPostItem[]> {
   const siblings =
     me && ofVideos.length
       ? await db
-          .select({ runId: videoTargets.runId, projectId: videoTargets.projectId, status: videoTargets.status, handle: channels.handle })
+          .select({ runId: videoTargets.runId, projectId: videoTargets.projectId, status: videoTargets.status, handle: channels.handle, name: channels.name })
           .from(videoTargets)
           .innerJoin(channels, eq(channels.id, videoTargets.channelId))
           .where(and(ne(videoTargets.channelId, channelId), eq(channels.platform, me.platform), ne(videoTargets.status, 'skipped'), or(...ofVideos)))
@@ -412,7 +413,7 @@ export async function toPost(channelId: string): Promise<ToPostItem[]> {
   const alsoOf = (t: TargetRow) =>
     siblings
       .filter((x) => (t.runId ? x.runId === t.runId : x.projectId === t.projectId))
-      .map((x) => ({ label: x.handle, status: (x.status === 'published' ? 'published' : 'planned') as 'planned' | 'published' }));
+      .map((x) => ({ label: channelName(x), status: (x.status === 'published' ? 'published' : 'planned') as 'planned' | 'published' }));
   return rows.map(({ t, runName, runStatus, projectName, projectStatus, frame }) => ({
     id: t.id,
     status: t.status === 'skipped' ? 'skipped' : 'planned',

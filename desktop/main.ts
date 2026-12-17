@@ -68,6 +68,9 @@ app.setPath('userData', process.env.CT_USER_DATA?.trim() || path.join(app.getPat
 // would ask for the Keychain password after each update. The window only holds
 // the app's sign-in cookie; the secrets go through lib/accounts/keychain.ts.
 if (process.platform === 'darwin') app.commandLine.appendSwitch('use-mock-keychain');
+// English pages with day-first dates and 24-hour times: date and time inputs follow the window's
+// locale, and an en-US one shows mm/dd/yyyy with AM/PM. CT_LANG picks another.
+app.commandLine.appendSwitch('lang', process.env.CT_LANG?.trim() || 'en-GB');
 
 /** The app's code and tools: the project folder here, resources/app once packaged. */
 const resources = app.isPackaged ? path.join(process.resourcesPath, 'app') : path.resolve(__dirname, '..', '..');
