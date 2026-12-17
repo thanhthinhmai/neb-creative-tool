@@ -11,6 +11,7 @@ import { toPost, type ToPostItem } from '@/lib/channels/targets';
 import { suggestionsOf, type SuggestionItem } from '@/lib/channels/suggest';
 import type { ChannelKind, Platform } from '@/lib/channels/platform';
 import { ChannelDetail } from '@/components/channels/ChannelDetail';
+import { readMode } from '@/lib/channels/meta/connect';
 import { Notice, PageHeader, PageShell } from '@/components/ui';
 
 export const dynamic = 'force-dynamic';
@@ -93,6 +94,7 @@ export default async function ChannelPage({ params, searchParams }: { params: Pr
           lastScanAt: c.lastScanAt?.toISOString() ?? null,
           lastScanError: c.lastScanError,
           canChange: mayChange(user, c.createdBy),
+          reads: readMode(c),
           managers: data.managers,
         }}
         users={data.users}

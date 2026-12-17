@@ -67,7 +67,7 @@ App Secret được mã hoá trên máy này, không bao giờ hiện lại (ch�
 2. Người đang quản lý các Trang Facebook (đã được thêm làm Tester) mở **Settings › Meta app**, bấm **Connect with Facebook**, đăng nhập và tích chọn các Trang của mình (kèm Instagram liên kết).
 3. Xong, app quay về Settings, báo **Connected** và đọc ngay các kênh được kết nối. Từ đó việc quét hằng ngày tự cập nhật số liệu.
 
-Bảng **Our Instagram and Facebook channels** cho biết kênh nào đang đọc qua kết nối nào. Kênh hiện *not covered by a connection* nghĩa là tên kênh trong app không khớp tên Trang/Instagram đã kết nối, hoặc chưa tích chọn Trang đó khi đăng nhập: bấm **Connect with Facebook** lần nữa. Nếu Meta thu hồi quyền, kết nối hiện **Connect again**.
+Trên thẻ kênh ở [Channels](/channels), kênh đã kết nối có nút **Scan now** và dòng **Scanned … · through Meta**; kênh Instagram đối thủ là tài khoản doanh nghiệp/nhà sáng tạo ghi **through Meta, no views**. Bảng **Our Instagram and Facebook channels** cho biết kênh nào đang đọc qua kết nối nào. Kênh hiện *not covered by a connection* nghĩa là tên kênh trong app không khớp tên Trang/Instagram đã kết nối, hoặc chưa tích chọn Trang đó khi đăng nhập: bấm **Connect with Facebook** lần nữa. Nếu Meta thu hồi quyền, kết nối hiện **Connect again**.
 
 ## Quét hằng ngày
 

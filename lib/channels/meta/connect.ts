@@ -200,6 +200,21 @@ export function anyInstagram(): { page: MetaPage; ig: NonNullable<MetaPage['ig']
   return null;
 }
 
+/**
+ * How the app reads a channel's videos: by itself with yt-dlp (TikTok, YouTube),
+ * through a Meta connection (one of our Pages or Instagram accounts), through
+ * Meta's Business Discovery (another Instagram business account: likes and
+ * comments, no views), or by hand (videos added by link).
+ */
+export type ReadMode = 'scan' | 'meta' | 'meta-likes' | 'hand';
+
+export function readMode(c: { platform: string; handle: string }): ReadMode {
+  if (c.platform === 'tiktok' || c.platform === 'youtube') return 'scan';
+  if (sourceFor(c)) return 'meta';
+  if (c.platform === 'instagram' && anyInstagram()) return 'meta-likes';
+  return 'hand';
+}
+
 /** For the page: who is connected, their Pages and Instagram accounts; never a token. */
 export function publicConnections() {
   return readConnections().map((c) => ({

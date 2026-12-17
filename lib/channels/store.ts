@@ -3,6 +3,7 @@ import { db } from '../db';
 import { channels, channelVideos, channelVideoStats, runs } from '../db/schema';
 import { cleanVideoUrl, PLATFORM_LABEL, videoIdFromUrl, type ChannelKind, type Platform } from './platform';
 import { listChannel, readVideo, type ScannedVideo } from './scan';
+import { readMode, type ReadMode } from './meta/connect';
 import { planStat, rescore, type Numbers } from './score';
 import { ChannelError } from './errors';
 import { syncTargetsForPost } from './targets';
@@ -41,6 +42,8 @@ export interface ChannelSummary {
   videoCount: number;
   totalViews: number;
   outliers: number;
+  /** How its videos are read (lib/channels/meta/connect.ts readMode). */
+  reads: ReadMode;
 }
 
 /** The brand's channels (of one kind, or all), each with its video count, total views and outliers. */
@@ -72,6 +75,7 @@ export async function listChannels(brandId: string, kind?: ChannelKind): Promise
     videoCount: Number(r.video_count ?? 0),
     totalViews: Number(r.total_views ?? 0),
     outliers: Number(r.outliers ?? 0),
+    reads: readMode({ platform: String(r.platform), handle: String(r.handle) }),
   }));
 }
 

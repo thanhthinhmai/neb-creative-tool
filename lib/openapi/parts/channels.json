@@ -1908,7 +1908,8 @@
         "outliers",
         "canChange",
         "managers",
-        "managed"
+        "managed",
+        "reads"
       ],
       "properties": {
         "id": {
@@ -2005,6 +2006,16 @@
         "managed": {
           "type": "boolean",
           "description": "The signed-in user manages it."
+        },
+        "reads": {
+          "type": "string",
+          "enum": [
+            "scan",
+            "meta",
+            "meta-likes",
+            "hand"
+          ],
+          "description": "How its videos are read: scan = by the app itself (TikTok, YouTube); meta = through a Meta connection (one of our Pages or Instagram accounts, Settings › Meta app), views included; meta-likes = another Instagram business or creator account through Business Discovery, likes and comments but no views; hand = videos added by link, numbers typed in."
         }
       }
     },

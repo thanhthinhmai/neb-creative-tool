@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Badge, Button, Empty, Field, IconButton, Input, Menu, Modal, Notice, PageHeader, Segmented, Select, Table, Td, Th, confirmDialog, toast } from '@/components/ui';
 import { AutoRefresh } from '@/components/videos/AutoRefresh';
-import { LISTABLE, PLATFORM_LABEL, type ChannelKind, type Platform } from '@/lib/channels/platform';
+import { PLATFORM_LABEL, type ChannelKind, type Platform } from '@/lib/channels/platform';
 import { ago, compact, shortDate } from '@/lib/channels/format';
 import type { ChannelVideoItem, VideoSort } from '@/lib/channels/store';
 import type { ToPostItem } from '@/lib/channels/targets';
@@ -26,6 +26,8 @@ export interface ChannelInfo {
   lastScanAt: string | null;
   lastScanError: string | null;
   canChange: boolean;
+  /** How its videos are read: scan (TikTok, YouTube), meta, meta-likes, or hand. */
+  reads: 'scan' | 'meta' | 'meta-likes' | 'hand';
   /** Who manages it (ours only). */
   managers: Manager[];
 }
@@ -65,7 +67,7 @@ export function ChannelDetail({
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState(false);
   const [managing, setManaging] = useState(false);
-  const listable = LISTABLE[c.platform];
+  const listable = c.reads !== 'hand';
   const own = c.kind === 'own';
   const outliers = videos.filter((v) => v.outlier).length;
   const toConfirm = videos.filter((v) => !v.run && suggestions[v.id]?.length).length;
@@ -120,7 +122,16 @@ export function ChannelDetail({
       {!listable ? (
         <Notice tone="info" className="mb-4" title={`${PLATFORM_LABEL[c.platform]} is read by hand`}>
           {PLATFORM_LABEL[c.platform]} lists a profile&apos;s videos only to a signed-in account, and the app never signs in. Add each video with <b>Add video by link</b>; the
-          app tries to read its numbers, and you can type them in with ⋯ › Edit numbers.
+          app tries to read its numbers, and you can type them in with ⋯ › Edit numbers.{' '}
+          {own ? (
+            <>
+              One of our own: connect it in <Link href="/settings?tab=meta" className="underline">Settings › Meta app</Link> and it is read by itself, views included.
+            </>
+          ) : null}
+        </Notice>
+      ) : c.reads === 'meta-likes' && !c.lastScanError ? (
+        <Notice tone="info" className="mb-4" title="Read through Meta: likes and comments">
+          Instagram gives another business or creator account&apos;s videos with their likes and comments, not their views. Type a view count in with ⋯ › Edit numbers when you need it.
         </Notice>
       ) : (
         c.lastScanError && (

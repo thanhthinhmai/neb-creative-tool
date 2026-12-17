@@ -150,16 +150,23 @@ function Channel({ c, users }: { c: ChannelCard; users: Manager[] | null }) {
     <span className="inline-flex items-center gap-1.5 text-ink-3">
       <Spinner size={12} /> Scanning…
     </span>
-  ) : !c.lastScanAt && LISTABLE[c.platform] ? (
+  ) : !c.lastScanAt && c.reads !== 'hand' ? (
     <Badge tone="accent" pulse>
       Reading its videos…
     </Badge>
   ) : c.lastScanError || !c.lastScanAt ? (
-    <span className={`line-clamp-3 ${LISTABLE[c.platform] && c.lastScanAt ? 'text-warn' : 'text-ink-3'}`} title={c.lastScanError ?? undefined}>
-      {LISTABLE[c.platform] && c.lastScanAt ? `Last scan failed (${ago(c.lastScanAt)}): ${c.lastScanError}` : 'Not read automatically: add videos by link and update their numbers by hand.'}
+    <span className={`line-clamp-3 ${c.reads !== 'hand' && c.lastScanAt ? 'text-warn' : 'text-ink-3'}`} title={c.lastScanError ?? undefined}>
+      {c.reads !== 'hand' && c.lastScanAt
+        ? `Last scan failed (${ago(c.lastScanAt)}): ${c.lastScanError}`
+        : c.kind === 'own'
+          ? 'Not read automatically: connect it in Settings › Meta app, or add videos by link.'
+          : 'Not read automatically: add videos by link and update their numbers by hand.'}
     </span>
   ) : (
-    <span className="text-ink-3">Scanned {ago(c.lastScanAt)}</span>
+    <span className="text-ink-3">
+      Scanned {ago(c.lastScanAt)}
+      {c.reads === 'meta' ? ' · through Meta' : c.reads === 'meta-likes' ? ' · through Meta, no views' : ''}
+    </span>
   );
   return (
     <article className="flex min-w-0 flex-col gap-3 rounded-card border border-line bg-surface p-4 transition-shadow hover:shadow-pop">
@@ -197,7 +204,7 @@ function Channel({ c, users }: { c: ChannelCard; users: Manager[] | null }) {
         <Button size="sm" variant="secondary" href={href} className="min-w-0 flex-1">
           Open
         </Button>
-        {LISTABLE[c.platform] && (
+        {c.reads !== 'hand' && (
           <Button size="sm" variant="secondary" disabled={scanning} onClick={() => void scan()}>
             {scanning ? 'Scanning…' : 'Scan now'}
           </Button>
