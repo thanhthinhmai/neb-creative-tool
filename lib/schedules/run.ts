@@ -1,6 +1,7 @@
 import { and, desc, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm';
 import { db } from '../db';
-import { channels, channelVideos, scheduleProposals, scheduleRuns, schedules, socialProjects, socialTemplates } from '../db/schema';
+import { channels, channelVideos, scheduleProposals, scheduleRuns, schedules, socialProjects, socialTemplates, trendTerms, trendVideos } from '../db/schema';
+import { scanAllTerms } from '../trends/store';
 import { listChannels, scanChannelNow } from '../channels/store';
 import { estimateBatch, startBatch, startImport } from '../social/batch';
 import { notifyEvent, type AccountEventKind } from '../notify';
@@ -46,7 +47,13 @@ export async function scanTargets(brandId: string, c: ScanConfig) {
 async function runScan(s: Schedule): Promise<Outcome> {
   const c = s.config as unknown as ScanConfig;
   const picked = await scanTargets(s.brandId, c);
-  if (!picked.length) return { status: 'skipped', message: 'No channel matches this schedule.', notice: 'schedule-problem' };
+  // Keywords (Trends) searched too when ticked.
+  const kw = c.terms ? await scanAllTerms(s.brandId) : null;
+  const kwLine = kw ? `Searched ${kw.scanned} keyword${kw.scanned === 1 ? '' : 's'}${kw.failed.length ? `, ${kw.failed.length} failed` : ''}.` : null;
+  if (!picked.length) {
+    if (kw?.scanned) return { status: kw.failed.length < kw.scanned ? 'ok' : 'failed', message: [kwLine!, ...kw.failed.slice(0, 5)].join('\n').slice(0, 2000), notice: kw.failed.length ? 'schedule-problem' : 'schedule-done' };
+    return { status: 'skipped', message: 'No channel matches this schedule.', notice: 'schedule-problem' };
+  }
   const failed: string[] = [];
   for (const ch of picked) {
     const r = await scanChannelNow(ch.id);
@@ -54,7 +61,8 @@ async function runScan(s: Schedule): Promise<Outcome> {
   }
   const ok = picked.length - failed.length;
   const head = `Scanned ${picked.length} channel${picked.length === 1 ? '' : 's'}: ${ok} read${failed.length ? `, ${failed.length} failed` : ''}.`;
-  return { status: ok ? 'ok' : 'failed', message: [head, ...failed.slice(0, 5)].join('\n').slice(0, 2000), notice: ok ? 'schedule-done' : 'schedule-problem' };
+  const lines = [head, ...failed.slice(0, 5), ...(kwLine ? [kwLine, ...kw!.failed.slice(0, 5)] : [])];
+  return { status: ok ? 'ok' : 'failed', message: lines.join('\n').slice(0, 2000), notice: ok && !kw?.failed.length ? 'schedule-done' : 'schedule-problem' };
 }
 
 async function runBatch(s: Schedule): Promise<Outcome> {
@@ -85,12 +93,18 @@ async function runBatch(s: Schedule): Promise<Outcome> {
   };
 }
 
-/** Competitors' outliers worth cloning now: best score first, none cloned or offered before. */
+/**
+ * Outliers worth cloning now: competitors' (×their channel's median) and the
+ * Trends keywords' results (×their search's median), best score first, none
+ * cloned or offered before.
+ */
 export async function pickOutliers(s: Schedule, c: CloneConfig, now = new Date()) {
   const since = new Date(now.getTime() - c.withinDays * 86_400_000);
-  const rows = await db
+  const fromChannels = c.fromChannels !== false;
+  const rows = !fromChannels ? [] : await db
     .select({
       id: channelVideos.id,
+      channelVideoId: sql<string | null>`${channelVideos.id}`,
       url: channelVideos.url,
       title: channelVideos.title,
       score: channelVideos.score,
@@ -114,6 +128,36 @@ export async function pickOutliers(s: Schedule, c: CloneConfig, now = new Date()
     )
     .orderBy(desc(channelVideos.score))
     .limit(200);
+  if (c.fromTerms) {
+    const found = await db
+      .select({
+        id: trendVideos.id,
+        url: trendVideos.url,
+        title: trendVideos.title,
+        score: trendVideos.score,
+        views: trendVideos.views,
+        thumbnailUrl: trendVideos.thumbnailUrl,
+        publishedAt: trendVideos.publishedAt,
+        handle: trendVideos.handle,
+        platform: trendVideos.platform,
+      })
+      .from(trendVideos)
+      .innerJoin(trendTerms, eq(trendTerms.id, trendVideos.termId))
+      .where(
+        and(
+          eq(trendVideos.brandId, s.brandId),
+          c.termIds?.length ? inArray(trendVideos.termId, c.termIds) : sql`true`,
+          isNotNull(trendVideos.score),
+          gte(trendVideos.score, c.minScore),
+          gte(sql`coalesce(${trendVideos.publishedAt}, ${trendVideos.firstSeenAt})`, since),
+        ),
+      )
+      .orderBy(desc(trendVideos.score))
+      .limit(200);
+    const have = new Set(rows.map((r) => r.url));
+    for (const f of found) if (!have.has(f.url)) rows.push({ ...f, channelVideoId: null });
+    rows.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+  }
   const done = new Set((Array.isArray(s.state.cloned) ? s.state.cloned : []).map(String));
   const urls = rows.map((r) => r.url);
   if (urls.length) {
@@ -160,8 +204,11 @@ export async function cloneOutliers(
 async function runClone(s: Schedule): Promise<Outcome> {
   const c = s.config as unknown as CloneConfig;
   if (c.scanFirst) {
-    const all = await listChannels(s.brandId, 'competitor');
-    for (const ch of all.filter((x) => !c.sourceIds.length || c.sourceIds.includes(x.id))) await scanChannelNow(ch.id);
+    if (c.fromChannels !== false) {
+      const all = await listChannels(s.brandId, 'competitor');
+      for (const ch of all.filter((x) => !c.sourceIds.length || c.sourceIds.includes(x.id))) await scanChannelNow(ch.id);
+    }
+    if (c.fromTerms) await scanAllTerms(s.brandId, c.termIds);
   }
   const found = await pickOutliers(s, c);
   const nothing = `No new outlier of ×${c.minScore} or more posted in the last ${c.withinDays} day${c.withinDays === 1 ? '' : 's'}.`;
@@ -176,7 +223,7 @@ async function runClone(s: Schedule): Promise<Outcome> {
         offer.map((v) => ({
           scheduleId: s.id,
           brandId: s.brandId,
-          channelVideoId: v.id,
+          channelVideoId: v.channelVideoId,
           url: v.url,
           title: v.title,
           handle: v.handle,

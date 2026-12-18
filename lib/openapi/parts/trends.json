@@ -1,0 +1,900 @@
+{
+  "tags": [
+    {
+      "name": "Trends",
+      "description": "Videos rising in the niche (/channels?tab=trends, lib/trends): competitors' outliers, and the words and #hashtags the brand follows, searched on TikTok, Instagram and YouTube through ScrapeCreators (one credit per keyword per platform per search; once a day each, or when a scan schedule with `terms` on runs). A search result is scored against the median of its search on that platform (views; likes on Instagram). Sounds: the ones those results use most, worked out from them (no extra credit)."
+    }
+  ],
+  "paths": {
+    "/api/trends": {
+      "get": {
+        "summary": "Videos rising in the niche",
+        "description": "Anyone signed in. Competitors' outliers (×their channel's median) and the videos the keywords' searches found (×the median of that search on that platform; Instagram by likes, its search gives no views), posted in the last `days`, best score first, at most 100; a video hidden from Trends is left out. Each says whether a video of ours clones it already and which clone schedules it is offered to. Also the keywords followed and the sounds their results use most.",
+        "operationId": "Trends_list",
+        "tags": [
+          "Trends"
+        ],
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The list.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrendsListDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "source",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "channels",
+                "keywords"
+              ],
+              "default": "all"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "enum": [
+                2,
+                7,
+                30
+              ],
+              "default": 7
+            }
+          },
+          {
+            "name": "min",
+            "in": "query",
+            "schema": {
+              "type": "number",
+              "enum": [
+                2,
+                3,
+                5,
+                10
+              ],
+              "default": 3
+            },
+            "description": "At least this many times the median."
+          }
+        ]
+      }
+    },
+    "/api/trends/terms": {
+      "get": {
+        "summary": "List the keywords followed",
+        "description": "Anyone signed in. Each with where it is searched, its last search (and why it failed) and how many videos it found.",
+        "operationId": "Trends_terms",
+        "tags": [
+          "Trends"
+        ],
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The keywords.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrendTermsDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Follow a keyword or #hashtag",
+        "description": "Anyone signed in. Needs a ScrapeCreators key (Settings › ScrapeCreators). Stored lower case (a #hashtag without spaces); at most 30 a brand. Its first search starts after the answer: one ScrapeCreators credit per platform. After that each is searched once a day by the app (until a scan schedule with `terms` on searches them) and on POST /api/trends/scan.",
+        "operationId": "Trends_addTerm",
+        "tags": [
+          "Trends"
+        ],
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrendTermInputDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Followed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrendTermAddedDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No key saved, an empty or too long term, or 30 followed already.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Followed already.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/trends/terms/{id}": {
+      "delete": {
+        "summary": "Stop following a keyword",
+        "description": "Anyone signed in. The videos only it found go with it.",
+        "operationId": "Trends_removeTerm",
+        "tags": [
+          "Trends"
+        ],
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "That keyword is gone.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The keyword's id."
+          }
+        ]
+      }
+    },
+    "/api/trends/terms/{id}/scan": {
+      "post": {
+        "summary": "Search one keyword now",
+        "description": "Anyone signed in. One ScrapeCreators credit per platform; answers when done (up to a minute). A platform that failed is named in `errors`, the others still count.",
+        "operationId": "Trends_scanTerm",
+        "tags": [
+          "Trends"
+        ],
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What it found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrendScanDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "That keyword is gone.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Every platform failed: the reason.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The keyword's id."
+          }
+        ]
+      }
+    },
+    "/api/trends/scan": {
+      "post": {
+        "summary": "Search every keyword now",
+        "description": "Anyone signed in. Starts after the answer (202): one ScrapeCreators credit per keyword per platform; the list fills in over a minute or two.",
+        "operationId": "Trends_scanAll",
+        "tags": [
+          "Trends"
+        ],
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Started.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrendScanStartedDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No ScrapeCreators key saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/trends/hide": {
+      "post": {
+        "summary": "Hide a video or sound from Trends",
+        "description": "Anyone signed in. For everyone in the brand, by its link.",
+        "operationId": "Trends_hide",
+        "tags": [
+          "Trends"
+        ],
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrendUrlDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No link given.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Show a hidden video or sound again",
+        "description": "Anyone signed in.",
+        "operationId": "Trends_unhide",
+        "tags": [
+          "Trends"
+        ],
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrendUrlDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Shown again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/trends/offer": {
+      "post": {
+        "summary": "Offer a trend to a clone schedule",
+        "description": "Anyone signed in. It waits at the top of Schedules with that schedule's products, like the outliers the schedule finds (GET /api/schedules `proposals`): pick one and clone, or dismiss. Nothing is made before.",
+        "operationId": "Trends_offer",
+        "tags": [
+          "Trends"
+        ],
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrendOfferInputDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Offered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrendOfferedDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a Clone new outliers schedule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "That video is gone.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "That schedule offered this video already.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "schemas": {
+    "TrendItemDto": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The channel video's or search result's id."
+        },
+        "from": {
+          "type": "string",
+          "enum": [
+            "channel",
+            "term"
+          ]
+        },
+        "sourceId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The competitor channel, or the keyword."
+        },
+        "sourceLabel": {
+          "type": "string"
+        },
+        "platform": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "handle": {
+          "type": "string"
+        },
+        "authorUrl": {
+          "type": "string",
+          "nullable": true
+        },
+        "watched": {
+          "type": "boolean",
+          "description": "Its poster is one of our channels already."
+        },
+        "thumbnailUrl": {
+          "type": "string",
+          "nullable": true
+        },
+        "durationS": {
+          "type": "number",
+          "nullable": true
+        },
+        "views": {
+          "type": "integer",
+          "nullable": true
+        },
+        "score": {
+          "type": "number",
+          "nullable": true
+        },
+        "publishedAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true
+        },
+        "soundTitle": {
+          "type": "string",
+          "nullable": true
+        },
+        "soundRising": {
+          "type": "boolean",
+          "description": "Its sound is used by 3 or more of the videos found in the window."
+        },
+        "cloned": {
+          "type": "object",
+          "nullable": true,
+          "properties": {
+            "projectId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "name": {
+              "type": "string"
+            }
+          }
+        },
+        "offered": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Clone schedules it waits in."
+        }
+      }
+    },
+    "TrendTermDto": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "term": {
+          "type": "string"
+        },
+        "platforms": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "tiktok",
+              "instagram",
+              "youtube"
+            ]
+          }
+        },
+        "lastScanAt": {
+          "type": "string",
+          "format": "date-time",
+          "nullable": true
+        },
+        "lastScanError": {
+          "type": "string",
+          "nullable": true
+        },
+        "found": {
+          "type": "integer"
+        }
+      }
+    },
+    "TrendSoundDto": {
+      "type": "object",
+      "properties": {
+        "soundId": {
+          "type": "string",
+          "description": "\"tiktok:<id>\" or \"instagram:<audio id>\"."
+        },
+        "platform": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string",
+          "nullable": true
+        },
+        "videos": {
+          "type": "integer"
+        },
+        "views": {
+          "type": "integer"
+        },
+        "rising": {
+          "type": "boolean"
+        },
+        "best": {
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "handle": {
+              "type": "string"
+            },
+            "score": {
+              "type": "number",
+              "nullable": true
+            }
+          }
+        }
+      }
+    },
+    "TrendsListDto": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/TrendItemDto"
+          }
+        },
+        "terms": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/TrendTermDto"
+          }
+        },
+        "sounds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/TrendSoundDto"
+          }
+        },
+        "searchReady": {
+          "type": "boolean",
+          "description": "A ScrapeCreators key is saved."
+        }
+      }
+    },
+    "TrendTermsDto": {
+      "type": "object",
+      "properties": {
+        "terms": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/TrendTermDto"
+          }
+        }
+      }
+    },
+    "TrendTermInputDto": {
+      "type": "object",
+      "required": [
+        "term"
+      ],
+      "properties": {
+        "term": {
+          "type": "string",
+          "example": "#skincareroutine"
+        },
+        "platforms": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "tiktok",
+              "instagram",
+              "youtube"
+            ]
+          },
+          "description": "None = all three."
+        }
+      }
+    },
+    "TrendTermAddedDto": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "term": {
+          "type": "string"
+        }
+      }
+    },
+    "TrendScanDto": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "found": {
+          "type": "integer"
+        },
+        "added": {
+          "type": "integer"
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "TrendScanStartedDto": {
+      "type": "object",
+      "properties": {
+        "terms": {
+          "type": "integer"
+        },
+        "requests": {
+          "type": "integer",
+          "description": "ScrapeCreators credits it will spend."
+        }
+      }
+    },
+    "TrendUrlDto": {
+      "type": "object",
+      "required": [
+        "url"
+      ],
+      "properties": {
+        "url": {
+          "type": "string"
+        }
+      }
+    },
+    "TrendOfferInputDto": {
+      "type": "object",
+      "required": [
+        "scheduleId",
+        "from",
+        "id"
+      ],
+      "properties": {
+        "scheduleId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "from": {
+          "type": "string",
+          "enum": [
+            "channel",
+            "term"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    },
+    "TrendOfferedDto": {
+      "type": "object",
+      "properties": {
+        "scheduleName": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

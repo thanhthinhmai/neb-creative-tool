@@ -1,9 +1,10 @@
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '../db';
 import { scheduleRuns, schedules, socialTemplates, type ScheduleKind } from '../db/schema';
 import { listChannels } from '../channels/store';
 import { channelName } from '../channels/format';
 import { listProducts } from '../products/store';
+import { listTerms } from '../trends/store';
 import { cleanConfig, SCHEDULE_KINDS } from './types';
 import { cleanPause, cleanTiming, describeTiming, firstRun, nextRun } from './when';
 import { isRunning } from './run';
@@ -19,6 +20,16 @@ export async function hasScanSchedule(brandId: string): Promise<boolean> {
     .select({ id: schedules.id })
     .from(schedules)
     .where(and(eq(schedules.brandId, brandId), eq(schedules.kind, 'scan'), eq(schedules.enabled, true)))
+    .limit(1);
+  return Boolean(s);
+}
+
+/** Is an enabled scan schedule searching the Trends keywords? Then the built-in daily search stops. */
+export async function hasTermSchedule(brandId: string): Promise<boolean> {
+  const [s] = await db
+    .select({ id: schedules.id })
+    .from(schedules)
+    .where(and(eq(schedules.brandId, brandId), eq(schedules.kind, 'scan'), eq(schedules.enabled, true), sql`(${schedules.config}->>'terms')::boolean is true`))
     .limit(1);
   return Boolean(s);
 }
@@ -64,6 +75,8 @@ export async function scheduleChoices(brandId: string) {
     templates,
     channels: chans.map((c) => ({ id: c.id, platform: c.platform, kind: c.kind, label: channelName(c) })),
     library: (await listProducts(brandId)).map((p) => ({ id: p.id, productName: p.productName, link: p.link, tags: p.tags })),
+    /** Trends keywords a clone schedule can take from. */
+    terms: (await listTerms(brandId)).map((t) => ({ id: t.id, term: t.term })),
     tz: defaultTz(),
   };
 }

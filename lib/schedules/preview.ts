@@ -10,6 +10,7 @@ import { cleanTiming, describeTiming, firstRun, nextRun } from './when';
 import { allowanceNow } from './limits';
 import { pickOutliers, scanTargets } from './run';
 import { ScheduleError } from './errors';
+import { listTerms } from '../trends/store';
 import { defaultTz } from './store';
 
 /**
@@ -69,6 +70,11 @@ export async function previewSchedule(brandId: string, input: { id?: unknown; ki
   if (kind === 'scan') {
     const c = config as ScanConfig;
     const picked = await scanTargets(brandId, c);
+    if (c.terms) {
+      const terms = await listTerms(brandId);
+      const reqs = terms.reduce((n, t) => n + t.platforms.length, 0);
+      notes.push(terms.length ? `It also searches ${plural(terms.length, 'keyword')} on Trends: ${plural(reqs, 'ScrapeCreators credit')}.` : 'Search keywords is ticked, but no keyword is followed on Trends yet.');
+    }
     return {
       ...base,
       summary: picked.length ? `It would scan ${plural(picked.length, 'channel')}: their newest videos and numbers.` : 'No channel matches it: it would do nothing.',
@@ -97,7 +103,7 @@ export async function previewSchedule(brandId: string, input: { id?: unknown; ki
   }
 
   const c = config as CloneConfig;
-  if (c.scanFirst) notes.push('It scans those competitors first; this dry run uses the numbers read last.');
+  if (c.scanFirst) notes.push(`It ${[c.fromChannels !== false ? 'scans those competitors' : '', c.fromTerms ? 'searches those keywords' : ''].filter(Boolean).join(' and ')} first; this dry run uses the numbers read last.`);
   if (saved) {
     const open = await db.select({ id: scheduleProposals.id }).from(scheduleProposals).where(and(eq(scheduleProposals.scheduleId, saved.id), eq(scheduleProposals.status, 'open')));
     if (open.length) notes.push(`${plural(open.length, 'outlier')} it found before still ${open.length === 1 ? 'waits' : 'wait'} for your pick at the top of Schedules; they are not offered again.`);

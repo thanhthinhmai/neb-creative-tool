@@ -60,7 +60,7 @@ t('unknown zone falls back', cleanTiming({ mode: 'every', everyHours: 2, tz: 'Ma
 
 // configs
 const scan = cleanConfig('scan', { scope: 'competitor', platforms: ['tiktok', 'myspace'] });
-t('scan: scope and known platforms', JSON.stringify(scan) === JSON.stringify({ scope: 'competitor', platforms: ['tiktok'], channelIds: [] }), scan);
+t('scan: scope and known platforms', JSON.stringify(scan) === JSON.stringify({ scope: 'competitor', platforms: ['tiktok'], channelIds: [], terms: false }), scan);
 const TPL = '11111111-1111-4111-8111-111111111111';
 t('batch: needs a template', throws(() => cleanConfig('batch', { products: [{ productName: 'A', link: 'https://x.com/a' }] }), /template/));
 t('batch: needs a product', throws(() => cleanConfig('batch', { templateId: TPL, products: [] }), /at least one product/));
@@ -133,6 +133,16 @@ t('tags: cleaned, split by commas, no repeats', cleanTags(' Dodgers , dodgers,DÃ
 t('tags: at most 20', throws(() => cleanTags(Array.from({ length: 21 }, (_, i) => 't' + i)), /20 tags/));
 const cm = cleanConfig('clone_outliers', { products: [{ productId: '11111111-1111-4111-8111-111111111111', productName: 'A', link: 'https://x.com/a' }, { productId: 'nope', productName: 'B', link: 'https://x.com/b' }] });
 t('clone: matches by tags unless told; a library product keeps its id', 'match' in cm && cm.match === 'tags' && cm.products[0].productId === '11111111-1111-4111-8111-111111111111' && !('productId' in cm.products[1]), cm);
+
+// Trends keywords
+const KP = [{ productName: 'A', link: 'https://x.com/a' }];
+const old = cleanConfig('clone_outliers', { products: KP });
+t('clone: saved before keywords = competitors only', 'fromChannels' in old && old.fromChannels === true && old.fromTerms === false && old.termIds.length === 0, old);
+const kw = cleanConfig('clone_outliers', { products: KP, fromChannels: false, fromTerms: true, termIds: ['11111111-1111-4111-8111-111111111111', 'bad'] });
+t('clone: keywords only, bad ids dropped', 'fromTerms' in kw && kw.fromTerms && !kw.fromChannels && kw.termIds.length === 1, kw);
+t('clone: neither source refused', throws(() => cleanConfig('clone_outliers', { products: KP, fromChannels: false }), /competitors, from keywords/));
+const sk = cleanConfig('scan', { terms: true });
+t('scan: keywords only when ticked', 'terms' in sk && sk.terms === true && (cleanConfig('scan', {}) as { terms: boolean }).terms === false);
 
 console.log(`\n${ok} ok, ${bad} failed`);
 process.exit(bad ? 1 : 0);

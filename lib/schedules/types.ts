@@ -3,9 +3,10 @@ import type { ScheduleKind } from '../db/schema';
 
 /**
  * What each kind of schedule does (the `config` column), checked when saved.
- *   scan            scan channels: all, ours or competitors', some platforms or some channels
+ *   scan            scan channels: all, ours or competitors', some platforms or some channels;
+ *                   and search the Trends keywords when ticked
  *   batch           a batch from one template: the next products of a list, in turn
- *   clone_outliers  competitors' new outliers cloned for our products, in turn
+ *   clone_outliers  competitors' new outliers, and videos the Trends keywords found, cloned for our products
  * The batch and the clones stop at each video's frame review, like any batch.
  */
 
@@ -26,6 +27,8 @@ export interface ScanConfig {
   platforms: Platform[];
   /** Some channels only; none = by scope and platforms. */
   channelIds: string[];
+  /** Also search the keywords followed on Trends (ScrapeCreators credits). */
+  terms: boolean;
 }
 
 /** Limits a batch or a clone schedule keeps to (null = none). */
@@ -49,8 +52,14 @@ export interface BatchConfig extends Limits {
 }
 
 export interface CloneConfig extends Limits {
+  /** Take competitors' outliers (on unless turned off). */
+  fromChannels: boolean;
   /** Competitor channels to take from; none = every competitor. */
   sourceIds: string[];
+  /** Take videos the Trends keywords found (×median of their search). */
+  fromTerms: boolean;
+  /** Keywords to take from; none = every keyword. */
+  termIds: string[];
   /** At least this many times the channel's median (≥ 1.5). */
   minScore: number;
   /** Posted in the last N days (1–60). */
@@ -66,7 +75,7 @@ export interface CloneConfig extends Limits {
   /** Our channels each video is meant for. */
   channelIds: string[];
   adKind: 'social' | 'ugc' | 'vsl' | null;
-  /** Scan those competitors first, for the newest numbers. */
+  /** Scan those competitors (and search those keywords) first, for the newest numbers. */
   scanFirst: boolean;
 }
 
@@ -119,7 +128,7 @@ export function cleanConfig(kind: ScheduleKind, raw: unknown): ScheduleConfig {
   if (kind === 'scan') {
     const scope = (['all', 'own', 'competitor'] as const).find((s) => s === r.scope) ?? 'all';
     const platforms = [...new Set((Array.isArray(r.platforms) ? r.platforms : []).filter((p): p is Platform => PLATFORMS.includes(p as Platform)))];
-    return { scope, platforms, channelIds: ids(r.channelIds) };
+    return { scope, platforms, channelIds: ids(r.channelIds), terms: r.terms === true };
   }
   if (kind === 'batch') {
     const templateId = String(r.templateId ?? '');
@@ -128,8 +137,15 @@ export function cleanConfig(kind: ScheduleKind, raw: unknown): ScheduleConfig {
   }
   const minScore = r.minScore === undefined || r.minScore === '' ? 3 : Number(r.minScore);
   if (!Number.isFinite(minScore) || minScore < 1.5 || minScore > 100) throw new Error('Outlier at least: from ×1.5 to ×100 the channel’s median.');
+  // Saved before keywords: competitors only.
+  const fromChannels = r.fromChannels !== false;
+  const fromTerms = r.fromTerms === true;
+  if (!fromChannels && !fromTerms) throw new Error('Take outliers from competitors, from keywords, or both.');
   return {
+    fromChannels,
     sourceIds: ids(r.sourceIds),
+    fromTerms,
+    termIds: ids(r.termIds),
     minScore: Math.round(minScore * 10) / 10,
     withinDays: intIn(r.withinDays, 1, 60, 7, 'Posted in the last days'),
     perRun: intIn(r.perRun, 1, 5, 1, 'Outliers per run'),

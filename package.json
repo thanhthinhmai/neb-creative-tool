@@ -60,7 +60,8 @@
     "gpt:schema": "tsx --env-file=.env.local scripts/gpt-actions-schema.ts",
     "check:meta": "tsx scripts/check-meta.ts",
     "check:scrapecreators": "tsx scripts/check-scrapecreators.ts",
-    "check:schedules": "tsx scripts/check-schedules.ts"
+    "check:schedules": "tsx scripts/check-schedules.ts",
+    "check:trends": "tsx scripts/check-trends.ts"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.296",

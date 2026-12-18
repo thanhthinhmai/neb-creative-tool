@@ -4,10 +4,11 @@ Theo dõi các kênh TikTok, YouTube, Instagram, Facebook của mình và của 
 
 ## Dùng để làm gì
 
-[Channels](/channels) có hai tab:
+[Channels](/channels) có ba tab:
 
 - **Our channels**: kênh của mình. Xem video nào đang lên, và đánh dấu mỗi bài đăng là video nào làm trong app.
 - **Competitors**: kênh đối thủ. Tìm video có lượt xem gấp nhiều lần mức thường của họ (**Outlier**), rồi bấm **Clone this** để làm video tương tự.
+- **Trends**: video đang lên trong ngách, gom từ kênh đối thủ và từ từ khóa, #hashtag bạn theo dõi (xem mục **Trends: video đang lên** bên dưới).
 
 App chỉ đọc những gì ai cũng xem được: không đăng nhập, không đăng bài, không tải video về.
 
@@ -159,6 +160,34 @@ Owner bật ở Settings › **Notifications**, nhóm **Channels** (xem [Quản 
 - Video gắn kênh đã xuất xong: "Ready to post on TikTok @x: <video> (managers: …)" kèm giờ dự kiến. Mỗi video trên mỗi kênh báo một lần.
 - Kênh đối thủ có outlier mới: kênh, tiêu đề, lượt xem, ×trung vị, link. Mỗi video báo một lần; lần quét đầu tiên của kênh không báo (mọi video đều "mới"), tối đa 5 tin mỗi lần quét.
 - Tóm tắt hằng ngày (mặc định tắt): khoảng 8 giờ sáng, các video hẹn đăng hôm nay mà chưa đăng, theo kênh.
+
+## Trends: video đang lên
+
+Tab **Trends** gom vào một bảng các video đang lên, mỗi video có sẵn nút để làm video từ nó.
+
+- **Nguồn** (thanh trên cùng): **All**, **Competitors** (outlier của kênh đối thủ), **Keywords & hashtags** (video tìm được theo từ khóa), **Sounds** (âm thanh được dùng nhiều).
+- **Posted in**: chỉ lấy video đăng trong 48 giờ, 7 ngày hoặc 30 ngày gần đây.
+- **At least**: chỉ lấy video đạt từ 2×, 3×, 5× hoặc 10× trung vị trở lên.
+
+### Theo dõi từ khóa và #hashtag
+
+Cần key ScrapeCreators (xem mục ScrapeCreators ở trên). Trong khung **Keywords & hashtags**, gõ từ khóa (ví dụ `serum review`) hoặc hashtag (ví dụ `#skincareroutine`), tích nền tảng cần tìm (TikTok, Instagram, YouTube) rồi bấm **Follow**. App tìm ngay lần đầu, sau đó tự tìm lại mỗi ngày một lần. Muốn tìm ngay thì bấm **Search now**. Bấm × trên từ khóa để bỏ theo dõi.
+
+- **Chi phí**: mỗi từ khóa tốn 1 credit ScrapeCreators cho mỗi nền tảng, mỗi lần tìm. Ví dụ 5 từ khóa trên 3 nền tảng, tìm mỗi ngày, tốn 15 credit một ngày. Tối đa 30 từ khóa.
+- **Cách chấm điểm**: mỗi video được so với trung vị của các kết quả cùng từ khóa, cùng nền tảng. TikTok và YouTube tính theo lượt xem. Instagram tính theo like, vì kết quả tìm kiếm của Instagram không có lượt xem; cột điểm ghi thêm ♥.
+- TikTok và YouTube tìm video đăng trong tháng này. Instagram chỉ tìm được reel mà Google đã lưu, nên có thể thiếu.
+
+### Làm gì với một video
+
+- **Clone**: mở [Tạo Video Ads](04-tao-video-ads.md) với link video đó điền sẵn làm video mẫu. Video đã có bản clone thì hiện **Cloned · open** để mở project đó.
+- Menu ⋯:
+  - **Offer to a clone schedule…**: đưa video vào một lịch **Clone new outliers**. Video chờ ở đầu trang [Schedules](13-lich-tu-dong.md) để bạn chọn sản phẩm rồi clone.
+  - **Watch … as a competitor**: thêm kênh đã đăng video đó vào **Competitors**.
+  - **Hide**: ẩn video khỏi Trends cho mọi người. Bấm **Undo** ngay sau đó nếu ẩn nhầm.
+
+### Sounds
+
+Tab **Sounds** liệt kê âm thanh mà nhiều video tìm được (TikTok, Instagram) cùng dùng. Âm thanh dùng trong từ 2 video trở lên mới hiện; từ 3 video trở lên được ghi **Rising**. Video trong bảng chính có âm thanh đang lên thì ghi **♪ Rising sound**. Bấm **Clone best** để clone video tốt nhất dùng âm thanh đó. Phần này tính từ kết quả tìm kiếm sẵn có, không tốn thêm credit.
 
 ## Đánh dấu video đã đăng
 

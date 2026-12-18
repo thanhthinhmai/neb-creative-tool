@@ -1496,3 +1496,80 @@ export const products = pgTable(
   },
   (t) => [uniqueIndex('products_brand_link_uidx').on(t.brandId, t.link), index('products_brand_idx').on(t.brandId)],
 );
+
+/**
+ * Trends (/channels?tab=trends, lib/trends): words and #hashtags the brand
+ * follows, searched on TikTok, Instagram and YouTube through ScrapeCreators;
+ * the videos found, scored against the median of their search (views; likes on
+ * Instagram, whose search gives no views); and what a person hid from the list.
+ */
+export const trendTerms = pgTable(
+  'trend_terms',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    brandId: uuid('brand_id')
+      .notNull()
+      .references(() => brands.id, { onDelete: 'cascade' }),
+    /** "serum review" or "#skincareroutine", lower case. */
+    term: text('term').notNull(),
+    /** Where it is searched: 'tiktok' | 'instagram' | 'youtube'; empty = all three. */
+    platforms: text('platforms').array().notNull().default([]),
+    lastScanAt: timestamp('last_scan_at', { withTimezone: true }),
+    /** Why the last search failed, per platform when only some did; null after a good one. */
+    lastScanError: text('last_scan_error'),
+    createdBy: uuid('created_by'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('trend_terms_brand_term_uidx').on(t.brandId, t.term)],
+);
+
+/** A video a keyword search found (one row per video per brand; the term that found it first). */
+export const trendVideos = pgTable(
+  'trend_videos',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    brandId: uuid('brand_id')
+      .notNull()
+      .references(() => brands.id, { onDelete: 'cascade' }),
+    termId: uuid('term_id')
+      .notNull()
+      .references(() => trendTerms.id, { onDelete: 'cascade' }),
+    /** 'tiktok' | 'instagram' | 'youtube' */
+    platform: text('platform').notNull(),
+    platformId: text('platform_id').notNull(),
+    url: text('url').notNull(),
+    title: text('title').notNull().default(''),
+    /** The account that posted it: "@handle", and its profile link (Watch this channel). */
+    handle: text('handle').notNull().default(''),
+    authorUrl: text('author_url'),
+    authorFollowers: bigint('author_followers', { mode: 'number' }),
+    durationS: real('duration_s'),
+    publishedAt: timestamp('published_at', { withTimezone: true }),
+    thumbnailUrl: text('thumbnail_url'),
+    views: bigint('views', { mode: 'number' }),
+    likes: bigint('likes', { mode: 'number' }),
+    comments: bigint('comments', { mode: 'number' }),
+    /** The sound it uses (TikTok music, Instagram audio): Sounds counts them. */
+    soundId: text('sound_id'),
+    soundTitle: text('sound_title'),
+    /** Views (Instagram: likes) ÷ the median of its search on that platform. */
+    score: real('score'),
+    firstSeenAt: timestamp('first_seen_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('trend_videos_brand_platform_uidx').on(t.brandId, t.platform, t.platformId), index('trend_videos_term_idx').on(t.termId)],
+);
+
+/** A video or sound a person hid from Trends, by its link. */
+export const trendHides = pgTable(
+  'trend_hides',
+  {
+    brandId: uuid('brand_id')
+      .notNull()
+      .references(() => brands.id, { onDelete: 'cascade' }),
+    url: text('url').notNull(),
+    hiddenBy: uuid('hidden_by'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.brandId, t.url] })],
+);

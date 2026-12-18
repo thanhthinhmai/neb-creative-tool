@@ -18,6 +18,7 @@ import type { Listing, ScannedVideo } from './scan';
  *   Facebook   up to 3 pages of the page's reels (views: the rounded badge count) +
  *              one page of posts for likes and comments of the latest videos
  * A video added by link is read with one request when yt-dlp cannot read it.
+ * Trends keywords are searched with the same key (lib/trends/sources.ts).
  */
 
 const BASE = 'https://api.scrapecreators.com';
@@ -86,6 +87,9 @@ async function sc<T>(route: string, params: Record<string, string>, key?: string
   if (!key) noteCredits(j.credits_remaining);
   return j;
 }
+
+/** One request with the saved key, for other readers (lib/trends/sources.ts). */
+export const scRequest = <T>(route: string, params: Record<string, string>) => sc<T>(route, params);
 
 async function checkKey(apiKey: string): Promise<NonNullable<ScSettings['check']>> {
   const at = Date.now();

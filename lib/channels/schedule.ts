@@ -2,14 +2,18 @@ import { currentBrand } from '../db/brand';
 import { dueForScan } from './score';
 import { scanCandidates, scanChannelNow } from './store';
 import { maybeSendDigest } from './notices';
-import { hasScanSchedule } from '../schedules/store';
+import { hasScanSchedule, hasTermSchedule } from '../schedules/store';
+import { scanTermNow, termsDue } from '../trends/store';
+import { scConfigured } from './scrapecreators';
 
 /**
  * The daily channel scan (started by instrumentation.ts in the app server):
  * every 30 minutes, up to 3 channels not scanned for a day are scanned, one
  * after another, so the numbers by day fill in without anyone pressing Scan.
  * CHANNEL_SCAN=off turns it off, and so does an enabled scan schedule
- * (/schedules, lib/schedules), which then decides when channels are scanned. Each tick also sends the daily digest of
+ * (/schedules, lib/schedules), which then decides when channels are scanned. The Trends
+ * keywords are searched the same way, once a day each (ScrapeCreators credits), until a
+ * scan schedule searches them. Each tick also sends the daily digest of
  * posts still to go out, when that notice is on (lib/channels/notices.ts).
  */
 
@@ -30,6 +34,9 @@ async function tick(): Promise<void> {
     // A scan schedule of the owner's (/schedules) replaces the built-in daily scan.
     if (!(await hasScanSchedule(brand.id)))
       for (const c of dueForScan(await scanCandidates(brand.id), new Date(), STALE_MS, PER_TICK)) await scanChannelNow(c.id);
+    // Trends keywords: once a day each, a few a tick, unless a scan schedule searches them.
+    if (scConfigured() && !(await hasTermSchedule(brand.id)))
+      for (const t of await termsDue(brand.id, new Date(), STALE_MS, PER_TICK)) await scanTermNow(t.id);
     // The day's posts still to go out, once a day when turned on (Settings › Notifications).
     await maybeSendDigest(brand.id);
   } catch {

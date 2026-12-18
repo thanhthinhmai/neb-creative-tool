@@ -56,6 +56,8 @@ export interface ScheduleChoices {
   templates: { id: string; name: string }[];
   channels: { id: string; platform: Platform; kind: 'own' | 'competitor'; label: string }[];
   library: LibraryItem[];
+  /** Trends keywords (absent from older servers). */
+  terms?: { id: string; term: string }[];
   tz: string;
 }
 
@@ -248,7 +250,7 @@ function summary(s: ScheduleItem, choices: ScheduleChoices): string {
     const c = s.config as unknown as ScanConfig;
     if (c.channelIds?.length) return `Scans ${c.channelIds.map(name).join(', ')}`;
     const who = c.scope === 'own' ? 'our channels' : c.scope === 'competitor' ? 'competitors' : 'every channel';
-    return `Scans ${who}${c.platforms?.length ? ` on ${c.platforms.map((p) => PLATFORM_LABEL[p]).join(', ')}` : ''}`;
+    return `Scans ${who}${c.platforms?.length ? ` on ${c.platforms.map((p) => PLATFORM_LABEL[p]).join(', ')}` : ''}${c.terms ? ' · searches the Trends keywords' : ''}`;
   }
   if (s.kind === 'batch') {
     const c = s.config as unknown as BatchConfig;
@@ -256,7 +258,13 @@ function summary(s: ScheduleItem, choices: ScheduleChoices): string {
     return `${c.perRun} video${c.perRun === 1 ? '' : 's'} a run from “${t}”, ${c.products.length} product${c.products.length === 1 ? '' : 's'} in turn${c.channelIds?.length ? ` · for ${c.channelIds.map(name).join(', ')}` : ''}${limitsText(c)}`;
   }
   const c = s.config as unknown as CloneConfig;
-  const from = c.sourceIds?.length ? c.sourceIds.map(name).join(', ') : 'every competitor';
+  const term = (id: string) => choices.terms?.find((t) => t.id === id)?.term ?? 'a removed keyword';
+  const from = [
+    c.fromChannels !== false ? (c.sourceIds?.length ? c.sourceIds.map(name).join(', ') : 'every competitor') : '',
+    c.fromTerms ? (c.termIds?.length ? `keywords ${c.termIds.map(term).join(', ')}` : 'every Trends keyword') : '',
+  ]
+    .filter(Boolean)
+    .join(' and ');
   const what = c.pick !== false ? `Offers up to ${c.perRun} outlier${c.perRun === 1 ? '' : 's'} a run for your pick` : `Clones up to ${c.perRun} outlier${c.perRun === 1 ? '' : 's'} a run`;
   return `${what}: ×${c.minScore}+ from ${from}, posted in the last ${c.withinDays} day${c.withinDays === 1 ? '' : 's'} · ${c.products.length} product${c.products.length === 1 ? '' : 's'}${c.scanFirst ? ' · scans them first' : ''}${c.pick !== false ? '' : limitsText(c)}`;
 }
@@ -655,6 +663,11 @@ function ScheduleDialog({ item, choices, onClose }: { item: ScheduleItem | null;
   const [perRun, setPerRun] = useState(String(batch.perRun ?? clone.perRun ?? 1));
   const [tagIds, setTagIds] = useState<string[]>((batch.channelIds ?? clone.channelIds ?? []) as string[]);
   const [sourceIds, setSourceIds] = useState<string[]>(clone.sourceIds ?? []);
+  const [fromChannels, setFromChannels] = useState(clone.fromChannels ?? true);
+  const [fromTerms, setFromTerms] = useState(clone.fromTerms ?? false);
+  const [termIds, setTermIds] = useState<string[]>(clone.termIds ?? []);
+  const [scanTerms, setScanTerms] = useState(scan.terms ?? false);
+  const terms = choices.terms ?? [];
   const [minScore, setMinScore] = useState(String(clone.minScore ?? 3));
   const [withinDays, setWithinDays] = useState(String(clone.withinDays ?? 7));
   const [scanFirst, setScanFirst] = useState(clone.scanFirst ?? false);
@@ -678,10 +691,10 @@ function ScheduleDialog({ item, choices, onClose }: { item: ScheduleItem | null;
     const list = linked.map(({ lib, ...p }) => (lib ? { ...p, productId: lib.id } : p));
     const config =
       kind === 'scan'
-        ? { scope, platforms, channelIds: [] }
+        ? { scope, platforms, channelIds: [], terms: scanTerms }
         : kind === 'batch'
           ? { templateId, products: list, perRun: Number(perRun), channelIds: tagIds, adKind: null, ...limits }
-          : { sourceIds, minScore: Number(minScore), withinDays: Number(withinDays), perRun: Number(perRun), products: list, match, channelIds: tagIds, adKind: null, scanFirst, pick, ...limits };
+          : { fromChannels, sourceIds, fromTerms, termIds, minScore: Number(minScore), withinDays: Number(withinDays), perRun: Number(perRun), products: list, match, channelIds: tagIds, adKind: null, scanFirst, pick, ...limits };
     return { name: name.trim() || KIND_LABEL[kind], kind, timing, config };
   }
 
@@ -808,6 +821,9 @@ function ScheduleDialog({ item, choices, onClose }: { item: ScheduleItem | null;
                 ))}
               </div>
             </Group>
+            <Group label="Keywords" hint={terms.length ? `${terms.length} followed on Channels › Trends. Each costs a ScrapeCreators credit per platform per search; while this is on, the app's own daily search stops.` : 'None followed yet: add them on Channels › Trends.'}>
+              <Checkbox label="Also search the Trends keywords" checked={scanTerms} onChange={(e) => setScanTerms(e.target.checked)} />
+            </Group>
           </>
         )}
 
@@ -837,8 +853,35 @@ function ScheduleDialog({ item, choices, onClose }: { item: ScheduleItem | null;
 
         {kind === 'clone_outliers' && (
           <>
-            <Group label="From which competitors" hint="None ticked = every competitor.">
-              <ChannelPicks list={rivals} picked={sourceIds} onChange={setSourceIds} empty="No competitor yet: add one in Channels › Competitors." />
+            <Group label="Take outliers from" hint="Keywords: videos their search found, scored against the median of that search (likes on Instagram).">
+              <div className="space-y-2">
+                <Checkbox label="Competitors' channels" checked={fromChannels} onChange={(e) => setFromChannels(e.target.checked)} />
+                {fromChannels && (
+                  <div className="pl-6">
+                    <p className="mb-1 text-caption text-ink-3">None ticked = every competitor.</p>
+                    <ChannelPicks list={rivals} picked={sourceIds} onChange={setSourceIds} empty="No competitor yet: add one in Channels › Competitors." />
+                  </div>
+                )}
+                <Checkbox label="Keywords & hashtags (Trends)" checked={fromTerms} onChange={(e) => setFromTerms(e.target.checked)} />
+                {fromTerms && (
+                  <div className="pl-6">
+                    {terms.length ? (
+                      <>
+                        <p className="mb-1 text-caption text-ink-3">None ticked = every keyword.</p>
+                        <div className="flex max-h-40 flex-wrap gap-x-4 gap-y-1 overflow-y-auto rounded-control border border-line p-2">
+                          {terms.map((t) => (
+                            <Checkbox key={t.id} label={t.term} checked={termIds.includes(t.id)} onChange={(e) => setTermIds(e.target.checked ? [...termIds, t.id] : termIds.filter((x) => x !== t.id))} />
+                          ))}
+                        </div>
+                      </>
+                    ) : (
+                      <p className="text-caption text-ink-3">
+                        No keyword yet: add them on <Link href="/channels?tab=trends" className="underline">Channels › Trends</Link>.
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
             </Group>
             <div className="grid gap-3 sm:grid-cols-3">
               <Field label="Outlier at least (×median)">
@@ -851,7 +894,7 @@ function ScheduleDialog({ item, choices, onClose }: { item: ScheduleItem | null;
                 <Input controlSize="sm" type="number" min={1} max={5} value={perRun} onChange={(e) => setPerRun(e.target.value)} />
               </Field>
             </div>
-            <Checkbox label="Scan those competitors first, for the newest outliers" checked={scanFirst} onChange={(e) => setScanFirst(e.target.checked)} />
+            <Checkbox label={fromTerms ? 'Scan those competitors and search those keywords first, for the newest outliers' : 'Scan those competitors first, for the newest outliers'} checked={scanFirst} onChange={(e) => setScanFirst(e.target.checked)} />
             <Group label="When it finds outliers" hint={pick ? 'They wait at the top of Schedules: pick a product for each and press Clone, or Dismiss. Nothing is made before.' : 'Cloned at once for the next products in turn, within the limits below.'}>
               <Segmented
                 size="sm"

@@ -2,7 +2,7 @@
   "tags": [
     {
       "name": "Schedules",
-      "description": "Jobs that run by themselves at set times (/schedules, lib/schedules): `scan` scans channels (all, ours or competitors', some platforms or some channels); `batch` makes a batch from one template for the next products of a list, in turn (as POST /api/social/batches); `clone_outliers` clones competitors' new outliers (score ≥ minScore, posted in the last withinDays days, never cloned before by this schedule nor by any project of the brand with that source link) for the next products, as an import (/create/import). Every video they make stops at its frame review: nothing is approved on anyone's behalf. Timing: `times` (clock times HH:MM on some weekdays, none = every day, in an IANA time zone, the computer's by default) or `every` (every N hours after the last run). The app server's clock (instrumentation.ts) checks once a minute; a schedule's next time is moved on before it runs, so two processes never run it twice. Late runs (the app was off): a scan runs once; a batch or a clone more than 2 hours late is skipped and its run says so. While a scan schedule is on, the built-in daily channel scan is off. SCHEDULES=off turns the clock off. Each run is one schedule_runs row (trigger clock / now / missed; status running / ok / failed / skipped; the batch it started). Limits (batch and clone schedules that clone at once): maxPerDay (videos a day, in the schedule's time zone), maxPerWeek (videos in any 7 days), maxWaiting (hold back while that many of its videos are not past their frame review; 5 by default), and one limit for all schedules together (GET/PATCH /api/schedules/settings); a run over a limit starts fewer videos or none and says why. A clone schedule with pick: true (the default) does not clone: it offers the outliers it finds (schedule_proposals, never the same one twice per schedule), and a person picks the product and clones each one, or dismisses it (POST /api/schedules/proposals/{id}); a pick is never held back by limits and is recorded as a run with trigger picked. Notices (Settings › Notifications, group Schedules): schedule-pick (outliers wait for a pick), schedule-problem (failed, or held back: over a limit, videos waiting, missed while the app was off), schedule-done (off by default). Dry run (POST /api/schedules/preview): what a schedule would do at its next time, from what is known now — channels it would scan, products next in turn with the credit estimate, outliers it would offer or clone and the product each one is for — without scanning, making or paying for anything. Pause (PATCH pausedUntil, a day): it does not run by the clock before that day starts in its time zone, then goes on by itself; Run now still works. Duplicate (POST /api/schedules/{id}/duplicate): a copy, off. Products can be picked from the product library (/api/products, productId): its current name, link, facts and tags are used at each run. A clone schedule with match tags (the default) clones each outlier for the product whose library tags appear in the video's title (case and accents ignored, whole words; most tags found first, then the one nearest in turn), else the next in turn."
+      "description": "Jobs that run by themselves at set times (/schedules, lib/schedules): `scan` scans channels (all, ours or competitors', some platforms or some channels) and, with terms, searches the Trends keywords; `batch` makes a batch from one template for the next products of a list, in turn (as POST /api/social/batches); `clone_outliers` clones competitors' new outliers and, with fromTerms, videos the Trends keywords found (score ≥ minScore, posted in the last withinDays days, never cloned before by this schedule nor by any project of the brand with that source link) for the next products, as an import (/create/import). Every video they make stops at its frame review: nothing is approved on anyone's behalf. Timing: `times` (clock times HH:MM on some weekdays, none = every day, in an IANA time zone, the computer's by default) or `every` (every N hours after the last run). The app server's clock (instrumentation.ts) checks once a minute; a schedule's next time is moved on before it runs, so two processes never run it twice. Late runs (the app was off): a scan runs once; a batch or a clone more than 2 hours late is skipped and its run says so. While a scan schedule is on, the built-in daily channel scan is off. SCHEDULES=off turns the clock off. Each run is one schedule_runs row (trigger clock / now / missed; status running / ok / failed / skipped; the batch it started). Limits (batch and clone schedules that clone at once): maxPerDay (videos a day, in the schedule's time zone), maxPerWeek (videos in any 7 days), maxWaiting (hold back while that many of its videos are not past their frame review; 5 by default), and one limit for all schedules together (GET/PATCH /api/schedules/settings); a run over a limit starts fewer videos or none and says why. A clone schedule with pick: true (the default) does not clone: it offers the outliers it finds (schedule_proposals, never the same one twice per schedule), and a person picks the product and clones each one, or dismisses it (POST /api/schedules/proposals/{id}); a pick is never held back by limits and is recorded as a run with trigger picked. Notices (Settings › Notifications, group Schedules): schedule-pick (outliers wait for a pick), schedule-problem (failed, or held back: over a limit, videos waiting, missed while the app was off), schedule-done (off by default). Dry run (POST /api/schedules/preview): what a schedule would do at its next time, from what is known now — channels it would scan, products next in turn with the credit estimate, outliers it would offer or clone and the product each one is for — without scanning, making or paying for anything. Pause (PATCH pausedUntil, a day): it does not run by the clock before that day starts in its time zone, then goes on by itself; Run now still works. Duplicate (POST /api/schedules/{id}/duplicate): a copy, off. Products can be picked from the product library (/api/products, productId): its current name, link, facts and tags are used at each run. A clone schedule with match tags (the default) clones each outlier for the product whose library tags appear in the video's title (case and accents ignored, whole words; most tags found first, then the one nearest in turn), else the next in turn."
     }
   ],
   "paths": {
@@ -828,6 +828,10 @@
             "format": "uuid"
           }
         },
+        "terms": {
+          "type": "boolean",
+          "description": "scan: also search the Trends keywords (ScrapeCreators credits). While an enabled scan schedule has it on, the built-in daily keyword search is off."
+        },
         "templateId": {
           "type": "string",
           "format": "uuid"
@@ -849,6 +853,22 @@
             "ugc",
             "vsl"
           ]
+        },
+        "fromChannels": {
+          "type": "boolean",
+          "description": "clone_outliers: take competitors' outliers (default true)."
+        },
+        "fromTerms": {
+          "type": "boolean",
+          "description": "clone_outliers: take videos the Trends keywords found, scored against the median of their search (default false). At least one of the two."
+        },
+        "termIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "description": "clone_outliers: keywords to take from; none = every keyword."
         },
         "sourceIds": {
           "type": "array",

@@ -8,9 +8,9 @@ Mọi người đều xem được các lịch, lần chạy kế tiếp và k�
 
 | Loại | Làm gì khi đến giờ |
 |---|---|
-| **Scan channels** | Quét kênh: tất cả, chỉ kênh mình (**Ours**) hoặc chỉ đối thủ (**Competitors**), có thể chọn nền tảng |
+| **Scan channels** | Quét kênh: tất cả, chỉ kênh mình (**Ours**) hoặc chỉ đối thủ (**Competitors**), có thể chọn nền tảng; có thể tìm lại cả từ khóa ở Trends |
 | **Batch from a template** | Làm video từ một template cho các sản phẩm kế tiếp trong danh sách, lần lượt |
-| **Clone new outliers** | Tìm outlier mới của đối thủ rồi clone cho các sản phẩm kế tiếp trong danh sách |
+| **Clone new outliers** | Tìm outlier mới của đối thủ, và video đang lên theo từ khóa ở Trends, rồi clone cho các sản phẩm kế tiếp trong danh sách |
 
 **Video do lịch tạo luôn dừng ở bước duyệt frame**, giống Batch bình thường. App chỉ tự vẽ frame; chưa làm clip nào trước khi bạn duyệt. Video nằm trong một batch, xem ở nút **Open batch →** của lần chạy.
 
@@ -31,6 +31,8 @@ Chọn **All**, **Ours** hoặc **Competitors**, và tích nền tảng nếu ch
 
 Khi có ít nhất một lịch **Scan channels** đang bật, việc quét mỗi ngày mặc định của app sẽ tắt: lịch của bạn quyết định giờ quét. Tắt hết lịch quét thì việc quét mặc định chạy lại.
 
+Tích **Also search the Trends keywords** để lịch tìm lại cả các từ khóa đang theo dõi ở [Channels › Trends](09-kenh.md) (mỗi từ khóa tốn 1 credit ScrapeCreators cho mỗi nền tảng). Khi có lịch quét đang bật mà tích ô này, việc tìm từ khóa mỗi ngày mặc định của app sẽ tắt.
+
 ### Batch from a template
 
 - **Template**: template dùng để làm video (lưu từ một video đã xong, xem [Thư viện](08-thu-vien.md)).
@@ -40,11 +42,13 @@ Khi có ít nhất một lịch **Scan channels** đang bật, việc quét mỗ
 
 ### Clone new outliers
 
-- **From which competitors**: kênh đối thủ để lấy video; không tick là tất cả.
+- **Take outliers from**: lấy video từ đâu, tick một hoặc cả hai.
+  - **Competitors' channels**: outlier của kênh đối thủ. Tick kênh để chỉ lấy từ những kênh đó; không tick kênh nào là lấy từ tất cả.
+  - **Keywords & hashtags (Trends)**: video đang lên mà từ khóa ở [Trends](09-kenh.md) tìm được, chấm theo trung vị của kết quả cùng từ khóa (Instagram tính theo like). Tick từ khóa để chỉ lấy từ những từ khóa đó; không tick là lấy từ tất cả.
 - **Outlier at least (×median)**: chỉ lấy video đạt từ mức này trở lên, mặc định ×3.
 - **Posted in the last (days)**: chỉ lấy video đăng trong N ngày gần đây, mặc định 7.
 - **Outliers per run**: số outlier mỗi lần, mặc định 1, tối đa 5.
-- **Scan those competitors first**: quét đối thủ trước khi chọn, để có số liệu mới nhất.
+- **Scan those competitors first**: quét đối thủ (và tìm lại các từ khóa, nếu đã tick Keywords) trước khi chọn, để có số liệu mới nhất.
 - **When it finds outliers**:
   - **Ask me to pick** (mặc định): lịch không tự clone. Outlier tìm được nằm ở đầu trang Schedules, mục **Outliers waiting for your pick**, và Telegram báo cho bạn. Với mỗi outlier, chọn sản phẩm trong ô bên dưới rồi bấm **Clone**, hoặc **Dismiss** để bỏ (lịch không đưa lại video đó nữa). Chưa bấm Clone thì không tốn gì.
   - **Clone at once**: tự clone luôn cho các sản phẩm kế tiếp, trong giới hạn (xem bên dưới).
