@@ -1,4 +1,5 @@
 import { and, eq, inArray, ne, sql } from 'drizzle-orm';
+import { networkFailed } from '../netError';
 import { isCancelled, runCancellable, throwIfCancelled, watchForStop } from '../providers/cancel';
 import { AllAccountsResting } from '../accounts/health';
 import { classifyVendorError } from '../domain/vendorErrors';
@@ -622,7 +623,13 @@ export async function stillFromFrame(segmentId: string): Promise<void> {
 /** The vendor was never asked: every account busy (pace) or resting (lib/accounts/health.ts orderOrWait). */
 export function notSent(err: unknown): boolean {
   if (err instanceof AllAccountsResting) return true;
+  // The network failed with no answer (lib/netError.ts): not the vendor's verdict, not a try.
+  if (networkFailed(err)) return true;
+  // The vendor refused the account before making anything (out of credits, a spending limit): not a try.
   const m = err instanceof Error ? err.message : String(err);
+  if (/spending-limit|run out of credits|out of credits|not enough credits|insufficient (credits|balance|funds)/i.test(m)) return true;
+  // The model is gone from the vendor (Flow DEPRECATED_MODEL_KEY): nothing was made.
+  if (/no longer offered|DEPRECATED_MODEL/i.test(m)) return true;
   return /^Every .+ account is (busy \(pace\)|resting)|^No .+ account can be used|No eligible video accounts/.test(m);
 }
 
@@ -682,19 +689,22 @@ export async function cancelSegmentJobs(segmentId: string): Promise<number> {
     .select()
     .from(jobs)
     .where(and(eq(jobs.segmentId, segmentId), inArray(jobs.status, ['queued', 'running'])));
-  for (const job of open) {
-    await db
-      .update(jobs)
-      .set({ status: 'cancelled', finishedAt: new Date(), error: 'Cancelled by user' })
-      .where(eq(jobs.id, job.id));
-    if (job.status === 'queued') {
-      await restoreAfterCancel(segmentId);
-      if (job.chargedCredits > 0) {
-        await credits.grant({ brandId: job.brandId, amount: job.chargedCredits, reason: `refund: ${job.kind} cancelled before it started` });
-      }
-    }
-  }
+  for (const job of open) await cancelJob(job);
   return open.length;
+}
+
+/** Stop one queued or running job, as cancelSegmentJobs does (a queued one is refunded and its shot put back). */
+export async function cancelJob(job: typeof jobs.$inferSelect): Promise<void> {
+  const [moved] = await db
+    .update(jobs)
+    .set({ status: 'cancelled', finishedAt: new Date(), error: 'Cancelled by user' })
+    .where(and(eq(jobs.id, job.id), inArray(jobs.status, ['queued', 'running'])))
+    .returning({ id: jobs.id });
+  if (!moved || job.status !== 'queued') return;
+  if (job.segmentId) await restoreAfterCancel(job.segmentId);
+  if (job.chargedCredits > 0) {
+    await credits.grant({ brandId: job.brandId, amount: job.chargedCredits, reason: `refund: ${job.kind} cancelled before it started` });
+  }
 }
 
 export async function runJob(jobId: string): Promise<void> {

@@ -20,11 +20,9 @@ import { apiKey, defaultGeminiBase, isGoogleGemini, keyBaseUrl, keyChain, keyedF
  * a 429 rests that key and the next one is tried (lib/keys.ts keyedFetch).
  */
 
-/** The models offered in the picker: GEMINI_VEO_MODELS (comma-separated, Google's model ids). */
-export const GEMINI_VEO_MODELS = (process.env.GEMINI_VEO_MODELS || 'veo-3.1-fast-generate-preview,veo-3.1-generate-preview')
-  .split(',')
-  .map((m) => m.trim())
-  .filter(Boolean);
+/** The models offered in the picker (lib/providers/models.ts). */
+import { GEMINI_VEO_MODELS } from './models';
+export { GEMINI_VEO_MODELS };
 
 const TIMEOUT_MS = Number(process.env.GEMINI_TIMEOUT_MS ?? 10 * 60 * 1000);
 const POLL_MS = 8000;

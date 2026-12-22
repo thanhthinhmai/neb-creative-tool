@@ -6,16 +6,20 @@ import { currentPriceSheet, type ModelChoices } from '../domain/priceSheet';
 import { estimateFrameRedraw, estimateRegen } from '../domain/pricing';
 import type { GenLength } from '../domain/types';
 import { notifyEvent } from '../notify';
-import { readAutoFixSettings, type AutoFixSettings } from '../settings/autoFix';
+import { fallbackFor, readAutoFixSettings, type AutoFixSettings } from '../settings/autoFix';
 import { bestWindows } from '../social/autoWindow';
 import { measureClip, measureIssues } from '../social/clipMeasure';
 import { checkClip, clipStrips, exportReference, markSuggestionsTaken, qcFlags, recheckFrames, runReference, shotReferenceFor, shotWindow } from '../social/clipQc';
-import type { AutoFixAttempt, AutoFixState, BestTake, ClipQc, FrameQc, QcRounds } from '../social/clipQcTypes';
+import { SECOND_LOOK_CLIP_KINDS, SECOND_LOOK_FRAME_KINDS, type AutoFixAttempt, type AutoFixState, type BestTake, type ClipQc, type FrameQc, type QcRounds, type SecondLook } from '../social/clipQcTypes';
+import { repeatedClipProblem } from './shotCosts';
 import { checkExport } from '../social/exportQc';
 import { rewriteFrameText, rewriteMotionText, type TriedMotion } from '../social/fixRewrite';
 import { withoutWarp, type ClipPost } from '../social/templateTypes';
 import { localPath } from '../storage';
-import { editClip, enqueueExport, enqueueRegenerate, flowCreditsOf, recheckClip, restoreClip, restoreFrames } from './editorOps';
+import { networkFailed } from '../netError';
+import { reviewBlocks } from '../social/reviewLive';
+import { getSetting } from '../settings/general';
+import { cancelJob, editClip, enqueueExport, enqueueRegenerate, flowCreditsOf, recheckClip, restoreClip, restoreFrames } from './editorOps';
 import { clipsKey, clipsRound, framesKey, framesRound, loadRun, saveRounds, speedKey, speedRound, type SpeedLimits } from './qcRounds';
 
 /** The speed round's limits from Settings › QC & auto-fix. */
@@ -108,6 +112,9 @@ const STRICT_FRAME_KINDS = new Set(['wrong_side', 'character_wrong', 'proportion
  * for it rather than eat one of the shot's tries).
  */
 const notSentJob = (j: Job) => j.status === 'failed' && (j.payload?.notSent === true || j.vendorCalls === 0 || /unusual activity/i.test(j.error ?? ''));
+
+/** Network failures on one shot before the auto-fix stops waiting for the network to come back. */
+const NETWORK_STOP = 6;
 
 /** How long to wait after "every account is busy … free again in 17 min": that time, else 5 minutes (at most 30). */
 function busyWaitMs(error: string | null): number {
@@ -223,6 +230,53 @@ function frameFaults(segs: Seg[], strict: boolean): Fault[] {
   return out;
 }
 
+/** How many drawings of the shot (the current one included) carry this red frame finding. */
+function frameRepeats(seg: Seg, kind: string, strict: boolean): number {
+  return [seg.frameQc, ...(seg.frameHistory ?? []).map((h) => h.frameQc)].filter((q) => q && frameRed(q, strict).some((i) => i.kind === kind)).length;
+}
+
+/** Signals that are not a check's finding: a failed or refused take, no check, the whole-run rounds, the measured speed. */
+const NOT_A_FINDING = new Set(['failed', 'refused', 'unchecked', 'round', 'speed', 'motion']);
+const LOOK_CLIP = new Set(SECOND_LOOK_CLIP_KINDS);
+const LOOK_FRAME = new Set(SECOND_LOOK_FRAME_KINDS);
+
+/** The take's red findings, when every one is of a kind the check often gets wrong and it has not had its second look. */
+function secondLookOf(fault: Fault, s: AutoFixSettings): { kind: string; note: string }[] | null {
+  if (NOT_A_FINDING.has(fault.signal)) return null;
+  const seg = fault.seg;
+  const qc = fault.stage === 'clip' ? seg.qc : seg.frameQc;
+  if (!qc || qc.error || qc.secondLook) return null;
+  const red = fault.stage === 'clip' ? clipRed(seg.qc, s.strict, s.holdDisputed) : frameRedOf(seg, s.strict);
+  const look = fault.stage === 'clip' ? LOOK_CLIP : LOOK_FRAME;
+  return red.length && red.every((i) => look.has(i.kind)) ? red : null;
+}
+
+/**
+ * Check the take once more (Settings › secondLook). The second check is saved and stands:
+ * a finding it does not make again is not fixed. Never throws; a look that cannot run
+ * marks the first check as looked at, so the fix goes ahead as before.
+ */
+async function takeSecondLook(fault: Fault, red: { kind: string; note: string }[], s: AutoFixSettings): Promise<void> {
+  const seg = fault.seg;
+  const clip = fault.stage === 'clip';
+  const first = red.map((i) => `${i.kind}: ${i.note}`.slice(0, 300));
+  const mark = (agreed: boolean): SecondLook => ({ at: new Date().toISOString(), first, agreed });
+  try {
+    if (clip) await recheckClip(seg.id);
+    else await recheckFrames(seg.id);
+    const [fresh] = await db.select().from(segments).where(eq(segments.id, seg.id));
+    if (!fresh) return;
+    const agreed = clip ? clipRed(fresh.qc, s.strict, s.holdDisputed).length > 0 : frameRedOf(fresh, s.strict).length > 0;
+    if (clip && fresh.qc) await db.update(segments).set({ qc: { ...fresh.qc, secondLook: mark(agreed) } }).where(eq(segments.id, seg.id));
+    if (!clip && fresh.frameQc) await db.update(segments).set({ frameQc: { ...fresh.frameQc, secondLook: mark(agreed) } }).where(eq(segments.id, seg.id));
+    console.log(`[auto-fix] shot ${seg.index + 1}: second look at the ${clip ? 'clip' : 'frames'} — ${agreed ? 'still red, fixing' : 'passed this time, not fixed'} (first: ${first.join('; ').slice(0, 160)})`);
+  } catch (err) {
+    console.error(`[auto-fix] shot ${seg.index + 1}: second look failed:`, err instanceof Error ? err.message : err);
+    if (clip && seg.qc) await db.update(segments).set({ qc: { ...seg.qc, secondLook: mark(true) } }).where(eq(segments.id, seg.id)).catch(() => {});
+    if (!clip && seg.frameQc) await db.update(segments).set({ frameQc: { ...seg.frameQc, secondLook: mark(true) } }).where(eq(segments.id, seg.id)).catch(() => {});
+  }
+}
+
 function clipFaults(segs: Seg[], strict: boolean, holdDisputed: boolean): Fault[] {
   const out: Fault[] = [];
   for (const seg of segs) {
@@ -246,6 +300,9 @@ function clipFaults(segs: Seg[], strict: boolean, holdDisputed: boolean): Fault[
   }
   return out;
 }
+
+/** Faults fixed on the run's own video model even with fallbackOnFault (approachFor). */
+const ON_MAIN_MODEL = new Set(['speed', 'motion', 'unchecked']);
 
 /** The approach for this try, or null when every approach was tried for this fault. */
 function approachFor(fault: Fault, history: AutoFixAttempt[], s: AutoFixSettings, provider: string | null, fallbackDead = false): string | null {
@@ -284,7 +341,10 @@ function approachFor(fault: Fault, history: AutoFixAttempt[], s: AutoFixSettings
   if (fault.signal === 'refused' && fallback && !fallbackDead && provider !== fallback && same.length + 1 >= limit) return 'switch_provider';
   // The owner's choice (fallbackOnFault): a wrong clip is remade with the fallback model at
   // once (e.g. Grok first, Flow for the shots it got wrong); later tries stay on it (providerOf).
-  if (s.fallbackOnFault && fallback && !fallbackDead && provider !== fallback && !fault.needsFrame && !frameRedOf(seg, s.strict).length) return 'switch_provider';
+  // Not for a measured pace or motion fault (or a check that could not run): new motion words on
+  // the run's own model fix those, and the fallback spent the run's Flow credits on them (test 7,
+  // 2026-12-19: four of six fallback clips were for speed or motion and hit the 60-credit limit).
+  if (s.fallbackOnFault && fallback && !fallbackDead && provider !== fallback && !ON_MAIN_MODEL.has(fault.signal) && !fault.needsFrame && !frameRedOf(seg, s.strict).length) return 'switch_provider';
   // Refused ("prominent people"): the same words would be refused again. New words first,
   // without names, teams or lettering (the jersey in the frame stays as drawn).
   if (fault.signal === 'refused' && !used.has('rewrite_motion')) return 'rewrite_motion';
@@ -330,12 +390,17 @@ function flowCostOf(fault: Fault, approach: string, run: RunModels, provider: st
 
 /** The video model this shot's takes are made with: the last one the auto-fix switched it to, else the run's. */
 function providerOf(segJobs: Job[], runProvider: string | null): string | null {
-  const last = [...segJobs].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).find((j) => typeof j.payload?.videoProvider === 'string');
+  // A switch whose model could not take the job (its key out of credits) is not followed: back
+  // to the run's model. Test 5, 2026-12-18: four shots switched to a Grok key with no credits,
+  // then stayed on it for every try after (12 jobs, none made).
+  const last = [...segJobs]
+    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+    .find((j) => typeof j.payload?.videoProvider === 'string' && !(j.status === 'failed' && SPENT.test(j.error ?? '')));
   return (last?.payload.videoProvider as string | undefined) ?? runProvider;
 }
 
 /** Account errors: the fallback model cannot take a job now (limit reached, key out of credits, no account). */
-const SPENT = /No eligible|limit reached|Usage limit|out of credits|not enough credits|spending-limit|40[13]|503|account is resting|can be used/i;
+const SPENT = /No eligible|limit reached|Usage limit|out of credits|not enough credits|spending-limit|40[13]|503|account is resting|can be used|no longer offered|DEPRECATED_MODEL/i;
 
 /** Did the fallback model's last job, in any run in the last 6 hours, fail on its accounts? */
 async function fallbackSpent(fallback: string): Promise<boolean> {
@@ -650,6 +715,57 @@ export interface AutoFixPlan {
   stopped: string | null;
 }
 
+/**
+ * The user's Stop auto-fix: the run is left as it is now. The takes the auto-fix
+ * and the QC agent queued are cancelled (a queued one is refunded, a running one
+ * stops at the vendor), the export the autopilot started too, and a QC agent at
+ * work sees the mark and leaves (lib/social/qcReview.ts). Nothing more is fixed,
+ * approved or exported on its own until resumeAutoFix. Answers the jobs stopped.
+ */
+export async function stopAutoFix(runId: string): Promise<{ cancelled: number }> {
+  const { run } = await loadRun(runId);
+  if (!run) return { cancelled: 0 };
+  const rounds = run.qcRounds ?? null;
+  const all = await db.select().from(jobs).where(and(eq(jobs.runId, runId), inArray(jobs.kind, ['regenerate_segment', 'render_export'])));
+  const spent = all.filter((j) => j.kind === 'regenerate_segment' && autoOf(j)).reduce((n, j) => n + charged(j), 0);
+  // The mark first: a sweep or the agent that looks now already finds it.
+  await saveRounds(runId, { autoFix: { state: 'stopped', note: 'stopped by you — nothing more is fixed, approved or exported on its own', spent: +spent.toFixed(2), at: new Date().toISOString(), byUser: true } });
+  const old = timers.get(runId);
+  if (old) clearTimeout(old);
+  timers.delete(runId);
+  const open = all.filter((j) => (j.status === 'queued' || j.status === 'running') && (j.kind === 'regenerate_segment' ? byAutomation(j) : j.id === rounds?.export?.jobId));
+  for (const j of open) await cancelJob(j);
+  console.log(`[auto-fix] run ${runId}: stopped by the user (${open.length} job${open.length === 1 ? '' : 's'} cancelled)`);
+  return { cancelled: open.length };
+}
+
+/** Let the auto-fix work on the run again after Stop auto-fix; a QC agent review it ended starts again. Then sweeps. */
+export async function resumeAutoFix(runId: string): Promise<void> {
+  const { run } = await loadRun(runId);
+  const r = run?.qcRounds;
+  if (!r?.autoFix?.byUser) return autoFixRun(runId);
+  await saveRounds(runId, {
+    autoFix: { state: 'working', note: 'resumed', spent: r.autoFix.spent, at: new Date().toISOString() },
+    ...(r.agentReview?.byUser ? { agentReview: undefined } : {}),
+    ...(r.agentFrameReview?.byUser ? { agentFrameReview: undefined } : {}),
+  });
+  await autoFixRun(runId);
+}
+
+
+/**
+ * Runs whose auto-fix waits on a QC agent review that no longer runs: the process that ran it
+ * died (a worker restarted mid-review). Nothing would sweep them again; the worker does, and
+ * the sweep starts the review over (reviewBlocks is false for it).
+ */
+export async function orphanedReviews(): Promise<string[]> {
+  const rows = await db.select({ id: runs.id, q: runs.qcRounds }).from(runs).where(inArray(runs.status, ['awaiting_frame_review', 'ready']));
+  return rows
+    .filter(({ q }) => q?.autoFix?.state === 'working')
+    .filter(({ q }) => [q?.agentReview, q?.agentFrameReview].some((r) => r?.state === 'working' && !reviewBlocks(r)))
+    .map((r) => r.id);
+}
+
 /** One sweep of a run (see the top of the file). Never throws. */
 export async function autoFixRun(runId: string): Promise<void> {
   try {
@@ -739,7 +855,7 @@ async function deliver(runId: string, segs: Seg[], rounds: QcRounds | null, spen
 }
 
 async function sweep(runId: string, dry: boolean, depth = 0): Promise<{ stage: Stage | null; plan: AutoFixPlan[]; waiting: boolean }> {
-  const s = readAutoFixSettings();
+  let s = readAutoFixSettings();
   const none = { stage: null, plan: [], waiting: false };
   if (!s.enabled && !dry) {
     await approveWhenAllowed(runId);
@@ -749,6 +865,10 @@ async function sweep(runId: string, dry: boolean, depth = 0): Promise<{ stage: S
   const run = loaded.run;
   let segs = loaded.segs;
   if (!run) return none;
+  // The fallback of this run: the saved one, or under the Standard picked from the run's own model.
+  s = { ...s, fallbackVideo: fallbackFor(s, run.videoProvider ?? getSetting('VIDEO_PROVIDER')) };
+  // Stopped by the user (Stop auto-fix): the run stays as they left it until they resume.
+  if (!dry && run.qcRounds?.autoFix?.byUser && run.qcRounds.autoFix.state === 'stopped') return none;
   // A QC arena's shared start stays as drawn: it is copied, never fixed. Every arm runs the auto-fix.
   if (run.qcRounds?.arena?.arm === 'base' || run.qcRounds?.arena?.autoFix === false) return none;
   const stage: Stage | null = run.status === 'awaiting_frame_review' ? 'frame' : run.status === 'ready' ? 'clip' : null;
@@ -770,7 +890,7 @@ async function sweep(runId: string, dry: boolean, depth = 0): Promise<{ stage: S
   // The QC agent is reviewing this stage (autopilot: the frames before the clips, the clips
   // before export): its own fixes, left alone.
   const review = stage === 'frame' ? rounds?.agentFrameReview : rounds?.agentReview;
-  if (review?.state === 'working' && Date.now() - new Date(review.startedAt).getTime() < 3 * 3_600_000) return { stage, plan: [], waiting: true };
+  if (reviewBlocks(review)) return { stage, plan: [], waiting: true };
   // It finished the frames: its judgment stands (it saw what the checks flagged) — make the clips.
   if (framePilot && stage === 'frame' && review?.state === 'done') {
     await setState(runId, rounds, { state: 'working', note: `the QC agent reviewed the frames — making the clips${review.note ? ` (${review.note.slice(0, 300)})` : ''}`, spent: +segJobs.filter((j) => autoOf(j)).reduce((n, j) => n + charged(j), 0).toFixed(2) }, run.name);
@@ -837,6 +957,16 @@ async function sweep(runId: string, dry: boolean, depth = 0): Promise<{ stage: S
 
   // Shots the user keeps as they are (run page: Keep as is, or changed by hand).
   faults = faults.filter((f) => !keep.has(f.seg.id));
+
+  // A take red only for findings the check often gets wrong: looked at once more before a
+  // paid fix (Settings › secondLook). Not in a QC arena, whose arms are compared as they are.
+  if (!dry && s.secondLook && !run.qcRounds?.arena && depth < 4) {
+    const looks = faults.map((f) => ({ f, red: secondLookOf(f, s) })).filter((x): x is { f: Fault; red: { kind: string; note: string }[] } => Boolean(x.red));
+    if (looks.length) {
+      await Promise.all(looks.map((x) => takeSecondLook(x.f, x.red, s)));
+      return sweep(runId, dry, depth + 1);
+    }
+  }
 
   // Free first: a better stretch of the vendor's clip, checked like a new clip.
   if (!dry && stage === 'clip' && s.freeFixes && depth < 3) {
@@ -906,13 +1036,23 @@ async function sweep(runId: string, dry: boolean, depth = 0): Promise<{ stage: S
     const mine = all.filter((j) => !notSentJob(j));
     // Accounts busy: wait for them rather than queue again at once (each would fail the same second).
     const last = [...all].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
-    if (!dry && last && notSentJob(last)) {
+    // The fallback's account could not take it: the next try goes back to the run's own model at once.
+    const fallbackRefused = Boolean(last && last.status === 'failed' && SPENT.test(last.error ?? '') && typeof last.payload?.videoProvider === 'string' && last.payload.videoProvider !== run.videoProvider);
+    if (!dry && last && notSentJob(last) && !fallbackRefused) {
       const until = (last.finishedAt ?? last.createdAt).getTime() + busyWaitMs(last.error);
       if (Date.now() < until) {
         waiting.push(`shot ${fault.seg.index + 1}`);
         waitUntil = Math.min(waitUntil, until);
         continue;
       }
+    }
+    // The network failed take after take (not tries, so maxTries never ends it): stop rather than wait forever.
+    const netFails = all.filter((j) => notSentJob(j) && (networkFailed(j.error ?? '') || SPENT.test(j.error ?? ''))).length;
+    if (netFails >= NETWORK_STOP) {
+      const shotName = `shot ${fault.seg.index + 1}`;
+      plan.push({ shot: fault.seg.index + 1, stage: fault.stage, signal: fault.signal, reason: fault.reason, approach: null, attempt: 0, credits: 0, flowCredits: 0, stopped: `the network failed ${netFails} times` });
+      stopped.push(`${shotName}: the network failed ${netFails} times (${(last?.error ?? '').slice(0, 80)}) — check the key's server or proxy, then Resume`);
+      continue;
     }
     const ofStage = mine.filter((j) => Boolean(j.payload?.frameOnly) === (fault.stage === 'frame'));
     const attempt = ofStage.length + 2; // the first generation was try 1
@@ -933,6 +1073,28 @@ async function sweep(runId: string, dry: boolean, depth = 0): Promise<{ stage: S
     if (attempt > maxTries) {
       stop(`${maxTries} tries used (${fault.reason.slice(0, 120)})`);
       continue;
+    }
+    // The same problem on take after take: the model's limit, not bad luck (Settings › repeatStop).
+    if (s.repeatStop > 0 && !run.qcRounds?.arena) {
+      // Too still / too much motion, or played too fast: measured, so counted from the fixes made for it.
+      const measuredRepeats = fault.signal === 'motion' || fault.signal === 'speed' ? ofStage.map(autoOf).filter((a) => a?.signal === fault.signal).length + 1 : 0;
+      if (measuredRepeats >= s.repeatStop) {
+        stop(`the same ${fault.signal === 'speed' ? 'speed' : 'motion'} problem on ${measuredRepeats} takes — another take is unlikely to fix it (${fault.reason.slice(0, 120)})`);
+        continue;
+      }
+      if (fault.stage === 'clip') {
+        const rep = repeatedClipProblem(fault.seg, s.repeatStop);
+        if (rep) {
+          stop(`the same problem on ${rep.count} takes — ${rep.label}; another take is unlikely to fix it`);
+          continue;
+        }
+      } else if (!NOT_A_FINDING.has(fault.signal)) {
+        const n = frameRepeats(fault.seg, fault.signal, s.strict);
+        if (n >= s.repeatStop) {
+          stop(`the same finding (${fault.signal.replace(/_/g, ' ')}) on ${n} drawings — another redraw is unlikely to fix it (${fault.reason.slice(0, 120)})`);
+          continue;
+        }
+      }
     }
     if (fault.stage === 'clip' && !improving(fault.seg)) {
       stop(`the last ${PLATEAU} takes were no better than an earlier one (${fault.reason.slice(0, 120)})`);
@@ -1030,6 +1192,8 @@ async function approveWhenAllowed(runId: string): Promise<void> {
   const { run, segs } = await loadRun(runId);
   if (!run || run.status !== 'awaiting_frame_review' || !run.qcRounds?.autoApprove) return;
   const fix = run.qcRounds.autoFix;
+  // The user stopped the auto-fix: Approve is theirs to press.
+  if (fix?.byUser && fix.state === 'stopped') return;
   if (fix?.state === 'working' && Date.now() - new Date(fix.at).getTime() < 30 * 60_000) return;
   const review = run.qcRounds.agentFrameReview;
   if (review?.state === 'working' && Date.now() - new Date(review.startedAt).getTime() < 3 * 3_600_000) return;

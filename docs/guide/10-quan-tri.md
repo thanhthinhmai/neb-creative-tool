@@ -10,9 +10,9 @@ Mọi thứ trong bài này nằm ở [Settings](/settings). Chỉ chủ app m�
 |---|---|
 | **General** | Dịch vụ mặc định: vẽ ảnh, làm clip, giọng đọc, Claude cho kế hoạch/kiểm tra. Đổi xong có hiệu lực từ việc kế tiếp |
 | **Proxies** | Thêm proxy, gán mỗi tài khoản một proxy riêng (**Give every account its own proxy**) |
-| **Pacing** | Số clip chạy cùng lúc, giới hạn theo giờ/ngày cho mỗi loại tài khoản. Tài khoản mới tự chạy chậm trong 3 ngày đầu |
+| **Pacing** | Số clip chạy cùng lúc, số video worker làm cùng lúc (**Videos at once**, mặc định 2, chạy song song với việc làm lại cảnh), số ảnh mỗi dịch vụ API vẽ cùng lúc (**Images at once per API service**, mặc định 8), giới hạn theo giờ/ngày cho mỗi loại tài khoản. Tài khoản mới tự chạy chậm trong 3 ngày đầu |
 | **Usage** | Số việc mỗi ngày, số lần bị từ chối, tài khoản sắp chạm giới hạn |
-| **QC & auto-fix** | Bật tự sửa ảnh/clip bị lỗi, giới hạn số lần thử và ngân sách |
+| **QC & auto-fix** | Bật tự sửa ảnh/clip bị lỗi, ngân sách, credit Flow, model dự phòng. Công tắc **Follow the Standard** (bật sẵn) khoá các luật chấm và sửa theo chuẩn của app: thử tối đa 4 lần, cùng lỗi trên 3 bản thì dừng và giữ bản tốt nhất (**Stop when the same problem shows**; chữ nhỏ, logo méo hoặc tay lỗi thì dừng sau 2 bản vì làm lại hiếm khi khỏi), chấm lại lần hai trước khi sửa lỗi hay bị bắt nhầm (**Second look**). Tắt công tắc để tự chỉnh (Advanced), bấm **Reset to Standard** để quay lại chuẩn. Model dự phòng cũng theo Standard: **Automatic — from the run’s model** (video làm bằng Veo thì dự phòng là Omni 1.2 Flash, làm bằng Omni hay model khác thì dự phòng là Veo 3.1 Lite); khi tắt Standard mới tự chọn được, và nếu trùng model chính app sẽ cảnh báo |
 | **Worker** | Bộ phận chạy việc nền: đang chạy hay không, nút **Restart** |
 | **Notifications** | Báo qua Telegram, Discord, Slack |
 | **Activity** | Nhật ký sự kiện tài khoản 14 ngày gần nhất |

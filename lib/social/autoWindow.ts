@@ -2,7 +2,7 @@ import type { segments } from '../db/schema';
 import { probeDuration } from '../render/ffmpeg';
 import { localPath } from '../storage';
 import { compareTracks, measureIssues, MEASURE_LIMITS, motionTrack, type ClipMeasure, type MotionTrack } from './clipMeasure';
-import type { QcIssue } from './clipQcTypes';
+import { RECUT_SPEED, type QcIssue } from './clipQcTypes';
 
 /**
  * The free fix before any regeneration: find the stretch of the vendor's clip
@@ -296,9 +296,10 @@ export async function bestWindows(
   const [raw, ref] = await Promise.all([motionTrack(rawFile, 0, rawLen), motionTrack(refFile, referenceStartS, span)]);
   if (!raw || !ref) return [];
   const person = seg.shotType === 'character';
-  // A person plays near real time (the user's "lúc nhanh lúc chậm"); a product shot may be squeezed, up to all of the clip.
-  const minLen = Math.max(0.3, seconds * (person ? limits.speedMin : 0.8));
-  const maxLen = Math.min(rawLen, seconds * (person ? limits.speedMax : rawLen / seconds));
+  // Every shot plays near real time (RECUT_SPEED), within the person speed limits too:
+  // a squeezed or slowed stretch reads as fast-forward or slow motion inside the shot.
+  const minLen = Math.max(0.3, seconds * Math.max(RECUT_SPEED.min, person ? limits.speedMin : 0));
+  const maxLen = Math.min(rawLen, seconds * Math.min(RECUT_SPEED.max, person ? limits.speedMax : Infinity));
   if (minLen > maxLen) return [];
 
   const judge = (fromS: number, len: number) => {

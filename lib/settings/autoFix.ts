@@ -12,6 +12,11 @@ import { profileDir } from '../browser/chrome';
  * without a restart. Kept in the settings backup (lib/accounts/backup.ts).
  */
 export interface AutoFixSettings {
+  /**
+   * Follow the Standard (STANDARD below): the rules of how the QC judges and fixes are the
+   * app's, the same in every install. Off = Advanced: the owner sets them. On by default.
+   */
+  standard: boolean;
   enabled: boolean;
   /** Fix red start/end frames (redraw / zoom out) at the frame review. */
   frames: boolean;
@@ -25,6 +30,18 @@ export interface AutoFixSettings {
   sameFault: number;
   /** Refusals (Flow "prominent people"…) before the approach changes. */
   refusals: number;
+  /**
+   * The same problem on this many takes of a shot (the first included) stops the shot: it
+   * keeps its best take, or waits for a person. 0 = off. The owner's ask (2026-12-18): a
+   * Purdy clone's shot 1 garbled the small "2026" on 5 Omni takes in a row (21 minutes).
+   */
+  repeatStop: number;
+  /**
+   * Before a paid fix of a finding that is often wrong (set, framing, camera, motion,
+   * ending…), the check looks at the same take once more; only a finding the second look
+   * also makes is fixed. Product and lettering findings are fixed at once. On by default.
+   */
+  secondLook: boolean;
   /** Credits the auto-fix may spend on one run; 0 = no limit. */
   budget: number;
   /**
@@ -75,7 +92,10 @@ export interface AutoFixSettings {
    * itself: the QC agent or the user looks first. On by default.
    */
   holdDisputed: boolean;
-  /** Video model to switch a shot to after its refusals (Flow "prominent people"); empty = never switch. */
+  /**
+   * Video model to switch a shot to after its refusals (Flow "prominent people"); empty = never
+   * switch; FALLBACK_AUTO = picked from the run's own model (fallbackFor), as the Standard does.
+   */
   fallbackVideo: string;
   /** A clip the check finds wrong is remade with `fallbackVideo` from its first retry (not only after refusals). */
   fallbackOnFault: boolean;
@@ -100,6 +120,7 @@ export interface AutoFixSettings {
 }
 
 export const AUTO_FIX_DEFAULTS: AutoFixSettings = {
+  standard: true,
   enabled: false,
   frames: true,
   clips: true,
@@ -107,8 +128,10 @@ export const AUTO_FIX_DEFAULTS: AutoFixSettings = {
   maxTries: 5,
   sameFault: 3,
   refusals: 2,
+  repeatStop: 3,
+  secondLook: true,
   budget: 30,
-  flowCredits: 60,
+  flowCredits: 100,
   speedMin: 0.8,
   speedMax: 1.25,
   motion: true,
@@ -132,10 +155,79 @@ export const AUTO_FIX_DEFAULTS: AutoFixSettings = {
   agentFrameGens: 2,
 };
 
+/**
+ * The Standard (the owner's call, 2026-12-18): how the QC judges and fixes, the same in
+ * every install, measured on the QC arena and the Purdy / 49ers clones. While `standard`
+ * is on these win over what is saved, and saving another value is refused. What costs the
+ * owner money or depends on their accounts is left to them: whether auto-fix and the
+ * autopilot run at all, the budget, the Flow credits. The fallback model is the Standard's too
+ * (the owner's call, 2026-12-21): picked from each run's own model (fallbackFor) — a model
+ * chosen by hand went stale twice (a Grok key out of credits, Flow retiring Veo Fast).
+ */
+export const STANDARD = {
+  fallbackVideo: 'auto',
+  frames: true,
+  clips: true,
+  rounds: true,
+  maxTries: 4,
+  sameFault: 2,
+  repeatStop: 3,
+  secondLook: true,
+  refusals: 2,
+  strict: false,
+  freeFixes: true,
+  // Banned: re-timing a stretch inside a shot (no clip-edit jump fixes).
+  warp: false,
+  holdDisputed: true,
+  bestTake: true,
+  speedMin: 0.95,
+  speedMax: 1.25,
+  motionPlan: true,
+  motion: true,
+  skipStillReference: true,
+  motionMin: 0.6,
+  motionMax: 1.6,
+  stillShots: false,
+  agentFrameReview: true,
+  agentFrameGens: 2,
+  agentReview: true,
+  agentGens: 2,
+  fallbackOnFault: true,
+} as const satisfies Partial<AutoFixSettings>;
+
+/** fallbackVideo value: the fallback is picked from the run's own model (fallbackFor). */
+export const FALLBACK_AUTO = 'auto';
+
+/**
+ * The fallback of a run whose video model is `main`, under FALLBACK_AUTO: another family on a
+ * model that is offered now (Flow kept only Veo 3.1 - Lite and Omni 1.2 Flash, 2026-12-05).
+ * Any Veo (Flow, Gemini API…) → Omni 1.2 Flash; Omni or any other model → Veo 3.1 - Lite.
+ */
+export function autoFallback(main: string | null | undefined): string {
+  const m = (main ?? '').toLowerCase();
+  if (/veo/.test(m)) return 'flow:Omni 1.2 Flash';
+  return 'flow:Veo 3.1 - Lite';
+}
+
+/** The fallback video model for a run whose own model is `main`: the saved one, or picked from `main`. */
+export function fallbackFor(s: Pick<AutoFixSettings, 'fallbackVideo'>, main: string | null | undefined): string {
+  const v = s.fallbackVideo.trim();
+  return v === FALLBACK_AUTO ? autoFallback(main) : v;
+}
+
+export type StandardKey = keyof typeof STANDARD;
+export const STANDARD_KEYS = Object.keys(STANDARD) as StandardKey[];
+
 const file = () => path.join(path.dirname(profileDir('flow')), 'auto-fix-settings.json');
 
-export function readAutoFixSettings(): AutoFixSettings {
+/** What is saved, the Standard not applied. */
+function readSaved(): AutoFixSettings {
   return { ...AUTO_FIX_DEFAULTS, ...readJson<Partial<AutoFixSettings>>(file(), () => ({})) };
+}
+
+export function readAutoFixSettings(): AutoFixSettings {
+  const saved = readSaved();
+  return saved.standard ? { ...saved, ...STANDARD } : saved;
 }
 
 function int(v: unknown, label: string, min: number, max: number): number {
@@ -151,8 +243,17 @@ function num(v: unknown, label: string, min: number, max: number): number {
 }
 
 export function saveAutoFixSettings(input: Partial<AutoFixSettings>): AutoFixSettings {
-  const next = { ...readAutoFixSettings() };
-  for (const k of ['enabled', 'frames', 'clips', 'rounds', 'motion', 'skipStillReference', 'motionPlan', 'stillShots', 'autopilot', 'strict', 'freeFixes', 'warp', 'holdDisputed', 'fallbackOnFault', 'bestTake', 'agentReview', 'agentFrameReview'] as const) if (input[k] !== undefined) next[k] = Boolean(input[k]);
+  const saved = readSaved();
+  const standard = input.standard === undefined ? saved.standard : Boolean(input.standard);
+  if (standard) {
+    // A Standard value sent back unchanged (a form saving every field) is fine; another one is not.
+    const changed = STANDARD_KEYS.filter((k) => input[k] !== undefined && String(input[k]) !== String(STANDARD[k]));
+    if (changed.length) throw new Error(`${changed.join(', ')} follow${changed.length === 1 ? 's' : ''} the Standard. Turn the Standard off (Advanced) to change ${changed.length === 1 ? 'it' : 'them'}.`);
+  }
+  // Leaving the Standard starts Advanced from the Standard's values, not from older saved ones.
+  const next: AutoFixSettings = saved.standard && !standard ? { ...saved, ...STANDARD } : { ...saved };
+  next.standard = standard;
+  for (const k of ['enabled', 'frames', 'clips', 'rounds', 'motion', 'skipStillReference', 'motionPlan', 'stillShots', 'autopilot', 'strict', 'freeFixes', 'warp', 'holdDisputed', 'fallbackOnFault', 'bestTake', 'agentReview', 'agentFrameReview', 'secondLook'] as const) if (input[k] !== undefined) next[k] = Boolean(input[k]);
   if (input.fallbackVideo !== undefined) {
     const v = String(input.fallbackVideo ?? '').trim();
     if (v.length > 80) throw new Error('Fallback video model: at most 80 characters.');
@@ -162,6 +263,7 @@ export function saveAutoFixSettings(input: Partial<AutoFixSettings>): AutoFixSet
   if (input.sameFault !== undefined) next.sameFault = int(input.sameFault, 'Same fault before changing approach', 1, 20);
   if (input.agentFrameGens !== undefined) next.agentFrameGens = int(input.agentFrameGens, 'QC agent redraws per frame', 0, 10);
   if (input.agentGens !== undefined) next.agentGens = int(input.agentGens, 'QC agent generations per shot', 0, 10);
+  if (input.repeatStop !== undefined) next.repeatStop = int(input.repeatStop, 'Stop when the same problem shows', 0, 20);
   if (input.refusals !== undefined) next.refusals = int(input.refusals, 'Refusals before changing approach', 1, 20);
   if (input.budget !== undefined) next.budget = num(input.budget, 'Budget per run', 0, 100000);
   if (input.flowCredits !== undefined) next.flowCredits = int(input.flowCredits, 'Flow credits per run', 0, 100000);
@@ -170,5 +272,5 @@ export function saveAutoFixSettings(input: Partial<AutoFixSettings>): AutoFixSet
   if (input.motionMin !== undefined) next.motionMin = num(input.motionMin, 'Least motion', 0, 1);
   if (input.motionMax !== undefined) next.motionMax = num(input.motionMax, 'Most motion', 1, 20);
   writeJson(file(), next);
-  return next;
+  return next.standard ? { ...next, ...STANDARD } : next;
 }

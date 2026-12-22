@@ -106,6 +106,8 @@ function messageFor(rpc: string, reason: string | null, raw: string): string {
   if (/CONCURRENT_LIMIT|ALREADY_IN_PROGRESS|THROTTLED/.test(r)) return `Flow: too many jobs at once on this account (${r}).`;
   if (/MODEL_ACCESS_DENIED/.test(r)) return `Flow: this account's plan cannot use that model (${r}).`;
   if (/USER_BANNED|REGION/.test(r)) return `Flow: the account is blocked (${r}).`;
+  // The model was taken off Flow (Veo 3.1 - Fast, 2026-12-05): no account can make it. Read from the raw answer too (the reason sits in a nested ErrorInfo).
+  if (/DEPRECATED_MODEL/.test(r) || /DEPRECATED_MODEL/.test(raw)) return 'Flow: this video model is no longer offered by Flow (DEPRECATED_MODEL_KEY). Pick another model.';
   if (r) return `Flow: generation failed — ${r}.`;
   return `Flow: generation failed — ${rpc} answered ${raw.slice(0, 200)}`;
 }

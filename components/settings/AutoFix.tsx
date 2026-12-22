@@ -2,8 +2,10 @@
 
 import { useEffect, useState } from 'react';
 import { Button, Card, CardHeader, Field, Input, Notice, Switch, toast } from '@/components/ui';
+import { ModelPicker, offeredModel, useModelOptions, type ModelOption } from '@/components/ModelPicker';
 
 interface Settings {
+  standard: boolean;
   enabled: boolean;
   frames: boolean;
   clips: boolean;
@@ -11,6 +13,8 @@ interface Settings {
   maxTries: number;
   sameFault: number;
   refusals: number;
+  repeatStop: number;
+  secondLook: boolean;
   budget: number;
   flowCredits: number;
   speedMin: number;
@@ -35,11 +39,12 @@ interface Settings {
   agentFrameGens: number;
 }
 
-type NumKey = 'agentFrameGens' | 'agentGens' | 'maxTries' | 'sameFault' | 'refusals' | 'budget' | 'flowCredits' | 'speedMin' | 'speedMax' | 'motionMin' | 'motionMax';
+type NumKey = 'agentFrameGens' | 'agentGens' | 'maxTries' | 'sameFault' | 'repeatStop' | 'refusals' | 'budget' | 'flowCredits' | 'speedMin' | 'speedMax' | 'motionMin' | 'motionMax';
 
 const NUMBERS: { key: NumKey; label: string; hint: string; motion?: boolean }[] = [
   { key: 'maxTries', label: 'Tries per frame or clip', hint: 'The first generation included. After this the shot stops and you are told.' },
   { key: 'sameFault', label: 'Same fault before changing approach', hint: 'Then: the QC’s rewritten prompt, no end frame, a new start frame — not the same take again.' },
+  { key: 'repeatStop', label: 'Stop when the same problem shows', hint: 'On this many takes of a shot (the first included) — garbled lettering, a spin, hands, too still: the shot keeps its best take instead of trying again. 0 = off.' },
   { key: 'refusals', label: 'Refusals before changing approach', hint: 'Flow “prominent people” and other refusals.' },
   { key: 'agentFrameGens', label: 'QC agent redraws per frame', hint: 'What the QC agent may spend on the frames of one shot in its frame review, before the clips are made. 0 = earlier versions only.' },
   { key: 'agentGens', label: 'QC agent generations per shot', hint: 'What the QC agent may spend on one shot in its review, besides free cuts and earlier takes. 0 = free fixes only.' },
@@ -52,6 +57,21 @@ const NUMBERS: { key: NumKey; label: string; hint: string; motion?: boolean }[] 
 ];
 
 /**
+ * The fallback's choices: "never switch" first, then the video models a new video
+ * can pick (the environment's default left out: it is the run's own model). A
+ * value saved by hand that is not in the list stays shown as it is.
+ */
+function fallbackOptions(video: ModelOption[], current: string): ModelOption[] {
+  const none: ModelOption = { id: '', label: 'None — never switch', detail: 'A refused or wrong shot keeps trying with the run’s own model.', source: 'default', available: true };
+  // The Standard's choice (lib/settings/autoFix.ts autoFallback): another family than each run's own model.
+  const auto: ModelOption = { id: 'auto', label: 'Automatic — from the run’s model', detail: 'Veo runs → Omni 1.2 Flash; Omni and any other model → Veo 3.1 - Lite.', source: 'default', available: true };
+  const list = video.filter((m) => m.id !== 'default');
+  const known = !current || current === 'auto' || list.some((m) => m.id === current && offeredModel(m));
+  const own: ModelOption[] = known ? [] : [{ id: current, label: current, detail: 'Saved earlier by name.', source: 'default', available: true }];
+  return [auto, none, ...own, ...list];
+}
+
+/**
  * Settings › QC & auto-fix (lib/settings/autoFix.ts, lib/queue/autoFix.ts):
  * the worker regenerates what QC marks red until it passes, within limits.
  */
@@ -59,8 +79,13 @@ export function AutoFixSection() {
   const [s, setS] = useState<Settings | null>(null);
   const [form, setForm] = useState<Record<NumKey, string> | null>(null);
   const [busy, setBusy] = useState(false);
+  const [standard, setStandard] = useState<Partial<Settings>>({});
+  const [mainVideo, setMainVideo] = useState<string | null>(null);
+  const models = useModelOptions();
 
-  const load = (next: Settings) => {
+  const load = (next: Settings, d?: { standard?: Partial<Settings>; mainVideo?: string }) => {
+    if (d?.standard) setStandard(d.standard);
+    if (d?.mainVideo !== undefined) setMainVideo(d.mainVideo);
     setS(next);
     setForm(Object.fromEntries(NUMBERS.map((n) => [n.key, String(next[n.key])])) as Record<NumKey, string>);
   };
@@ -68,7 +93,7 @@ export function AutoFixSection() {
   useEffect(() => {
     fetch('/api/settings/auto-fix')
       .then((r) => r.json())
-      .then((d) => d.settings && load(d.settings))
+      .then((d) => d.settings && load(d.settings, d))
       .catch(() => toast('Could not read the settings.', { tone: 'error' }));
   }, []);
 
@@ -78,7 +103,7 @@ export function AutoFixSection() {
       const r = await fetch('/api/settings/auto-fix', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch) });
       const d = await r.json();
       if (!r.ok) throw new Error(d.error ?? 'Could not save.');
-      load(d.settings);
+      load(d.settings, d);
       toast('Saved.');
     } catch (err) {
       toast(err instanceof Error ? err.message : String(err), { tone: 'error' });
@@ -96,9 +121,37 @@ export function AutoFixSection() {
   }
 
   const dirty = NUMBERS.some((n) => form[n.key] !== String(s[n.key]));
+  /** Set by the Standard while it is on: shown, not changed. */
+  const locked = (k: keyof Settings) => s.standard && k in standard;
+  const saveNumbers = () => void save(Object.fromEntries(NUMBERS.filter((n) => !locked(n.key)).map((n) => [n.key, Number(form[n.key])])));
+  const sameAsMain = Boolean(s.fallbackVideo && s.fallbackVideo !== 'auto' && mainVideo && s.fallbackVideo === mainVideo);
 
   return (
     <div className="space-y-4">
+      <Card>
+        <CardHeader
+          title="Standard"
+          description="How the QC judges and fixes — the same in every install of the app. While it is on, the rules below are set by the app and shown locked; what costs you money or depends on your accounts (auto-fix on or off, the autopilot, the budget, Flow credits, the fallback model) stays yours."
+        />
+        <div className="space-y-3">
+          <Switch checked={s.standard} disabled={busy} onChange={(on) => void save({ standard: on })} label="Follow the Standard (recommended)" />
+          {s.standard ? (
+            <Notice tone="info">The locked settings below follow the Standard. A new version of the app may tune them.</Notice>
+          ) : (
+            <Notice
+              tone="warn"
+              action={
+                <Button size="sm" variant="secondary" disabled={busy} onClick={() => void save({ standard: true })}>
+                  Reset to Standard
+                </Button>
+              }
+            >
+              Advanced: you set the rules yourself, starting from the Standard. The QC may fix less, or spend more, than the Standard does.
+            </Notice>
+          )}
+        </div>
+      </Card>
+
       <Card>
         <CardHeader
           title="QC & auto-fix"
@@ -115,9 +168,9 @@ export function AutoFixSection() {
             <Notice tone="info">Off: the QC only reports. Nothing is made again unless you press Redraw or Regenerate.</Notice>
           )}
           <div className="grid gap-2 sm:grid-cols-3">
-            <Switch checked={s.frames} disabled={busy} onChange={(on) => void save({ frames: on })} label="Fix frames at the review" />
-            <Switch checked={s.clips} disabled={busy} onChange={(on) => void save({ clips: on })} label="Fix clips" />
-            <Switch checked={s.rounds} disabled={busy} onChange={(on) => void save({ rounds: on })} label="Whole-video rounds + speed" />
+            <Switch checked={s.frames} disabled={busy || locked('frames')} onChange={(on) => void save({ frames: on })} label="Fix frames at the review" />
+            <Switch checked={s.clips} disabled={busy || locked('clips')} onChange={(on) => void save({ clips: on })} label="Fix clips" />
+            <Switch checked={s.rounds} disabled={busy || locked('rounds')} onChange={(on) => void save({ rounds: on })} label="Whole-video rounds + speed" />
           </div>
         </div>
       </Card>
@@ -136,59 +189,85 @@ export function AutoFixSection() {
           />
           <Switch
             checked={s.strict}
-            disabled={busy}
+            disabled={busy || locked('strict')}
             onChange={(on) => void save({ strict: on })}
             label="Strict: minor findings on motion, timing, camera, ending, hands and the person count as red"
           />
           <Switch
             checked={s.freeFixes}
-            disabled={busy}
+            disabled={busy || locked('freeFixes')}
             onChange={(on) => void save({ freeFixes: on })}
             label="Free fix first (trims the clip — off by default): try the stretches of the vendor’s clip that follow the reference best, checked like a new clip"
           />
           <Switch
             checked={s.warp}
-            disabled={busy || !s.freeFixes}
+            disabled={busy || !s.freeFixes || locked('warp')}
             onChange={(on) => void save({ warp: on })}
             label="Free fix: also re-time a stretch — faster where the clip dawdles, slower where it rushes — so its moves land where the reference’s do"
           />
           <Switch
             checked={s.holdDisputed}
-            disabled={busy}
+            disabled={busy || locked('holdDisputed')}
             onChange={(on) => void save({ holdDisputed: on })}
             label="Disputed findings wait: a motion or camera finding the measured motion contradicts is not remade by itself — the QC agent or you look first"
           />
           <Switch
+            checked={s.secondLook}
+            disabled={busy || locked('secondLook')}
+            onChange={(on) => void save({ secondLook: on })}
+            label="Second look: a take red only for findings the check often gets wrong (set, framing, camera, motion, ending) is checked once more before it is fixed — product and lettering faults are fixed at once"
+          />
+          <Switch
             checked={s.bestTake}
-            disabled={busy}
+            disabled={busy || locked('bestTake')}
             onChange={(on) => void save({ bestTake: on })}
             label="Autopilot: a shot out of tries keeps its best take and the video goes on"
           />
           <Switch
             checked={s.agentFrameReview}
-            disabled={busy || !s.autopilot}
+            disabled={busy || !s.autopilot || locked('agentFrameReview')}
             onChange={(on) => void save({ agentFrameReview: on })}
             label="Autopilot: before the clips are made, the QC agent reviews every frame against the reference and the photos and redraws what is wrong (uses the Claude plan)"
           />
           <Switch
             checked={s.agentReview}
-            disabled={busy || !s.autopilot}
+            disabled={busy || !s.autopilot || locked('agentReview')}
             onChange={(on) => void save({ agentReview: on })}
             label="Autopilot: before export, the QC agent reviews every clip against the reference and fixes what a viewer would see (uses the Claude plan)"
           />
           <Switch
             checked={s.fallbackOnFault}
-            disabled={busy || !s.fallbackVideo}
+            disabled={busy || !s.fallbackVideo || locked('fallbackOnFault')}
             onChange={(on) => void save({ fallbackOnFault: on })}
             label="A clip the QC finds wrong is remade with the video model below at once, not only after refusals"
           />
-          <Field label="Video model after refusals" hint="A shot refused this many times (Refusals, below) is made with this model instead — e.g. grok. Empty = never switch.">
-            <Input
-              defaultValue={s.fallbackVideo}
-              disabled={busy}
-              onBlur={(e) => e.currentTarget.value.trim() !== s.fallbackVideo && void save({ fallbackVideo: e.currentTarget.value.trim() })}
-            />
-          </Field>
+          <div>
+            {locked('fallbackVideo') ? (
+              <div className="rounded-xl border border-black/[0.08] px-4 py-3">
+                <p className="text-[12.5px] font-medium text-ink-2">Video model after refusals</p>
+                <p className="mt-1 text-[13.5px]">Automatic — from the run’s model (the Standard)</p>
+                <p className="mt-0.5 text-caption text-ink-3">Veo runs → Omni 1.2 Flash; Omni and any other model → Veo 3.1 - Lite.</p>
+              </div>
+            ) : (
+              <ModelPicker
+                variant="dropdown"
+                title="Video model after refusals"
+                name="fallback-video"
+                options={fallbackOptions(models.video, s.fallbackVideo)}
+                value={s.fallbackVideo}
+                onChange={(id) => !busy && id !== s.fallbackVideo && void save({ fallbackVideo: id })}
+              />
+            )}
+            {sameAsMain && (
+              <Notice tone="warn" className="mt-2">
+                This is the main video model (Settings › General), so nothing switches: a refused or wrong shot is made again with the same model. Pick another one.
+              </Notice>
+            )}
+            <p className="mt-1 text-caption text-ink-3">
+              A shot refused this many times (Refusals, below) is made with this model instead. Pick another family than the run’s own (Grok API runs → Veo), or the
+              same mistakes come back.
+            </p>
+          </div>
         </div>
       </Card>
 
@@ -201,7 +280,7 @@ export function AutoFixSection() {
               size="sm"
               variant="primary"
               disabled={busy || !dirty}
-              onClick={() => void save(Object.fromEntries(NUMBERS.map((n) => [n.key, Number(form[n.key])])))}
+              onClick={saveNumbers}
             >
               Save limits
             </Button>
@@ -210,7 +289,7 @@ export function AutoFixSection() {
         <div className="grid gap-4 sm:grid-cols-2">
           {NUMBERS.filter((n) => !n.motion).map((n) => (
             <Field key={n.key} label={n.label} hint={n.hint}>
-              <Input inputMode="decimal" value={form[n.key]} onChange={(e) => setForm({ ...form, [n.key]: e.target.value })} />
+              <Input inputMode="decimal" disabled={locked(n.key)} value={form[n.key]} onChange={(e) => setForm({ ...form, [n.key]: e.target.value })} />
             </Field>
           ))}
         </div>
@@ -224,7 +303,7 @@ export function AutoFixSection() {
               size="sm"
               variant="primary"
               disabled={busy || !dirty}
-              onClick={() => void save(Object.fromEntries(NUMBERS.map((n) => [n.key, Number(form[n.key])])))}
+              onClick={saveNumbers}
             >
               Save
             </Button>}
@@ -232,27 +311,27 @@ export function AutoFixSection() {
         <div className="space-y-3">
           <Switch
             checked={s.motionPlan}
-            disabled={busy}
+            disabled={busy || locked('motionPlan')}
             onChange={(on) => void save({ motionPlan: on })}
             label="Before the clips: rate each shot’s risk of coming out still, and rewrite the motion of shots the reference moves by its product (free)"
           />
           <Switch
             checked={s.stillShots}
-            disabled={busy}
+            disabled={busy || locked('stillShots')}
             onChange={(on) => void save({ stillShots: on })}
             label="Still shots without a video model (off by default): a shot that is a still picture in the reference — frozen, or one picture zoomed and panned evenly — is made from our frame with the same measured move. Never used for shots the reference filmed. New clones only; Regenerate in the editor makes a real clip."
           />
-          <Switch checked={s.motion} disabled={busy} onChange={(on) => void save({ motion: on })} label="Check motion vs reference" />
+          <Switch checked={s.motion} disabled={busy || locked('motion')} onChange={(on) => void save({ motion: on })} label="Check motion vs reference" />
           <Switch
             checked={s.skipStillReference}
-            disabled={busy || !s.motion}
+            disabled={busy || !s.motion || locked('skipStillReference')}
             onChange={(on) => void save({ skipStillReference: on })}
             label="Ignore shots where the reference is nearly still (the ratio means nothing there)"
           />
           <div className="grid gap-4 sm:grid-cols-2">
             {NUMBERS.filter((n) => n.motion).map((n) => (
               <Field key={n.key} label={n.label} hint={n.hint}>
-                <Input inputMode="decimal" disabled={!s.motion} value={form[n.key]} onChange={(e) => setForm({ ...form, [n.key]: e.target.value })} />
+                <Input inputMode="decimal" disabled={!s.motion || locked(n.key)} value={form[n.key]} onChange={(e) => setForm({ ...form, [n.key]: e.target.value })} />
               </Field>
             ))}
           </div>

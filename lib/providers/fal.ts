@@ -240,7 +240,12 @@ export class FalImageProvider implements ImageProvider {
     this.name = `fal:${opts.editModel ?? FAL_IMAGE_MODEL}`;
   }
 
-  async generate(req: ImageRequest): Promise<ImageResult> {
+  /** Settings › Pacing › Images at once per API service. */
+  generate(req: ImageRequest): Promise<ImageResult> {
+    return withApiSlot('fal-image', () => this.draw(req), 'apiImages');
+  }
+
+  private async draw(req: ImageRequest): Promise<ImageResult> {
     const refs = (req.referenceUrls ?? []).filter(Boolean).slice(0, this.maxRefs);
 
     // With reference images this becomes an EDIT call, which is how identity

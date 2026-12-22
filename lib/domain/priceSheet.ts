@@ -2,6 +2,7 @@ import { claudeModel } from '../anthropic';
 import { FAL_IMAGE_MODEL, FAL_IMAGE_EDIT_MODEL, FAL_REPLICA_IMAGE_MODEL, FAL_VIDEO_MODEL, FAL_VIDEO_RESOLUTION } from '../providers/fal';
 import { GROK_VIDEO_RESOLUTION } from '../providers/grok';
 import { OPENAI_IMAGE_MODEL } from '../providers/openai';
+import { GEMINI_IMAGE_MODELS } from '../providers/models';
 import { videoProviderFor } from '../providers';
 import type { PriceSheet } from './pricing';
 import { billingEnabled } from './billing';
@@ -102,6 +103,12 @@ function vendorOf(choice: string | null | undefined, setting: 'IMAGE_PROVIDER' |
   return !vendor || vendor === 'mock' ? 'fal' : vendor;
 }
 
+/** The model part of a choice ("vendor:model"), the run's own else the default's. */
+function modelOfChoice(choice: string | null | undefined, setting: 'IMAGE_PROVIDER' | 'VIDEO_PROVIDER'): string | null {
+  const raw = choice && choice !== 'default' ? choice : getSetting(setting);
+  return raw && raw.includes(':') ? raw.slice(raw.indexOf(':') + 1) : null;
+}
+
 /** Image and video vendors that bill a plan the user already pays for, not per item. */
 const PLAN_IMAGE = new Set(['flow', 'chatgpt', 'codex']);
 const PLAN_VIDEO = new Set(['flow', 'grokweb']);
@@ -113,6 +120,9 @@ const PLAN_VIDEO = new Set(['flow', 'grokweb']);
  * price guides, checked 2026-11-20 — OpenAI's own calculator does not cover 2.5.
  */
 const OPENAI_IMAGE_USD: Record<string, number> = { low: 0.005, medium: 0.041, high: 0.165, auto: 0.165 };
+
+/** Google's list price per image (≤2K) on the Gemini API; another model is quoted at the dearest. */
+const GEMINI_IMAGE_USD: Record<string, number> = { 'gemini-2.5-flash-image': 0.039, 'gemini-3-pro-image-preview': 0.134 };
 
 /**
  * The prices that apply to a run. Pass the run's own models: a run drawn on
@@ -139,7 +149,11 @@ export function currentPriceSheet(models: ModelChoices = {}): PriceSheet {
   } else if (imageVendor === 'openai') {
     const quality = process.env.OPENAI_IMAGE_QUALITY ?? 'medium';
     imageUsd = replicaImageUsd = priced(OPENAI_IMAGE_USD, quality, 'OpenAI image quality');
-    imageBasis = `${OPENAI_IMAGE_MODEL} (${quality})`;
+    imageBasis = `${modelOfChoice(models.imageProvider, 'IMAGE_PROVIDER') ?? OPENAI_IMAGE_MODEL} (${quality})`;
+  } else if (imageVendor === 'gemini') {
+    const model = modelOfChoice(models.imageProvider, 'IMAGE_PROVIDER') ?? GEMINI_IMAGE_MODELS[0];
+    imageUsd = replicaImageUsd = GEMINI_IMAGE_USD[model] ?? Math.max(...Object.values(GEMINI_IMAGE_USD));
+    imageBasis = `${model} (Gemini API)`;
   } else {
     // A frame with a continuity reference goes to the edit endpoint; both must be
     // priced, and a run is quoted at the dearer of the two.

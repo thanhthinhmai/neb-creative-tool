@@ -30,6 +30,7 @@ import { assessMotion } from '../social/motionRisk';
 import { readAutoFixSettings } from '../settings/autoFix';
 import { isCancelled, runCancellable, throwIfCancelled, watchForStop } from '../providers/cancel';
 import { save, localPath, persistRemote } from '../storage';
+import { noteStage } from '../runMetrics';
 import { RUN_STAGES, type GenLength, type RunStage, type StageProgress } from '../domain/types';
 
 /**
@@ -85,8 +86,11 @@ type Stages = Partial<Record<RunStage, StageProgress>>;
 
 async function setStage(runId: string, stage: RunStage, progress: StageProgress): Promise<void> {
   const [row] = await db.select({ stages: runs.stages }).from(runs).where(eq(runs.id, runId));
+  const before = ((row?.stages ?? {}) as Stages)[stage]?.state;
   const stages = { ...((row?.stages ?? {}) as Stages), [stage]: progress };
   await db.update(runs).set({ stages, updatedAt: new Date() }).where(eq(runs.id, runId));
+  // The stage's start and end, for the run's timings (lib/runMetrics.ts).
+  if (before !== progress.state) noteStage(runId, stage, progress.state);
 }
 
 function initialStages(): Stages {
@@ -440,9 +444,10 @@ export async function generateMedia(
 
   // Identity portraits first: every character shot below uses its character's
   // portrait to hold the face, instead of the previous frame (lib/queue/identity.ts).
-  const portraits = needFrames.some((r) => r.characterKey)
-    ? await characterPortraits(run, image)
-    : new Map<string, string>();
+  // Started here and awaited only by the shots with a person: a product shot draws at once.
+  const portraitsReady: Promise<Map<string, string>> = needFrames.some((r) => r.characterKey)
+    ? characterPortraits(run, image).catch(() => new Map<string, string>())
+    : Promise.resolve(new Map<string, string>());
 
   let framesReady = rows.length - needFrames.length;
   let framesFailed = 0;
@@ -501,14 +506,27 @@ export async function generateMedia(
 
       // The portrait holds the face. Only without one does the shot chain off
       // the previous frame of the character — and so have to wait for it.
-      const portrait = seg.characterKey ? portraits.get(seg.characterKey) : undefined;
+      const portrait = seg.characterKey ? (await portraitsReady).get(seg.characterKey) : undefined;
       if (seg.continuityRef && !portrait) await frameDone.get(seg.continuityRef);
       const ref = seg.continuityRef && !portrait ? rows.find((r) => r.key === seg.continuityRef) : null;
       // The same place as an earlier shot: wait for its frame, then hand it on
       // as the set. Points backwards too, so it cannot deadlock either.
       // Only an earlier shot is waited for: a set picked by hand on the run page can point forward.
-      const setRow = seg.setRef ? rows.find((r) => r.key === seg.setRef) : undefined;
+      const parentSet = seg.setRef ? rows.find((r) => r.key === seg.setRef) : undefined;
+      // Up the chain to the first shot of that place (4 on 2, 2 on 1: 4 takes 1), so every shot
+      // of one place waits for one frame — two waves at most instead of one per link. Its own
+      // set when the first one has no frame (it failed).
+      let setRow = parentSet;
+      for (let hops = 0; setRow?.setRef && hops < 10; hops++) {
+        const up = rows.find((r) => r.key === setRow!.setRef);
+        if (!up || up.index >= setRow.index) break;
+        setRow = up;
+      }
       if (setRow && setRow.index < seg.index) await frameDone.get(setRow.key);
+      if (setRow && !setRow.frameUrl && parentSet && parentSet !== setRow) {
+        if (parentSet.index < seg.index) await frameDone.get(parentSet.key);
+        setRow = parentSet;
+      }
       const setFrame = setRow?.frameUrl ?? null;
       await markWorking(seg.id, 'frame_working');
 
@@ -519,6 +537,12 @@ export async function generateMedia(
           shot: { ...seg, sceneUrl: seg.sceneUrl, talentUrl: portrait ?? null, setUrls: setFrame && !setFrame.startsWith('mock://') ? [setFrame] : [] },
           image: replicaImageProviderFor(run.imageProvider),
           aspectRatio: run.aspectRatio,
+          // The shots that take this one as their set need only its start frame: let them go now,
+          // not after the end frame and the check (a wave of ~1.5 minutes less each).
+          onStart: (url) => {
+            seg.frameUrl = url;
+            release.get(seg.key)?.();
+          },
         });
         seg.frameUrl = drawn.frameUrl;
         seg.endFrameUrl = drawn.endFrameUrl;
@@ -583,6 +607,9 @@ export async function generateMedia(
       // https, and the vendor's copy expires — keeping their URL exports black
       // frames today and loses the run's media tomorrow.
       const imageUrl = await removeLetterbox(await persistRemote(generated.imageUrl, 'jpg'));
+      // The start frame is what later shots chain off: they go now, not after the end frame and the check.
+      seg.frameUrl = imageUrl;
+      release.get(seg.key)?.();
 
       let endFrameUrl: string | null = null;
       if (seg.needsEndFrame) {
@@ -614,9 +641,11 @@ export async function generateMedia(
       // Stopped by the user: not a failure. The shot goes back to waiting for
       // its frame; the run is marked cancelled after this stage.
       if (isCancelled(err)) {
+        // The start frame may already be in memory for the shots after it; only a saved frame counts.
+        const [saved] = await db.select({ frameUrl: segmentsTable.frameUrl }).from(segmentsTable).where(eq(segmentsTable.id, seg.id));
         await db
           .update(segmentsTable)
-          .set({ state: seg.frameUrl ? 'frame_ready' : 'planned', updatedAt: new Date() })
+          .set({ state: saved?.frameUrl ? 'frame_ready' : 'planned', updatedAt: new Date() })
           .where(eq(segmentsTable.id, seg.id));
         return;
       }
@@ -629,6 +658,9 @@ export async function generateMedia(
       // paid for at the vendor. The user lost nothing; the operator lost all
       // of it, and the user then had to pay for voiceover and planning again.
       framesFailed++;
+      // A start frame handed on early (the end frame failed) is not this shot's frame: no clip is made from it.
+      seg.frameUrl = null;
+      seg.endFrameUrl = null;
       await db
         .update(segmentsTable)
         .set({

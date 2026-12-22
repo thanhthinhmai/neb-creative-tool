@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { notFound, runInBrand } from '@/lib/api/guard';
-import { autoFixRun, previewAutoFix } from '@/lib/queue/autoFix';
+import { autoFixRun, previewAutoFix, resumeAutoFix, stopAutoFix } from '@/lib/queue/autoFix';
 import { restoreMotion } from '@/lib/social/motionRisk';
 import { readAutoFixSettings } from '@/lib/settings/autoFix';
 import { saveRounds } from '@/lib/queue/qcRounds';
@@ -22,6 +22,11 @@ import { and, eq } from 'drizzle-orm';
  *   POST  sweep the run now instead of waiting for its next job — e.g. right
  *         after turning the auto-fix on. Answers at once; the sweep (rounds,
  *         queued fixes) goes on in the background. Paid: it may queue regenerations.
+ *         After Stop auto-fix it resumes the run (a QC agent review it ended starts again).
+ *   DELETE  Stop auto-fix: the run stays as it is now. The takes the auto-fix and the QC
+ *         agent queued are cancelled (queued ones refunded), the export the autopilot
+ *         started too, and a QC agent at work leaves within seconds. Nothing more is fixed,
+ *         approved or exported on its own until POST. Free.
  */
 export const maxDuration = 600;
 
@@ -47,8 +52,16 @@ export async function POST(_req: Request, ctx: { params: Promise<{ id: string }>
   if (!['awaiting_frame_review', 'ready'].includes(run.status)) {
     return NextResponse.json({ error: `This run is ${run.status.replace(/_/g, ' ')}: the auto-fix works at the frame review or after the clips are made.` }, { status: 409 });
   }
-  void autoFixRun(id);
+  void resumeAutoFix(id);
   return NextResponse.json({ ok: true, started: true }, { status: 202 });
+}
+
+export async function DELETE(_req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const { id } = await ctx.params;
+  const run = await runInBrand(id);
+  if (!run) return notFound('not found');
+  const { cancelled } = await stopAutoFix(id);
+  return NextResponse.json({ ok: true, cancelled, qcRounds: (await runInBrand(id))?.qcRounds ?? null });
 }
 
 export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }> }) {

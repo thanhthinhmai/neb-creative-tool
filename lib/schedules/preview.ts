@@ -93,7 +93,7 @@ export async function previewSchedule(brandId: string, input: { id?: unknown; ki
     const turn = inTurn(await resolveProducts(brandId, c.products), Number(s.state.next ?? 0), allow.n);
     const est = await estimateBatch(t.id, turn.picked.length);
     if (allow.why) notes.push(`Only ${allow.n} of ${want}: ${allow.why}.`);
-    notes.push('Each video stops at its frame review: only the frames are drawn until you approve them.');
+    notes.push('Each video stops at its frame review: only the frames are drawn until you approve them, unless Autopilot (Settings › QC & auto-fix) approves its frames once they all pass QC.');
     return {
       ...base,
       summary: `It would start ${plural(turn.picked.length, 'video')} from “${t.name}”.`,
@@ -126,6 +126,6 @@ export async function previewSchedule(brandId: string, input: { id?: unknown; ki
   const allow = await allowanceNow(s, Math.min(c.perRun, found.length), c, now);
   if (!allow.n) return { ...base, summary: `It would be held back: ${allow.why}`, items: [], credits: 0 };
   if (allow.why) notes.push(`Only ${allow.n}: ${allow.why}.`);
-  notes.push('A clone’s cost is known once its video is read. Each stops at its frame review.');
+  notes.push('A clone’s cost is known once its video is read. Each stops at its frame review, unless Autopilot (Settings › QC & auto-fix) approves its frames once they all pass QC.');
   return { ...base, summary: `It would clone ${plural(allow.n, 'outlier')} at once.`, items: describe(found.slice(0, allow.n)), credits: null };
 }

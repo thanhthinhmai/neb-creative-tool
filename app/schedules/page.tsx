@@ -37,7 +37,7 @@ export default async function SchedulesPage() {
       <PageHeader
         eyebrow="Library"
         title="Schedules"
-        description="Jobs that run by themselves: when channels are scanned, when a batch of videos is made from a template, when competitors' new outliers are cloned. Every video made stops at its frame review for you."
+        description="Jobs that run by themselves: when channels are scanned, when a batch of videos is made from a template, when competitors' new outliers are cloned. Every video made stops at its frame review for you, unless Autopilot approves frames that pass QC."
       />
       {dbError && (
         <Notice tone="warn" className="mb-4">

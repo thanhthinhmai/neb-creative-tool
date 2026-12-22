@@ -2,6 +2,7 @@ import { appendFile, rename, stat } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { profilesRoot } from '../paths';
+import { currentRunStep } from '../runMetrics';
 
 /**
  * One line per Claude call of the app (planner, analysis, QC, copy…), on the
@@ -35,19 +36,23 @@ export interface ClaudeCallRecord {
   /** Claude Code's own list-price figure for the call (all models), when on the plan. */
   usd?: number | null;
   images: number;
+  /** The run and step it was made for (lib/runMetrics.ts), when made inside the worker's work on one. */
+  runId?: string;
+  step?: string;
 }
 
 const MAX_BYTES = 20 * 1024 * 1024;
 
 export const callLogFile = () => path.join(profilesRoot(), 'claude-calls.jsonl');
-const oldLogFile = () => path.join(profilesRoot(), 'claude-calls.old.jsonl');
+export const oldLogFile = () => path.join(profilesRoot(), 'claude-calls.old.jsonl');
 
 /** Append one call; never throws (the log must not fail a call). */
 export async function logClaudeCall(rec: ClaudeCallRecord): Promise<void> {
   try {
     const file = callLogFile();
     if (((await stat(file).catch(() => null))?.size ?? 0) > MAX_BYTES) await rename(file, oldLogFile()).catch(() => {});
-    await appendFile(file, `${JSON.stringify(rec)}\n`);
+    const run = currentRunStep();
+    await appendFile(file, `${JSON.stringify(run && !rec.runId ? { ...rec, runId: run.runId, step: run.step } : rec)}\n`);
   } catch {
     // Not written: the call itself is unaffected.
   }

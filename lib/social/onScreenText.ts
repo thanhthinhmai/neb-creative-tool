@@ -467,5 +467,51 @@ export async function measureOnScreenText<S extends ShotInfo>(shots: S[], detect
       out.push(s);
     }
   }
-  return out;
+  return oneLookPerText(out);
+}
+
+/** How far apart (luma, 0–255) the fills measured for one text may be before none is believed. */
+const LOOK_AGREE = 60;
+
+/**
+ * One text running over several shots is one overlay: the same look, place and size on all of
+ * them. Each shot is measured on its own frame, and a small line measures differently on each
+ * background — and with its emoji inside the OCR box: on a 49ers clone (2026-12-19) one white
+ * caption came back brown, cream, pale blue and brown, one shot with a plate, one a size smaller.
+ * The place and size are the shots' median. Fills that disagree (more than LOOK_AGREE apart, or a
+ * plate on some shots only) are none of them right: the default look (white, no plate) instead.
+ */
+export function oneLookPerText<S extends ShotInfo & TextLook>(shots: S[]): S[] {
+  const groups = new Map<string, S[]>();
+  for (const s of shots) {
+    const key = s.onScreenText?.trim() ? normText(s.onScreenText) : '';
+    if (key) groups.set(key, [...(groups.get(key) ?? []), s]);
+  }
+  const fix = new Map<S, Partial<S>>();
+  for (const group of groups.values()) {
+    const measured = group.filter((s) => s.textY != null);
+    if (measured.length < 2) continue;
+    const median = (vs: number[]) => [...vs].sort((a, b) => a - b)[Math.floor(vs.length / 2)];
+    const y = median(measured.map((s) => s.textY!));
+    const heights = measured.filter((s) => s.textHeight != null).map((s) => s.textHeight!);
+    const height = heights.length ? median(heights) : null;
+    const lumaOf = (c?: string) => {
+      const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(c ?? '#FFFFFF');
+      return m ? luma([parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)]) : 255;
+    };
+    const lumas = measured.map((s) => lumaOf(s.textColour));
+    const plates = measured.filter((s) => s.textPlate).length;
+    const agree = Math.max(...lumas) - Math.min(...lumas) <= LOOK_AGREE && (plates === 0 || plates === measured.length);
+    // Agreeing: the look of the shot with the median fill.
+    const pick = measured[lumas.indexOf(median(lumas))];
+    const look: TextLook = agree ? { textColour: pick.textColour, textOutline: pick.textOutline, textPlate: pick.textPlate } : {};
+    for (const s of group) fix.set(s, { textY: y, ...(height != null ? { textHeight: height } : {}), textColour: look.textColour, textOutline: look.textOutline, textPlate: look.textPlate } as Partial<S>);
+  }
+  return shots.map((s) => {
+    const f = fix.get(s);
+    if (!f) return s;
+    const next = { ...s, ...f };
+    for (const k of ['textColour', 'textOutline', 'textPlate'] as const) if (next[k] == null) delete next[k];
+    return next;
+  });
 }

@@ -20,7 +20,7 @@ const MAX_REFS = Number(process.env.CODEX_MAX_REFS ?? 4);
 const RATIO: Record<string, number> = { '9:16': 9 / 16, '16:9': 16 / 9, '1:1': 1 };
 
 /** The tool draws close to the size asked (931x1690 for 1080x1920): trimmed to the exact aspect from the middle. */
-async function fitAspect(data: Buffer, aspect: string): Promise<Buffer> {
+export async function fitAspect(data: Buffer, aspect: string): Promise<Buffer> {
   const want = RATIO[aspect];
   if (!want) return data;
   const dir = await mkdtemp(path.join(os.tmpdir(), 'codex-fit-'));

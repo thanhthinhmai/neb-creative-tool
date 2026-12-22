@@ -12,7 +12,7 @@ Mọi người đều xem được các lịch, lần chạy kế tiếp và k�
 | **Batch from a template** | Làm video từ một template cho các sản phẩm kế tiếp trong danh sách, lần lượt |
 | **Clone new outliers** | Tìm outlier mới của đối thủ, và video đang lên theo từ khóa ở Trends, rồi clone cho các sản phẩm kế tiếp trong danh sách |
 
-**Video do lịch tạo luôn dừng ở bước duyệt frame**, giống Batch bình thường. App chỉ tự vẽ frame; chưa làm clip nào trước khi bạn duyệt. Video nằm trong một batch, xem ở nút **Open batch →** của lần chạy.
+**Video do lịch tạo dừng ở bước duyệt frame**, giống Batch bình thường. App chỉ tự vẽ frame; chưa làm clip nào trước khi bạn duyệt. Ngoại lệ: nếu bật **Autopilot** trong Settings › QC & auto-fix, video có mọi frame qua QC sẽ được tự duyệt và làm clip luôn (tốn credit video); frame nào còn lỗi thì vẫn dừng chờ bạn. Video nằm trong một batch, xem ở nút **Open batch →** của lần chạy.
 
 ## Tạo lịch
 
@@ -79,7 +79,7 @@ Muốn biết lịch sẽ làm gì mà không tốn gì, bấm **Dry run** trên
 
 - 3 lần chạy kế tiếp.
 - **Scan**: những kênh sẽ quét.
-- **Batch**: sản phẩm đến lượt, và khoảng bao nhiêu credit cho cả video (clip chỉ làm sau khi bạn duyệt frame).
+- **Batch**: sản phẩm đến lượt, và khoảng bao nhiêu credit cho cả video (clip chỉ làm sau khi bạn duyệt frame, hoặc khi Autopilot tự duyệt vì mọi frame qua QC).
 - **Clone**: outlier sẽ đưa ra chọn hoặc sẽ clone, mỗi cái cho sản phẩm nào và vì sao (khớp tag hay đến lượt).
 - Có bị chặn vì giới hạn không.
 

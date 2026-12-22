@@ -10,6 +10,10 @@ import { readSettings, writeSettings } from './pacing';
  *               each vendor still holds its own limit (flowSlots, one window for ChatGPT/Grok).
  *   workerJobs  jobs the worker runs at once — remakes from the auto-fix, the QC agent and the
  *               editor (scripts/worker.ts); two jobs of one shot never run together.
+ *   workerRuns  videos the worker carries through their steps at once (frames, clips), beside
+ *               the remakes (scripts/worker.ts). Before 2026-12-18 one video and only while no remake ran.
+ *   apiImages   images at once on ONE API service (OpenAI API, fal), all its keys together, for the
+ *               whole process (lib/providers/apiSlots.ts): runs, remakes and QC redraws share it.
  *   apiClips    clips at once on ONE API service (Grok, Gemini, Google Flow API, fal), all its keys
  *               together (lib/providers/apiSlots.ts). API keys are not paced otherwise.
  *
@@ -19,7 +23,7 @@ import { readSettings, writeSettings } from './pacing';
  * WORKER_JOBS in .env.local); else the default.
  */
 
-export type AtOnceKey = 'flowSlots' | 'runVideos' | 'workerJobs' | 'apiClips';
+export type AtOnceKey = 'flowSlots' | 'runVideos' | 'workerJobs' | 'workerRuns' | 'apiClips' | 'apiImages';
 
 /** Any number up to this: a guard against a typo, not a limit. */
 export const MAX_AT_ONCE = 999;
@@ -53,6 +57,15 @@ export const AT_ONCE: Record<AtOnceKey, { env: string; fallback: number; min: nu
     label: 'Remakes at once',
     about: 'How many remakes (auto-fix, QC agent, Regenerate) the worker runs at the same time. Two remakes of one shot never run together.',
   },
+  workerRuns: {
+    env: 'WORKER_RUNS',
+    fallback: 2,
+    min: 1,
+    max: MAX_AT_ONCE,
+    safe: 4,
+    label: 'Videos at once',
+    about: 'How many videos the worker carries through their steps at the same time (drawing the frames, making the clips), beside the remakes. Each account still keeps its own limit.',
+  },
   apiClips: {
     env: 'API_CLIPS',
     fallback: 8,
@@ -61,6 +74,15 @@ export const AT_ONCE: Record<AtOnceKey, { env: string; fallback: number; min: nu
     safe: 20,
     label: 'Clips at once per API service',
     about: 'How many clips one API service (Grok, Gemini, Google Flow API, fal) makes at the same time, all its keys together. A rate-limited call waits and is sent again.',
+  },
+  apiImages: {
+    env: 'API_IMAGES',
+    fallback: 8,
+    min: 1,
+    max: MAX_AT_ONCE,
+    safe: 16,
+    label: 'Images at once per API service',
+    about: 'How many images one API service (OpenAI API, fal) draws at the same time, all its keys together, for every video and remake. A rate-limited call waits and is sent again; too many at once can time out.',
   },
 };
 

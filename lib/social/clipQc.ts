@@ -750,6 +750,20 @@ any wrong side, wrong number or name, a missing or misplaced patch, clearly
 wrong framing or proportions, added text, an illustration. Minor = small
 differences worth a look.
 
+BUYER TEST. Before calling a hands_or_set or other finding severe, ask: would a
+shopper who sees this ad and then gets the product feel misled about it, or
+would the video made from this frame visibly break (a cut to another backdrop,
+a jump)? A difference only in a small prop, a hand's or the person's pose
+detail, or the light, that does neither, is minor. Product findings (design,
+lettering, side, fabric, cut) and framing keep the rules above.
+
+OTHER BRANDS AND PEOPLE, BY DESIGN. Our frames leave off other brands' logos,
+badges and emblems (a car's crest, a sign, someone else's clothes) and put an
+ordinary person in place of anyone famous: a badge missing against the
+reference is not a finding. The opposite is: another brand's logo or badge
+drawn in our frame, above all a crooked, warped or misplaced one, is a
+hands_or_set finding (severe when it is large or plainly wrong).
+
 CROPPED LETTERING. In a close-up, a wordmark or number cut by the frame edge
 shows only part of its letters (the "AS" of "TEXAS" at the bottom edge):
 read it as that part of the wordmark the product has there, not as other

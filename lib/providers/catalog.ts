@@ -10,6 +10,7 @@ import { GEMINI_VEO_MODELS, geminiConfigured } from './gemini';
 import { OPENAI_IMAGE_MODEL, openaiImageConfigured } from './openai';
 import { apiKey } from '../keys';
 import { getSetting } from '../settings/general';
+import { FLOW_IMAGE_MODELS, FLOW_VIDEO_MODELS, GEMINI_IMAGE_MODELS, OPENAI_IMAGE_MODELS } from './models';
 
 /**
  * The models a run can pick for its frames and for its clips — what the
@@ -62,9 +63,11 @@ export function normalizeVideoChoice(choice?: string | null): string | null {
   return choice === 'flow' ? `flow:${FLOW_VIDEO_MODEL}` : choice;
 }
 
-// The defaults in force: Settings › General, else .env.local (lib/settings/general.ts).
+// The defaults in force: Settings › General, else .env.local (lib/settings/general.ts): "vendor" or "vendor:model".
 const envImage = () => getSetting('IMAGE_PROVIDER');
 const envVideo = () => getSetting('VIDEO_PROVIDER');
+const vendorOf = (v: string) => v.split(':')[0];
+const modelOf = (v: string) => (v.includes(':') ? v.slice(v.indexOf(':') + 1) : null);
 
 /**
  * An account is offered while it is signed in — by the last check on the
@@ -80,42 +83,25 @@ async function account(service: 'flow' | 'chatgpt' | 'grok', name: string): Prom
   };
 }
 
-/** Flow's image models, as its model menu names them. */
-const FLOW_IMAGE_MODELS = [
-  { model: 'Nano Banana 3', detail: 'newest, best likeness to reference images · ~25s per frame' },
-  { model: 'Nano Banana 2.1', detail: 'newer, faster · ~25s per frame' },
-  { model: 'Nano Banana 2 Lite', detail: 'fastest, lighter detail' },
-];
-
-/**
- * Flow's video models. Credits are Flow's own figures for one 8s clip at 720p;
- * the same figures, as numbers, size the auto-fix's Flow credit limit
- * (lib/providers/flowCredits.ts) — change both together.
- */
-const FLOW_VIDEO_MODELS = [
-  { model: 'Veo 3.1 - Fast', detail: 'leaving Dec 5 · start + end frame · 8s clips · ~20 AI credits each' },
-  { model: 'Veo 3.1 - Lite', detail: 'start + end frame · 8s clips · ~10 AI credits each' },
-  { model: 'Veo 3.1 - Quality', detail: 'leaving Dec 5 · start + end frame · 8s clips · ~100 AI credits each' },
-  { model: 'Omni 1.2 Flash', detail: 'newest, stays after Dec 5 · start + end frame · 4/6/8/10s clips · ~3 AI credits per second' },
-  { model: 'Omni 1.1 Flash', detail: 'leaving Dec 5 · start + end frame · 4/6/8/10s clips · ~12 AI credits per 8s' },
-];
-
 function defaultImage(): { label: string; detail: string } {
-  const env = envImage();
-  if (env === 'flow') return { label: `${FLOW_IMAGE_MODEL} (Google Flow)`, detail: 'IMAGE_PROVIDER=flow · your Google AI plan' };
+  const set = envImage();
+  const env = vendorOf(set);
+  if (env === 'flow') return { label: `${modelOf(set) ?? FLOW_IMAGE_MODEL} (Google Flow)`, detail: `IMAGE_PROVIDER=${set} · your Google AI plan` };
   if (env === 'chatgpt') return { label: 'ChatGPT Images', detail: 'IMAGE_PROVIDER=chatgpt · your ChatGPT plan' };
   if (env === 'codex') return { label: 'ChatGPT Images · direct', detail: 'IMAGE_PROVIDER=codex · your ChatGPT plan, no browser' };
-  if (env === 'openai') return { label: `OpenAI · ${OPENAI_IMAGE_MODEL}`, detail: 'IMAGE_PROVIDER=openai' };
+  if (env === 'openai') return { label: `OpenAI · ${modelOf(set) ?? OPENAI_IMAGE_MODEL}`, detail: `IMAGE_PROVIDER=${set}` };
+  if (env === 'gemini') return { label: `Gemini API · ${modelOf(set) ?? GEMINI_IMAGE_MODELS[0]}`, detail: `IMAGE_PROVIDER=${set} · Nano Banana by your Google key` };
   if (env === 'fal') return { label: 'Nano Banana (fal)', detail: `IMAGE_PROVIDER=fal · ${FAL_IMAGE_EDIT_MODEL}` };
   return { label: 'Mock images', detail: `IMAGE_PROVIDER=${env} · placeholders, no vendor` };
 }
 
 function defaultVideo(): { label: string; detail: string } {
-  const env = envVideo();
-  if (env === 'flow') return { label: `${FLOW_VIDEO_MODEL} (Google Flow)`, detail: 'VIDEO_PROVIDER=flow · your Google AI plan' };
-  if (env === 'grok') return { label: `Grok · ${GROK_VIDEO_MODEL}`, detail: 'VIDEO_PROVIDER=grok' };
-  if (env === 'gemini') return { label: `Gemini API · ${GEMINI_VEO_MODELS[0]}`, detail: 'VIDEO_PROVIDER=gemini · Veo by key' };
-  if (env === 'flowapi') return { label: `Google Flow API · ${FLOW_API_VIDEO_MODELS[0]}`, detail: 'VIDEO_PROVIDER=flowapi · a Flow API service, by key' };
+  const set = envVideo();
+  const env = vendorOf(set);
+  if (env === 'flow') return { label: `${modelOf(set) ?? FLOW_VIDEO_MODEL} (Google Flow)`, detail: `VIDEO_PROVIDER=${set} · your Google AI plan` };
+  if (env === 'grok') return { label: `Grok API · ${GROK_VIDEO_MODEL}`, detail: 'VIDEO_PROVIDER=grok · by key' };
+  if (env === 'gemini') return { label: `Gemini API · ${modelOf(set) ?? GEMINI_VEO_MODELS[0]}`, detail: `VIDEO_PROVIDER=${set} · Veo by key` };
+  if (env === 'flowapi') return { label: `Google Flow API · ${modelOf(set) ?? FLOW_API_VIDEO_MODELS[0]}`, detail: `VIDEO_PROVIDER=${set} · a Flow API service, by key` };
   if (env === 'grokweb') return { label: 'Grok · browser', detail: 'VIDEO_PROVIDER=grokweb · your Grok plan' };
   if (env === 'fal') return { label: `fal · ${FAL_VIDEO_MODEL}`, detail: 'VIDEO_PROVIDER=fal' };
   return { label: 'Mock clips', detail: `VIDEO_PROVIDER=${env} · placeholders, no vendor` };
@@ -150,16 +136,25 @@ export async function imageModelOptions(): Promise<ModelOption[]> {
       available: codex.signedIn,
       hint: 'Not signed in — Accounts → ChatGPT · direct → Sign in',
     },
-    {
-      id: 'openai',
-      label: `OpenAI · ${OPENAI_IMAGE_MODEL}`,
+    ...OPENAI_IMAGE_MODELS.map((m) => ({
+      // The default model keeps the plain id older runs saved.
+      id: m === OPENAI_IMAGE_MODEL ? 'openai' : `openai:${m}`,
+      label: `OpenAI · ${m}`,
       detail: base.includes('api.openai.com')
         ? 'official API · reference images via edits · ~1 min per frame'
         : `via ${new URL(base).host} · may ignore reference images · ~1 min per frame`,
-      source: 'api',
+      source: 'api' as const,
       available: openaiImageConfigured(),
-      hint: 'Not configured — set OPENAI_API_KEY in .env.local',
-    },
+      hint: 'Not configured — add an OpenAI API key under Accounts › API keys',
+    })),
+    ...GEMINI_IMAGE_MODELS.map((m) => ({
+      id: `gemini:${m}`,
+      label: `Gemini API · ${m}`,
+      detail: 'Nano Banana by your Google Gemini API key · reference images attached · billed per image by Google',
+      source: 'api' as const,
+      available: geminiConfigured(),
+      hint: 'Not configured — add a Google key under Accounts › API keys › Gemini API (Base URL empty)',
+    })),
   ];
 }
 
@@ -201,7 +196,7 @@ export async function videoModelOptions(): Promise<ModelOption[]> {
     })),
     {
       id: 'grok',
-      label: `Grok · ${GROK_VIDEO_MODEL}`,
+      label: `Grok API · ${GROK_VIDEO_MODEL}`,
       detail: grokOnSeedvis() ? 'through Seedvis · start + last frame · 6/10/15s clips' : 'start + last frame (grok-imagine-video-1.5; start frame only where the server refuses it)',
       source: 'api',
       available: grokVideoConfigured(),
@@ -220,7 +215,7 @@ export async function videoModelOptions(): Promise<ModelOption[]> {
 
 /** Would this run's frames be real images? A real video model cannot animate a mock:// frame. */
 export function drawsRealFrames(imageChoice: string | null): boolean {
-  return Boolean(imageChoice) || envImage() !== 'mock';
+  return Boolean(imageChoice) || vendorOf(envImage()) !== 'mock';
 }
 
 /**

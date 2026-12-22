@@ -3,9 +3,10 @@ import { claudeModel } from '../anthropic';
 import { db } from '../db';
 import { runs, segments } from '../db/schema';
 import { runFloOnPlan } from '../flo/plan';
-import { saveRounds } from '../queue/qcRounds';
+import { autoFixStoppedByUser, saveRounds } from '../queue/qcRounds';
 import type { AgentReview } from './clipQcTypes';
 import { qcAgentKit } from './qcAgent';
+import { reviewOwner } from './reviewLive';
 
 /**
  * Autopilot's last look before export: the QC agent (lib/social/qcAgent.ts, on
@@ -31,8 +32,7 @@ import { qcAgentKit } from './qcAgent';
 export type ReviewStage = 'frame' | 'clip';
 const FIELD = { frame: 'agentFrameReview', clip: 'agentReview' } as const;
 
-/** A review left "working" this long (the process died) no longer blocks the run. */
-export const REVIEW_STALE_MS = 3 * 3_600_000;
+export { REVIEW_STALE_MS, reviewBlocks } from './reviewLive';
 const SESSIONS = 6;
 const running = new Set<string>();
 
@@ -48,9 +48,6 @@ export function handoffPrompt(base: string, notes: string): string {
   return tail ? `${base}\n\nYour notes from the last session (what you saw and planned then; check them against status, the run may have moved on):\n${tail}` : base;
 }
 
-export function reviewBlocks(r: AgentReview | null | undefined): boolean {
-  return r?.state === 'working' && Date.now() - new Date(r.startedAt).getTime() < REVIEW_STALE_MS;
-}
 
 /** Start the review (returns at once). `onDone` runs after it, whatever the outcome (the auto-fix sweeps again). */
 export async function startAgentReview(runId: string, gens: number, onDone: (runId: string) => Promise<void>, stage: ReviewStage = 'clip'): Promise<void> {
@@ -58,7 +55,7 @@ export async function startAgentReview(runId: string, gens: number, onDone: (run
   if (running.has(key)) return;
   running.add(key);
   const startedAt = new Date().toISOString();
-  await saveRounds(runId, { [FIELD[stage]]: { state: 'working', startedAt } });
+  await saveRounds(runId, { [FIELD[stage]]: { state: 'working', startedAt, ...reviewOwner() } });
   void review(runId, gens, startedAt, stage)
     .catch((err) => console.error(`[qc review] ${runId}:`, err instanceof Error ? err.message : err))
     .finally(() => {
@@ -75,16 +72,28 @@ async function review(runId: string, gens: number, startedAt: string, stage: Rev
   console.log(`[qc review] ${run.name}: the QC agent reviews the ${what} (${gens} generations per shot)`);
   let prompt = stage === 'frame' ? `Review the frames of run ${runId} before the clips are made. Start with status.` : `Review run ${runId} before it is exported. Start with status.`;
   let error: string | null = null;
-  for (let session = 1; session <= SESSIONS && !kit.finished(); session++) {
+  // Stop auto-fix (lib/queue/autoFix.ts stopAutoFix) marks the run in the database, from
+  // whichever process: looked at every few seconds, it ends the agent's turn at once.
+  const stop = new AbortController();
+  const watch = setInterval(() => {
+    void autoFixStoppedByUser(runId)
+      .then((yes) => {
+        if (yes) stop.abort();
+      })
+      .catch(() => {});
+  }, 3000);
+  watch.unref?.();
+  for (let session = 1; session <= SESSIONS && !kit.finished() && !stop.signal.aborted; session++) {
     let notes = '';
     try {
-      for await (const ev of runFloOnPlan({ ctx: { brandId: run.brandId, brandName: 'QC review', conversationId: `qc-review-${stage}-${runId}` }, system: kit.system, prompt, model: claudeModel(), kit, task: `qc-agent-${stage}` })) {
+      for await (const ev of runFloOnPlan({ ctx: { brandId: run.brandId, brandName: 'QC review', conversationId: `qc-review-${stage}-${runId}` }, system: kit.system, prompt, model: claudeModel(), kit, task: `qc-agent-${stage}`, signal: stop.signal })) {
         if (ev.type === 'activity') console.log(`[qc review] ${run.name}: ${ev.label}`);
         if (ev.type === 'text') notes += ev.delta;
       }
       error = null;
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
+      if (stop.signal.aborted) break;
       console.error(`[qc review] ${run.name}: session ${session} failed: ${error}`);
       // No Claude at all: another session a minute later fails the same way; stop now.
       if (/not signed in|not logged in|no claude access/i.test(error)) break;
@@ -92,6 +101,13 @@ async function review(runId: string, gens: number, startedAt: string, stage: Rev
     }
     // A new session remembers nothing of the last one but the notes handed to it.
     prompt = handoffPrompt(`You were reviewing the ${what} of run ${runId} before ${stage === 'frame' ? 'the clips are made' : 'export'} and stopped before calling finish (a step limit or an error). Carry on from where the run is now: start with status.`, notes);
+  }
+  clearInterval(watch);
+  if (stop.signal.aborted || (await autoFixStoppedByUser(runId).catch(() => false))) {
+    // Stopped by the user: no shot is kept on its word (it did not finish); resuming reviews again.
+    console.log(`[qc review] ${run.name}: ${what} — stopped by the user`);
+    await saveRounds(runId, { [FIELD[stage]]: { state: 'failed', startedAt, finishedAt: new Date().toISOString(), note: 'stopped by you', gens: kit.gens(), shots: kit.verdicts(), byUser: true } });
+    return;
   }
   const note = kit.finished();
   const result = {

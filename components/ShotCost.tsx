@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { ShotCost } from '@/lib/queue/shotCosts';
 import { veoRisks } from '@/lib/social/veoRisks';
 import { costLabel } from '@/lib/domain/pricing';
@@ -95,7 +96,7 @@ export function AutoFixNote({ cost, className }: { cost?: ShotCost | null; class
 }
 
 /** The whole-run QC rounds and the auto-fix state (runs.qc_rounds). */
-export function QcRoundsPanel({ rounds, className }: { rounds?: QcRounds | null; className?: string }) {
+export function QcRoundsPanel({ rounds, className, action }: { rounds?: QcRounds | null; className?: string; action?: ReactNode }) {
   if (!rounds || (!rounds.frames && !rounds.clips && !rounds.speed && !rounds.autoFix && !rounds.motionRisk)) return null;
   const mark = (v?: string) => (v === 'fail' ? '✕' : v === 'warn' ? '⚠' : '✓');
   const tone = (v?: string) => (v === 'fail' ? 'text-danger' : v === 'warn' ? 'text-warn' : 'text-success');
@@ -104,11 +105,12 @@ export function QcRoundsPanel({ rounds, className }: { rounds?: QcRounds | null;
     <div className={`space-y-1.5 text-secondary ${className ?? ''}`}>
       {fix && (
         <p className={fix.state === 'stopped' ? 'text-danger' : fix.state === 'done' ? 'text-success' : 'text-ink-2'}>
-          <span className="font-semibold">Auto-fix: {fix.state === 'working' ? 'fixing red shots…' : fix.state === 'done' ? 'every frame and clip passes QC' : 'stopped'}</span>
+          <span className="font-semibold">Auto-fix: {fix.state === 'working' ? 'fixing red shots…' : fix.state === 'done' ? 'every frame and clip passes QC' : fix.byUser ? 'stopped by you' : 'stopped'}</span>
           {` · ${fix.spent} credits`}
-          {fix.note ? ` — ${fix.note}` : ''}
+          {fix.note && !fix.byUser ? ` — ${fix.note}` : fix.byUser ? ' — nothing more is fixed, approved or exported on its own' : ''}
         </p>
       )}
+      {action}
       {rounds.frames && (
         <p>
           <span className={`font-semibold ${tone(rounds.frames.verdict)}`}>{mark(rounds.frames.verdict)} All frames</span>

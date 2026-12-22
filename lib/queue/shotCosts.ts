@@ -57,31 +57,31 @@ const SIGNALS: { signal: string; label: string; test: (text: string, kind?: stri
     label: 'The product over-rotates (spins, goes edge-on)',
     test: (t) => /\bspin|edge-?on|full (turn|spin)|side profile|rotat\w* (far|past|fully)|turns? (too far|past)|over-?rotat/i.test(t),
     advice:
-      'This is the model, not the words: a hanging jersey spun in 6 of 6 takes whatever the prompt said. Restage it — a hand turns the hanger half a turn front to back (start frame front, end frame back) — or keep the still stretch with Clip edit.',
+      'This is the model, not the words: a hanging jersey spun in 6 of 6 takes whatever the prompt said. Restage it — a hand turns the hanger half a turn front to back (start frame front, end frame back) — or make it with another video model.',
   },
   {
     signal: 'lettering',
     label: 'Lettering or numbers morph while it moves',
     test: (t, k) => k === 'product_changed' && /letter|garbl|gibberish|smear|reads|number|digit|font|name/i.test(t),
-    advice: 'Give the clip an end frame that shows the lettering, ask for less and slower movement, or keep only the stretch where it reads (Clip edit → Use from / Use to).',
+    advice: 'Give the clip an end frame that shows the lettering and ask for less and slower movement, or make it with another video model. Small lettering may be beyond this model: keep the best take.',
   },
   {
     signal: 'hands',
     label: 'Hands added or changed',
     test: (t, k) => /hand/i.test(k ?? '') || /\bhands? (appear|added|enters?)|extra hand|new hand/i.test(t),
-    advice: 'Trim the first frames with Clip edit → Use from, and never write "hand-held" in the motion.',
+    advice: 'Never write "hand-held" in the motion, and say where the hands are and stay; then make it again, or with another video model.',
   },
   {
     signal: 'fabric',
     label: 'Fabric melts or collapses',
     test: (t, k) => k === 'fabric_glitch' || /melt|collaps/i.test(t),
-    advice: 'Ask for smaller, slower movement and give an end frame; or keep the stretch before it breaks (Clip edit).',
+    advice: 'Ask for smaller, slower movement and give an end frame, or make it with another video model.',
   },
   {
     signal: 'camera',
     label: 'The camera does not move like the reference',
     test: (_t, k) => k === 'camera_mismatch',
-    advice: 'Lock the camera for the clip and add the move afterwards with Clip edit → Push in.',
+    advice: 'Describe the camera move in plain words (or a locked camera where the reference holds still) and make it again, or with another video model.',
   },
   {
     signal: 'flow_failed',
@@ -103,6 +103,35 @@ function signalsOf(result: { qc?: ClipQc | null; error?: string | null }): Set<s
     }
   }
   return found;
+}
+
+/**
+ * Problems another take of the same kind will not fix: the video model's own limits.
+ * Refusals and Flow failures are left out — the auto-fix answers those with another model.
+ */
+const MODEL_LIMITS = new Set(['spin', 'lettering', 'hands', 'fabric', 'camera']);
+/**
+ * Model limits that a new take almost never fixes: small lettering and logos garbling, hands.
+ * The shot stops after two takes with it, whatever repeatStop says (49ers Purdy, tests 7 and 8
+ * on 2026-12-19: patch lettering wrong on every one of 3–4 takes of a shot).
+ */
+const STUBBORN = new Set(['lettering', 'hands']);
+const STUBBORN_STOP = 2;
+
+/**
+ * The model-limit problem the most takes of this clip show (each take counted once), when
+ * at least `limit` do — the auto-fix stops the shot there (Settings › repeatStop).
+ */
+export function repeatedClipProblem(seg: { qc?: ClipQc | null; videoHistory?: { qc?: ClipQc | null }[] | null }, limit: number): RepeatedFailure | null {
+  if (limit <= 0) return null;
+  const counts = new Map<string, number>();
+  for (const qc of [seg.qc, ...(seg.videoHistory ?? []).map((h) => h.qc)]) {
+    if (!qc) continue;
+    for (const sig of signalsOf({ qc })) if (MODEL_LIMITS.has(sig)) counts.set(sig, (counts.get(sig) ?? 0) + 1);
+  }
+  const worst = [...counts.entries()].filter(([sig, n]) => n >= (STUBBORN.has(sig) ? Math.min(limit, STUBBORN_STOP) : limit)).sort((a, b) => b[1] - a[1])[0];
+  const sig = worst ? SIGNALS.find((x) => x.signal === worst[0]) : null;
+  return sig && worst ? { signal: sig.signal, count: worst[1], label: sig.label, advice: sig.advice } : null;
 }
 
 export async function shotCosts(runId: string): Promise<Record<string, ShotCost>> {

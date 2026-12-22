@@ -95,7 +95,7 @@ export async function cloneProposal(brandId: string, id: string, productIndex: u
       scheduleId: s.id,
       trigger: 'picked',
       status: 'ok',
-      message: `Cloning ${p.handle} ×${Math.round((p.score ?? 0) * 10) / 10} for ${product.productName || product.link}. It stops at its frame review.`,
+      message: `Cloning ${p.handle} ×${Math.round((p.score ?? 0) * 10) / 10} for ${product.productName || product.link}. It stops at its frame review, unless Autopilot (Settings › QC & auto-fix) approves its frames once they all pass QC.`,
       batchId,
       finishedAt: new Date(),
     });

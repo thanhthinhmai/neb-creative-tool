@@ -277,3 +277,9 @@ export async function saveRounds(runId: string, patch: Partial<QcRounds>): Promi
   await db.update(runs).set({ qcRounds: next }).where(eq(runs.id, runId));
   return next;
 }
+
+/** The user stopped the auto-fix of this run (Stop auto-fix). Read from the database, so the worker and the app both see it. */
+export async function autoFixStoppedByUser(runId: string): Promise<boolean> {
+  const [row] = await db.select({ q: runs.qcRounds }).from(runs).where(eq(runs.id, runId));
+  return Boolean(row?.q?.autoFix?.byUser && row.q.autoFix.state === 'stopped');
+}

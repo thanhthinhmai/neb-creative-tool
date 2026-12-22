@@ -39,10 +39,11 @@ export async function characterPortraits(
   const out = new Map<string, string>();
   const style = getStyle(run.characterStyleId);
 
-  for (const c of rows) {
+  // Each portrait stands alone: drawn at the same time, not one after another.
+  await Promise.all(rows.map(async (c) => {
     if (c.identityFrameUrl) {
       out.set(c.key, c.identityFrameUrl);
-      continue;
+      return;
     }
     const prompt =
       `Identity reference portrait of one person. ${c.description}. ` +
@@ -64,6 +65,6 @@ export async function characterPortraits(
       // No portrait is not fatal: the shot falls back to the previous frame of
       // this character, which keeps the face but may carry its setting over.
     }
-  }
+  }));
   return out;
 }

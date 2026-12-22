@@ -37,13 +37,17 @@ export async function reapStranded(opts: { force?: boolean } = {}): Promise<{ ru
   if (!opts.force && Date.now() - lastSweep < 30_000) return { runs: 0, jobs: 0, drafts: 0 };
   lastSweep = Date.now();
   const live = await liveWorkers();
-  // What each live worker is busy with: "run <id>", "job <id>", or "jobs <id> <id> …" (a worker
-  // running several jobs at once, scripts/worker.ts) — each job named counts as alive.
+  // What each live worker is busy with: parts joined by " · ", each "run <id>", "runs <id> <id> …",
+  // "job <id>" or "jobs <id> <id> …" (a worker runs several videos and jobs at once,
+  // scripts/worker.ts) — each run and job named counts as alive.
   const busy = new Set<string>();
   for (const b of live.map((w) => w.busyWith)) {
     if (!b) continue;
-    if (b.startsWith('jobs ')) for (const id of b.slice(5).split(/\s+/).filter(Boolean)) busy.add(`job ${id}`);
-    else busy.add(b);
+    for (const part of b.split(' · ')) {
+      const [word, ...ids] = part.trim().split(/\s+/);
+      const kind = word === 'runs' ? 'run' : word === 'jobs' ? 'job' : word;
+      for (const id of ids) busy.add(`${kind} ${id}`);
+    }
   }
   const before = new Date(Date.now() - GRACE_MS);
 

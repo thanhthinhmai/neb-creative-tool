@@ -10,6 +10,8 @@ Sau khi bấm tạo, app mở trang của video (lúc nào cũng mở lại đư
 - **Show steps** hiện các bước: Sound/Voiceover → Planning → Images → Videos → Building Editor.
 - Bấm **Notify me in the browser** để được báo khi có việc cần duyệt. Không cần ngồi chờ: đóng trang rồi quay lại sau cũng được.
 - Cuối trang có chi phí ước tính, số đã tiêu, và nút **Stop run**.
+- Nếu bật auto-fix (Settings › QC & auto-fix), dòng **Auto-fix** cho biết app đang tự sửa shot lỗi hoặc QC agent đang xem lại. Muốn dừng thì bấm **■ Stop auto-fix**. Các lần sửa đã xếp hàng sẽ bị huỷ (lần nào chưa chạy thì được hoàn credit), QC agent dừng sau vài giây, và app không tự sửa, tự duyệt hay tự xuất video nữa. Những gì đã làm xong vẫn giữ nguyên. Muốn cho chạy lại thì bấm **▶ Resume auto-fix**.
+- Mở ô **Time & QC tokens** để xem thời gian đi đâu: từng bước (vẽ khung, làm clip, các vòng Autopilot), số lần vẽ lại khung và làm lại clip, và số token Claude mà từng loại kiểm tra đã dùng. Bấm **Refresh** để đọc lại khi video còn đang chạy. Video làm trước khi có ô này chỉ hiện phần job.
 
 ## Điểm duyệt 1: ảnh khung hình
 

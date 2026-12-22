@@ -20,6 +20,7 @@ const HARNESS = sql`(SELECT id FROM brands WHERE slug = 'e2e-harness')`;
  * The oldest queued job that may start now. A worker runs several jobs at once
  * (WORKER_JOBS), so two rules keep them apart: never two jobs of one shot at a
  * time, and a run's export waits while any shot of that run is still being made.
+ * And a job waits while its run is being made (a worker runs videos beside jobs).
  */
 export async function claimJob(): Promise<string | null> {
   const rows = await db.execute<{ id: string }>(sql`
@@ -37,6 +38,7 @@ export async function claimJob(): Promise<string | null> {
               OR (r.kind = 'render_export' AND r.run_id = q.run_id)
             )
         )
+        AND NOT EXISTS (SELECT 1 FROM runs x WHERE x.id = q.run_id AND x.status = 'running')
       ORDER BY q.created_at
       FOR UPDATE SKIP LOCKED
       LIMIT 1
@@ -51,7 +53,8 @@ export async function claimJob(): Promise<string | null> {
  * ('approved'). The status it was claimed FROM decides what runs: a new run
  * starts at the voiceover, an approved one only makes what is still missing.
  * The CTE is what returns that previous status — RETURNING on the UPDATE alone
- * would only ever say 'running'.
+ * would only ever say 'running'. A run waits while a job of its own is queued or
+ * running (a remake of one of its shots), so the two never make the same shot.
  */
 export type RunClaim = {
   id: string;
@@ -76,6 +79,7 @@ export async function claimRun(
           id = ${onlyId ?? null}::uuid
           OR (${onlyId ?? null}::uuid IS NULL AND brand_id NOT IN ${HARNESS})
         )
+        AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.run_id = runs.id AND j.status IN ('queued', 'running'))
       ORDER BY created_at
       FOR UPDATE SKIP LOCKED
       LIMIT 1

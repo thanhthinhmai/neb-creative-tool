@@ -39,9 +39,11 @@ const VENDOR: Record<string, string> = {
   openai: 'OpenAI',
   flow: 'Google Flow',
   chatgpt: 'ChatGPT Images',
-  grok: 'Grok',
+  grok: 'Grok API',
   grokweb: 'Grok · browser',
   fal: 'fal',
+  flowapi: 'Google Flow API',
+  gemini: 'Gemini API',
 };
 
 function label(recorded?: string | null, choice?: string | null): string | null {

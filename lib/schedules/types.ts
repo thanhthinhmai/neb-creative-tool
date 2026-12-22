@@ -7,7 +7,8 @@ import type { ScheduleKind } from '../db/schema';
  *                   and search the Trends keywords when ticked
  *   batch           a batch from one template: the next products of a list, in turn
  *   clone_outliers  competitors' new outliers, and videos the Trends keywords found, cloned for our products
- * The batch and the clones stop at each video's frame review, like any batch.
+ * The batch and the clones stop at each video's frame review, like any batch, unless Autopilot
+ * (Settings › QC & auto-fix) approves frames that all pass QC.
  */
 
 export const KIND_LABEL: Record<ScheduleKind, string> = { scan: 'Scan channels', batch: 'Batch from a template', clone_outliers: 'Clone new outliers' };

@@ -1986,6 +1986,205 @@
           }
         }
       }
+    },
+    "/api/runs/{id}/metrics": {
+      "get": {
+        "tags": [
+          "Runs"
+        ],
+        "summary": "Where a run's time and Claude tokens went",
+        "operationId": "Runs_getMetrics",
+        "description": "Adds up what the worker recorded for the run (lib/runMetrics.ts): each step it ran (run:start, run:frames, run:videos, the stages, autofix sweeps, job:<kind>:<mode>) with how often and how long; the run's jobs by kind (from the jobs table, so runs made before steps were recorded still show these); and the Claude calls made for it, by task, with their tokens. Free, read-only. Steps still running count up to now. A member (or a member API token) reaches only the videos they made or that are tagged to a channel they manage; any other answers 404 as if it were not there.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Run id",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "3f1c9a2e-7b4d-4e8a-9c21-5d6e7f8a9b0c"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The run's numbers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "runId",
+                    "steps",
+                    "jobs",
+                    "claude",
+                    "claudeTotal"
+                  ],
+                  "properties": {
+                    "runId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "nullable": true
+                    },
+                    "finishedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "nullable": true
+                    },
+                    "wallMs": {
+                      "type": "integer",
+                      "nullable": true,
+                      "description": "From the run's creation to its last step's end (or now while running), ms"
+                    },
+                    "steps": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "step": {
+                            "type": "string",
+                            "example": "job:regenerate_segment:frame_only"
+                          },
+                          "count": {
+                            "type": "integer"
+                          },
+                          "ms": {
+                            "type": "integer"
+                          },
+                          "from": {
+                            "type": "integer"
+                          },
+                          "to": {
+                            "type": "integer",
+                            "nullable": true
+                          },
+                          "failed": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    },
+                    "jobs": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "example": "regenerate_segment:video_only"
+                          },
+                          "count": {
+                            "type": "integer"
+                          },
+                          "done": {
+                            "type": "integer"
+                          },
+                          "failed": {
+                            "type": "integer"
+                          },
+                          "cancelled": {
+                            "type": "integer"
+                          },
+                          "ms": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    },
+                    "claude": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "task": {
+                            "type": "string",
+                            "example": "qc-clip"
+                          },
+                          "calls": {
+                            "type": "integer"
+                          },
+                          "input": {
+                            "type": "integer"
+                          },
+                          "output": {
+                            "type": "integer"
+                          },
+                          "cacheRead": {
+                            "type": "integer"
+                          },
+                          "cacheWrite": {
+                            "type": "integer"
+                          },
+                          "tokens": {
+                            "type": "integer"
+                          },
+                          "ms": {
+                            "type": "integer"
+                          },
+                          "images": {
+                            "type": "integer"
+                          },
+                          "failed": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    },
+                    "claudeTotal": {
+                      "type": "object",
+                      "properties": {
+                        "calls": {
+                          "type": "integer"
+                        },
+                        "input": {
+                          "type": "integer"
+                        },
+                        "output": {
+                          "type": "integer"
+                        },
+                        "cacheRead": {
+                          "type": "integer"
+                        },
+                        "cacheWrite": {
+                          "type": "integer"
+                        },
+                        "tokens": {
+                          "type": "integer"
+                        },
+                        "ms": {
+                          "type": "integer"
+                        },
+                        "images": {
+                          "type": "integer"
+                        },
+                        "failed": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No run with this id, the id is not a UUID, or the run belongs to another brand. Message: \"not found\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "schemas": {

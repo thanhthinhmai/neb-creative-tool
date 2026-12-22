@@ -1,5 +1,6 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { imageDifference, stillTheReference, UNCHANGED_BELOW } from './sameImage';
+import { FRAME_RULES } from '../domain/compose';
 import { REAL_PHOTO } from './talent';
 import os from 'node:os';
 import path from 'node:path';
@@ -135,6 +136,7 @@ export function composeReplicaPrompt(args: { swap: string; product: string; capt
       'their pose and position, depth of field and grain. Add nothing that is not in image 1: no extra hands, people ' +
       'or objects. Text printed on the product itself is part of the product. No trace of the original product, its ' +
       'team names, numbers, brand marks or logos may remain. Photorealistic, the same photograph.',
+    FRAME_RULES,
   ].join('\n');
 }
 
@@ -344,6 +346,8 @@ export async function drawReplicaFrames(args: {
   aspectRatio: '9:16' | '1:1' | '16:9';
   /** Called before each vendor call (the editor counts them on its job). */
   beforeCall?: () => Promise<void>;
+  /** The start frame is drawn (the end may follow): shots that take it as their set can start. */
+  onStart?: (frameUrl: string) => void;
 }): Promise<{ frameUrl: string; endFrameUrl: string | null }> {
   const { shot, image, aspectRatio } = args;
   const allPhotos = (shot.refUrls ?? []).filter(Boolean).slice(0, 2);
@@ -395,6 +399,7 @@ export async function drawReplicaFrames(args: {
   };
   // The start against the set frames of the shots around it.
   const frameUrl = await drawChecked(shot.sceneUrl, shot.framePrompt, shot.setUrls ?? []);
+  args.onStart?.(frameUrl);
   if (!(shot.needsEndFrame && shot.sceneEndUrl)) return { frameUrl, endFrameUrl: null };
   const sceneEnd = shot.sceneEndUrl;
   // The end against the reference's last frame, with our start as the set frame: this keeps our

@@ -1,4 +1,5 @@
 import { retryRateLimited } from './retry';
+import { withApiSlot } from './apiSlots';
 import { activeSignal, Cancelled, requestSignal, throwIfCancelled } from './cancel';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -92,20 +93,30 @@ async function readImage(res: Response): Promise<Buffer> {
 }
 
 export class OpenAIImageProvider implements ImageProvider {
-  readonly name = `openai:${OPENAI_IMAGE_MODEL}`;
+  readonly name: string;
+
+  /** model: one of OPENAI_IMAGE_MODELS (lib/providers/models.ts), picked for the run or on Settings › General. */
+  constructor(private readonly model: string = OPENAI_IMAGE_MODEL) {
+    this.name = `openai:${model}`;
+  }
   readonly maxRefs = 8;
 
-  async generate(req: ImageRequest): Promise<ImageResult> {
+  /** Settings › Pacing › Images at once per API service: every frame, remake and QC redraw shares it. */
+  generate(req: ImageRequest): Promise<ImageResult> {
+    return withApiSlot('openai-image', () => this.drawWithFallback(req), 'apiImages');
+  }
+
+  private async drawWithFallback(req: ImageRequest): Promise<ImageResult> {
     throwIfCancelled();
     try {
-      return await retryRateLimited('openai', () => this.drawSized(req, OPENAI_IMAGE_MODEL));
+      return await retryRateLimited('openai', () => this.drawSized(req, this.model));
     } catch (err) {
       // A stop is not a model failure: no fallback model, no retry.
       if (activeSignal()?.aborted) throw new Cancelled();
       const fallback = OPENAI_IMAGE_FALLBACK_MODEL;
-      if (!fallback || fallback === OPENAI_IMAGE_MODEL) throw err;
+      if (!fallback || fallback === this.model) throw err;
       console.warn(
-        `[openai] ${OPENAI_IMAGE_MODEL} failed (${(err instanceof Error ? err.message : String(err)).slice(0, 160)}); ` + `drawing with ${fallback} instead.`,
+        `[openai] ${this.model} failed (${(err instanceof Error ? err.message : String(err)).slice(0, 160)}); ` + `drawing with ${fallback} instead.`,
       );
       return retryRateLimited('openai', () => this.drawSized(req, fallback));
     }

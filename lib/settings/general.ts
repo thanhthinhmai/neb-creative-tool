@@ -4,6 +4,7 @@ import { envFile as envFilePath } from '../paths';
 import { readJson, writeJson } from '../accounts/jsonFile';
 import { profileDir } from '../browser/chrome';
 import { CLAUDE_MODEL } from '../claudeModel';
+import { FLOW_API_VIDEO_MODELS, FLOW_IMAGE_MODELS, FLOW_VIDEO_MODELS, GEMINI_IMAGE_MODELS, GEMINI_VEO_MODELS, OPENAI_IMAGE_MODELS } from '../providers/models';
 
 /**
  * The app's general choices — which service draws images, makes clips, reads
@@ -49,9 +50,12 @@ export const GENERAL_SETTINGS: SettingDef[] = [
     fallback: media,
     options: [
       { value: 'flow', label: 'Google Flow · Nano Banana', detail: 'your Google AI plan, in its Chrome window' },
+      ...FLOW_IMAGE_MODELS.map((m) => ({ value: `flow:${m.model}`, label: `Google Flow · ${m.model}`, detail: `your Google AI plan · ${m.detail}` })),
       { value: 'codex', label: 'ChatGPT · direct', detail: 'your ChatGPT plan, no browser, several at once' },
       { value: 'chatgpt', label: 'ChatGPT · browser', detail: 'your ChatGPT plan, in its Chrome window' },
-      { value: 'openai', label: 'OpenAI API', detail: 'gpt-image, billed per image (API key)' },
+      { value: 'openai', label: 'OpenAI API', detail: `gpt-image, billed per image (API key) · ${OPENAI_IMAGE_MODELS[0]}` },
+      ...OPENAI_IMAGE_MODELS.map((m) => ({ value: `openai:${m}`, label: `OpenAI API · ${m}`, detail: 'billed per image (API key)' })),
+      ...GEMINI_IMAGE_MODELS.map((m) => ({ value: `gemini:${m}`, label: `Gemini API · ${m}`, detail: 'Nano Banana by your Google key (Base URL empty) · billed per image by Google' })),
       { value: 'fal', label: 'fal · Nano Banana', detail: 'billed per image (fal key)' },
       { value: 'mock', label: 'Placeholders (test)', detail: 'no service — grey frames, nothing is paid' },
     ],
@@ -63,8 +67,13 @@ export const GENERAL_SETTINGS: SettingDef[] = [
     fallback: media,
     options: [
       { value: 'flow', label: 'Google Flow · Veo', detail: 'your Google AI plan, in its Chrome window' },
+      ...FLOW_VIDEO_MODELS.map((m) => ({ value: `flow:${m.model}`, label: `Google Flow · ${m.model}`, detail: `your Google AI plan · ${m.detail}` })),
       { value: 'grokweb', label: 'Grok · browser', detail: 'your Grok plan, in its Chrome window · 6/10/15 s' },
-      { value: 'grok', label: 'Grok Imagine', detail: 'any length 1–15 s, billed per second (xAI key)' },
+      { value: 'grok', label: 'Grok API', detail: 'Grok Imagine video by key (xAI, a proxy or Seedvis) · any length 1–15 s, billed per second' },
+      ...FLOW_API_VIDEO_MODELS.map((m) => ({ value: `flowapi:${m}`, label: `Google Flow API · ${m}`, detail: 'a Flow API service, by key · start + end frame · billed by that service' })),
+      ...GEMINI_VEO_MODELS.map((m) => ({ value: `gemini:${m}`, label: `Gemini API · ${m}`, detail: 'Veo by your Gemini API key · start + end frame · 4/6/8 s clips · billed per second by Google' })),
+      { value: 'flowapi', label: 'Google Flow API', detail: `a Flow API service, by key · its first model (${FLOW_API_VIDEO_MODELS[0]})` },
+      { value: 'gemini', label: 'Gemini API · Veo', detail: `Veo by your Gemini API key · its first model (${GEMINI_VEO_MODELS[0]})` },
       { value: 'fal', label: 'fal', detail: 'start + end frame, billed per second (fal key)' },
       { value: 'mock', label: 'Placeholders (test)', detail: 'no service — nothing is paid' },
     ],

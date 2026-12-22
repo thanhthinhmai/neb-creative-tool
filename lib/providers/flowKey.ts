@@ -28,11 +28,9 @@ import { apiKey, defaultFlowApiBase, keyBaseUrl, keyedFetch, type EnvName } from
  * openAiStyleClip is shared with Gemini keys added with a proxy's Base URL (lib/providers/gemini.ts).
  */
 
-/** The models offered in the picker: FLOW_API_VIDEO_MODELS (comma-separated, the service's own names). */
-export const FLOW_API_VIDEO_MODELS = (process.env.FLOW_API_VIDEO_MODELS || 'Veo-3.1,Omni-Flash-1.2')
-  .split(',')
-  .map((m) => m.trim())
-  .filter(Boolean);
+/** The models offered in the picker (lib/providers/models.ts). */
+import { FLOW_API_VIDEO_MODELS } from './models';
+export { FLOW_API_VIDEO_MODELS };
 
 const TIMEOUT_MS = Number(process.env.FLOW_API_TIMEOUT_MS ?? 10 * 60 * 1000);
 const POLL_MS = 5000;

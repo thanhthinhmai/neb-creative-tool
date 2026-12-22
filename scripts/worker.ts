@@ -22,20 +22,26 @@
  * where Flow could make 2 clips at once per account (2026-11-18). Each vendor
  * keeps its own limit inside (Flow: FLOW_SLOTS per account and its pace; the
  * ChatGPT / Grok windows one job each), claimJob never starts two jobs of one
- * shot, and the auto-fix sweeps one run at a time. A run (the full pipeline)
- * is taken only when no job is running, and has its own concurrency inside.
+ * shot, and the auto-fix sweeps one run at a time.
+ *
+ * Runs (the full pipeline) go on beside the jobs, several at a time (Settings › Pacing ›
+ * Videos at once, or WORKER_RUNS; default 2). Until 2026-12-18 a run was taken only when
+ * no job ran and held the worker to the end, so an approved video waited for another
+ * video's remakes and remakes waited for its clips. claim.ts keeps one video's run and
+ * its own jobs apart: a run waits for its queued or running jobs, a job for its running run.
  */
 import { eq } from 'drizzle-orm';
 import { db } from '../lib/db';
 import { jobs } from '../lib/db/schema';
 import { pool } from '../lib/db';
-import { claimJob, claimRun } from '../lib/queue/claim';
+import { claimJob, claimRun, type RunClaim } from '../lib/queue/claim';
 import { executeRun, resumeRun } from '../lib/queue/orchestrator';
 import { runJob } from '../lib/queue/editorOps';
-import { autoFixRun } from '../lib/queue/autoFix';
+import { autoFixRun, orphanedReviews } from '../lib/queue/autoFix';
 import { atOnce } from '../lib/accounts/atOnce';
 import { setBusy, startHeartbeat, stopHeartbeat } from '../lib/queue/heartbeat';
 import { reapStranded } from '../lib/queue/recover';
+import { withRunStep } from '../lib/runMetrics';
 
 const POLL_MS = Number(process.env.WORKER_POLL_MS ?? 1000);
 const ROLE = (process.env.WORKER_ROLE ?? 'all') as 'all' | 'jobs' | 'runs';
@@ -43,19 +49,24 @@ let stopping = false;
 
 /** Jobs running in this process. */
 const running = new Map<string, Promise<void>>();
+/** Runs (the full pipeline) going on in this process, beside the jobs. */
+const runningRuns = new Map<string, Promise<void>>();
 /** The auto-fix sweep of each run, one at a time: two jobs of a run can end together. */
 const sweeps = new Map<string, Promise<void>>();
 
 function showBusy(): void {
   // Every running job's full id: lib/queue/recover.ts reapStranded spares only the jobs a live
   // worker names here ("job <id>" for one, "jobs <id> <id> …" for several). Short ids made it
-  // fail jobs that were running (2026-11-18, run b71bc4bc).
-  const ids = [...running.keys()];
-  setBusy(!ids.length ? null : ids.length === 1 ? `job ${ids[0]}` : `jobs ${ids.join(' ')}`, ROLE);
+  // fail jobs that were running (2026-11-18, run b71bc4bc). Runs the same way, parts joined by " · ".
+  const name = (one: string, ids: string[]) => (ids.length === 1 ? `${one} ${ids[0]}` : `${one}s ${ids.join(' ')}`);
+  const runIds = [...runningRuns.keys()];
+  const jobIds = [...running.keys()];
+  const parts = [...(runIds.length ? [name('run', runIds)] : []), ...(jobIds.length ? [name('job', jobIds)] : [])];
+  setBusy(parts.length ? parts.join(' · ') : null, ROLE);
 }
 
 function sweepAfter(runId: string): Promise<void> {
-  const next = (sweeps.get(runId) ?? Promise.resolve()).then(() => autoFixRun(runId));
+  const next = (sweeps.get(runId) ?? Promise.resolve()).then(() => withRunStep(runId, 'autofix', () => autoFixRun(runId)));
   sweeps.set(runId, next);
   void next.finally(() => sweeps.get(runId) === next && sweeps.delete(runId));
   return next;
@@ -64,8 +75,12 @@ function sweepAfter(runId: string): Promise<void> {
 async function oneJob(jobId: string): Promise<void> {
   const t0 = Date.now();
   console.log(`[worker] job ${jobId} started (${running.size} running)`);
+  // Timed and its Claude calls tagged as a step of its run (lib/runMetrics.ts): "job:<kind>:<mode>".
+  const [meta] = await db.select({ runId: jobs.runId, kind: jobs.kind, payload: jobs.payload }).from(jobs).where(eq(jobs.id, jobId)).catch(() => []);
+  const mode = typeof meta?.payload?.mode === 'string' ? `:${meta.payload.mode}` : '';
+  const frameOnly = meta?.payload?.frameOnly === true ? ':frame_only' : '';
   try {
-    await runJob(jobId);
+    await (meta ? withRunStep(meta.runId, `job:${meta.kind}${frameOnly || mode}`, () => runJob(jobId)) : runJob(jobId));
     console.log(`[worker] job ${jobId} done in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
   } catch (err) {
     // runJob has already marked it failed and refunded if nothing was billed.
@@ -76,9 +91,24 @@ async function oneJob(jobId: string): Promise<void> {
   if (job?.kind === 'regenerate_segment' || job?.kind === 'render_export') await sweepAfter(job.runId);
 }
 
+async function oneRun(claimed: RunClaim): Promise<void> {
+  const runId = claimed.id;
+  const t0 = Date.now();
+  console.log(`[worker] run ${runId} ${claimed.resume === 'start' ? 'started' : `resumed: ${claimed.resume}`} (${runningRuns.size} video(s), ${running.size} job(s) running)`);
+  try {
+    await withRunStep(runId, `run:${claimed.resume}`, () =>
+      claimed.resume === 'start' ? executeRun(runId) : resumeRun(runId, { haltAfterImages: claimed.resume === 'frames' }),
+    );
+    console.log(`[worker] run ${runId} done in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+  } catch (err) {
+    console.error(`[worker] run ${runId} failed:`, err instanceof Error ? err.message : err);
+  }
+  await sweepAfter(runId).catch(() => {});
+}
+
 async function tick(): Promise<boolean> {
+  let started = 0;
   if (ROLE !== 'runs') {
-    let started = 0;
     // Read each time: a change on the Settings page applies without a restart.
     const slots = atOnce('workerJobs');
     while (!stopping && running.size < slots) {
@@ -91,36 +121,29 @@ async function tick(): Promise<boolean> {
       running.set(jobId, p);
       started++;
     }
-    if (started) showBusy();
-    // Jobs running: no run now (a run is minutes long and keeps its own concurrency inside).
-    if (running.size) return started > 0;
   }
 
   if (ROLE !== 'jobs') {
-    const claimed = await claimRun();
-    if (claimed) {
-      const runId = claimed.id;
-      const t0 = Date.now();
-      setBusy(`run ${runId}`, ROLE);
-      console.log(`[worker] run ${runId} ${claimed.resume === 'start' ? 'started' : `resumed: ${claimed.resume}`}`);
-      try {
-        if (claimed.resume === 'start') await executeRun(runId);
-        else await resumeRun(runId, { haltAfterImages: claimed.resume === 'frames' });
-        console.log(`[worker] run ${runId} done in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
-      } catch (err) {
-        console.error(`[worker] run ${runId} failed:`, err instanceof Error ? err.message : err);
-      }
-      await autoFixRun(runId);
-      setBusy(null, ROLE);
-      return true;
+    // Read each time, like the jobs: a change on the Settings page applies without a restart.
+    const most = atOnce('workerRuns');
+    while (!stopping && runningRuns.size < most) {
+      const claimed = await claimRun();
+      if (!claimed) break;
+      const p = oneRun(claimed).finally(() => {
+        runningRuns.delete(claimed.id);
+        showBusy();
+      });
+      runningRuns.set(claimed.id, p);
+      started++;
     }
   }
 
-  return false;
+  if (started) showBusy();
+  return started > 0;
 }
 
 async function loop() {
-  console.log(`[worker] role=${ROLE}, up to ${atOnce('workerJobs')} job(s) at once (Settings › Pacing), polling every ${POLL_MS}ms`);
+  console.log(`[worker] role=${ROLE}, up to ${atOnce('workerJobs')} job(s) and ${atOnce('workerRuns')} video(s) at once (Settings › Pacing), polling every ${POLL_MS}ms`);
   startHeartbeat(ROLE);
   // Work a dead worker left 'running' (crash, closed terminal): failed with Retry, never stuck.
   let lastReap = 0;
@@ -130,6 +153,13 @@ async function loop() {
       await reapStranded({ force: true })
         .then((r) => (r.runs || r.jobs || r.drafts) && console.log(`[worker] recovered stranded work: ${r.runs} run(s), ${r.jobs} job(s), ${r.drafts} draft(s)`))
         .catch((err) => console.error('[worker] recovery sweep failed:', err instanceof Error ? err.message : err));
+      // A QC agent review whose process died (a restart mid-review): the run is swept again.
+      await orphanedReviews()
+        .then((ids) => ids.filter((id) => !sweeps.has(id)).forEach((id) => {
+          console.log(`[worker] run ${id}: its QC agent review stopped with its process — reviewing again`);
+          void sweepAfter(id);
+        }))
+        .catch((err) => console.error('[worker] review check failed:', err instanceof Error ? err.message : err));
     }
     let didWork = false;
     try {
@@ -140,9 +170,9 @@ async function loop() {
     // Only sleep when idle — a busy queue drains back to back.
     if (!didWork) await new Promise((r) => setTimeout(r, POLL_MS));
   }
-  // Stopping: let the jobs already running finish (their vendor calls are paid for).
-  if (running.size) console.log(`[worker] waiting for ${running.size} running job(s)`);
-  await Promise.allSettled([...running.values()]);
+  // Stopping: let the jobs and videos already running finish (their vendor calls are paid for).
+  if (running.size || runningRuns.size) console.log(`[worker] waiting for ${running.size} running job(s) and ${runningRuns.size} video(s)`);
+  await Promise.allSettled([...running.values(), ...runningRuns.values()]);
   await Promise.allSettled([...sweeps.values()]);
 }
 

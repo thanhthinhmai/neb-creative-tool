@@ -3480,7 +3480,7 @@
         },
         "atOnce": {
           "type": "array",
-          "description": "Jobs at the same time: flowSlots, runVideos, workerJobs, apiClips",
+          "description": "Jobs at the same time: flowSlots, runVideos, workerJobs, workerRuns, apiClips, apiImages",
           "items": {
             "$ref": "#/components/schemas/AccountHealthAtOnceDto"
           }
@@ -3544,6 +3544,18 @@
               "nullable": true,
               "description": "Remakes the worker runs at once, 1–8",
               "example": 4
+            },
+            "workerRuns": {
+              "type": "number",
+              "nullable": true,
+              "description": "Videos the worker carries through their steps at once (frames, clips), beside the remakes; 2 by default",
+              "example": 2
+            },
+            "apiImages": {
+              "type": "number",
+              "nullable": true,
+              "description": "Images at once on one API service (OpenAI API, fal), all its keys together; 8 by default",
+              "example": 8
             }
           }
         }
@@ -5362,7 +5374,10 @@
           "enum": [
             "flowSlots",
             "runVideos",
-            "workerJobs"
+            "workerJobs",
+            "workerRuns",
+            "apiClips",
+            "apiImages"
           ],
           "example": "flowSlots"
         },

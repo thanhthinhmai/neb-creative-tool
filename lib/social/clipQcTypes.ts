@@ -1,5 +1,14 @@
 import type { ClipPost } from './templateTypes';
 
+/**
+ * How fast a stretch of the vendor's clip may play in its shot when the app or the
+ * QC agent re-cuts it (the free fix, edit_clip): near real time only, never with
+ * made-up frames. A 0.4 s stretch slowed into a 1.37 s shot (49ers shot 7,
+ * 2026-12-18) and the re-timed Longhorns shots read as a jump or slow motion
+ * inside the shot; the user banned those fixes. Outside this, the shot is made again.
+ */
+export const RECUT_SPEED = { min: 0.9, max: 1.1 } as const;
+
 /** What the automatic clip check can find (lib/social/clipQc.ts). Client-safe: no server imports. */
 export const QC_KINDS = [
   'extra_hands',
@@ -64,7 +73,26 @@ export interface ClipQc {
   error?: string;
   /** The measured motion against the reference (lib/social/clipMeasure.ts ClipMeasure). */
   measure?: ClipMeasureSummary | null;
+  /** This check is the auto-fix's second look at the take (Settings › secondLook). */
+  secondLook?: SecondLook;
 }
+
+/**
+ * The auto-fix's second look (lib/queue/autoFix.ts): a take whose only red findings are
+ * of kinds the check often gets wrong is checked once more before a paid fix; the second
+ * check stands. Kept so the two can be compared later (did the first look cry wolf?).
+ */
+export interface SecondLook {
+  at: string;
+  /** The first look's red findings, "kind: note". */
+  first: string[];
+  /** The second look found something red too. */
+  agreed: boolean;
+}
+
+/** Finding kinds the check often gets wrong: a take red only for these gets a second look first. */
+export const SECOND_LOOK_CLIP_KINDS: readonly string[] = ['camera_mismatch', 'motion_mismatch', 'ending_wrong', 'object_appeared', 'other'];
+export const SECOND_LOOK_FRAME_KINDS: readonly string[] = ['framing', 'proportions', 'hands_or_set', 'not_photographic', 'pair_mismatch', 'prompt_mismatch', 'other'];
 
 /** lib/social/clipMeasure.ts ClipMeasure, client-safe. */
 export interface ClipMeasureSummary {
@@ -145,6 +173,8 @@ export interface FrameQc {
   marks?: QcMark[];
   checkedAt: string;
   error?: string;
+  /** This check is the auto-fix's second look at the frames (Settings › secondLook). */
+  secondLook?: SecondLook;
 }
 
 export interface QcMark {
@@ -270,6 +300,11 @@ export interface AutoFixState {
   /** Credits the auto-fix has charged on this run. */
   spent: number;
   at: string;
+  /**
+   * The user pressed Stop auto-fix (lib/queue/autoFix.ts stopAutoFix): nothing more is
+   * queued, approved or exported on its own, and the QC agent leaves, until they resume it.
+   */
+  byUser?: boolean;
 }
 
 export interface QcRounds {
@@ -327,6 +362,11 @@ export interface AgentReview {
   gens?: Record<string, number>;
   /** Its verdict per shot (finish): a fault it saw and left is kept_with_fault, never right. */
   shots?: ShotVerdict[] | null;
+  /** Ended by the user's Stop auto-fix: resuming starts the review again. */
+  byUser?: boolean;
+  /** The process running it while working (lib/social/reviewLive.ts): a dead one no longer blocks the run. */
+  pid?: number;
+  host?: string;
 }
 
 /**

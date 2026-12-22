@@ -332,7 +332,7 @@ export function SchedulesView({
           }
         >
           Scan channels at the hours you pick, make a batch from a template every morning for the next products in your list, or clone competitors’ new outliers as they
-          appear. Videos stop at their frame review, so nothing is spent on clips before you approve.
+          appear. Videos stop at their frame review, so nothing is spent on clips before you approve — unless Autopilot is on and every frame passes QC.
         </Empty>
       ) : (
         <div className="space-y-3">
@@ -392,7 +392,7 @@ function Proposals({ list, canEdit }: { list: ProposalItem[]; canEdit: boolean }
       <h2 className="mb-1 text-[15px] font-medium text-ink">
         Outliers waiting for your pick · {list.length}
       </h2>
-      <p className="mb-3 text-caption text-ink-3">Pick the product each one is cloned for. Nothing is made until you press Clone; the clone stops at its frame review like any video.</p>
+      <p className="mb-3 text-caption text-ink-3">Pick the product each one is cloned for. Nothing is made until you press Clone; the clone stops at its frame review like any video, unless Autopilot (Settings › QC & auto-fix) approves its frames once they all pass QC.</p>
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
         {list.map((p) => (
           <ProposalCard key={p.id} p={p} canEdit={canEdit} />
@@ -411,7 +411,7 @@ function ProposalCard({ p, canEdit }: { p: ProposalItem; canEdit: boolean }) {
     const r = await send(`/api/schedules/proposals/${p.id}`, 'POST', action === 'clone' ? { action, productIndex: Number(product) } : { action });
     setBusy(null);
     if (!r.ok) return toast.error(r.error ?? 'Could not do it.');
-    toast.success(action === 'clone' ? 'Cloning: it stops at its frame review.' : 'Dismissed: it will not be offered again.');
+    toast.success(action === 'clone' ? 'Cloning: it stops at its frame review, unless Autopilot approves frames that pass QC.' : 'Dismissed: it will not be offered again.');
     router.refresh();
   }
   const score = p.score != null ? `×${Math.round(p.score * 10) / 10}` : '';
@@ -480,7 +480,7 @@ function ScheduleCard({ s, choices, canEdit, onEdit }: { s: ScheduleItem; choice
     if (s.kind !== 'scan') {
       const ok = await confirmDialog({
         title: `Run “${s.name}” now?`,
-        message: s.kind === 'batch' ? 'It starts the next videos of its list now. Each stops at its frame review: only frames are drawn before you approve.' : 'It clones the new outliers it finds now. Each video stops at its frame review: only frames are drawn before you approve.',
+        message: s.kind === 'batch' ? 'It starts the next videos of its list now. Each stops at its frame review: only frames are drawn before you approve, unless Autopilot (Settings › QC & auto-fix) approves its frames once they all pass QC.' : 'It clones the new outliers it finds now. Each video stops at its frame review: only frames are drawn before you approve, unless Autopilot (Settings › QC & auto-fix) approves its frames once they all pass QC.',
         confirmLabel: 'Run now',
       });
       if (!ok) return;
@@ -946,7 +946,7 @@ function ScheduleDialog({ item, choices, onClose }: { item: ScheduleItem | null;
           </Group>
         )}
         {kind !== 'scan' && (
-          <Notice tone="info">Each video stops at its frame review: only its frames are drawn by itself, and nothing is spent on clips before you approve them.</Notice>
+          <Notice tone="info">Each video stops at its frame review: only its frames are drawn by itself, and nothing is spent on clips before you approve them — unless Autopilot (Settings › QC &amp; auto-fix) is on and every frame passes QC.</Notice>
         )}
       </div>
       {libraryOpen && (

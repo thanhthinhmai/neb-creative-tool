@@ -60,7 +60,7 @@ export interface Settings {
   warmupInit?: number;
   priority?: Partial<Record<PacedKind, { mode: 'auto' | 'manual'; order: string[] }>>;
   /** Jobs at the same time (lib/accounts/atOnce.ts). */
-  atOnce?: Partial<Record<'flowSlots' | 'runVideos' | 'workerJobs' | 'apiClips', number>>;
+  atOnce?: Partial<Record<'flowSlots' | 'runVideos' | 'workerJobs' | 'workerRuns' | 'apiClips' | 'apiImages', number>>;
 }
 
 export function readSettings(): Settings {

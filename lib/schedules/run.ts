@@ -9,6 +9,7 @@ import { inTurn, type BatchConfig, type CloneConfig, type ScanConfig } from './t
 import { allowanceNow } from './limits';
 import { resolveProducts, type ProductRef } from '../products/store';
 import { assignProducts } from '../products/match';
+import { isImageLink } from '../social/importFile';
 
 /**
  * Running one schedule (lib/schedules/engine.ts at its time, or Run now):
@@ -78,7 +79,7 @@ async function runBatch(s: Schedule): Promise<Outcome> {
     brandId: s.brandId,
     templateId: t.id,
     name: `${s.name} · ${day()}`.slice(0, 140),
-    items: turn.picked.map((p) => ({ productName: p.productName, link: p.link, photos: [], facts: p.facts || null, channelIds: c.channelIds })),
+    items: turn.picked.map((p) => ({ productName: p.productName, link: isImageLink(p.link) ? null : p.link, photos: isImageLink(p.link) ? [{ url: p.link }] : [], facts: p.facts || null, channelIds: c.channelIds })),
     options: { adKind: c.adKind },
     estimateTotal: est.total,
     createdBy: s.createdBy,
@@ -86,7 +87,7 @@ async function runBatch(s: Schedule): Promise<Outcome> {
   const fewer = allow.why ? ` Only ${allow.n} of ${want}: ${allow.why}.` : '';
   return {
     status: 'ok',
-    message: `Started ${turn.picked.length} video${turn.picked.length === 1 ? '' : 's'} from “${t.name}”: ${turn.picked.map((p) => p.productName || p.link).join(', ')}. Each stops at its frame review.${fewer}`,
+    message: `Started ${turn.picked.length} video${turn.picked.length === 1 ? '' : 's'} from “${t.name}”: ${turn.picked.map((p) => p.productName || p.link).join(', ')}. Each stops at its frame review, unless Autopilot (Settings › QC & auto-fix) approves its frames once they all pass QC.${fewer}`,
     batchId,
     state: { ...s.state, next: turn.next },
     notice: allow.why ? 'schedule-problem' : 'schedule-done',
@@ -183,15 +184,17 @@ export async function cloneOutliers(
     rows: list.map((v, i) => ({
       videoLink: v.url,
       productName: products[i].productName,
-      productLink: products[i].link,
-      photoLinks: [],
+      // A product given as a photo link (.jpg…) is its photo, not a page to read.
+      productLink: isImageLink(products[i].link) ? '' : products[i].link,
+      photoLinks: isImageLink(products[i].link) ? [products[i].link] : [],
       adKind: c.adKind,
       name: `${products[i].productName || 'Clone'} · ${v.handle} ×${x10(v.score)}`.slice(0, 140),
       brief: '',
       facts: products[i].facts ?? '',
       imageModel: null,
       videoModel: null,
-      // Never approved on anyone's behalf: each run stops at its frame review.
+      // Not approved by the schedule: each run stops at its frame review, unless the app's Autopilot
+      // (Settings › QC & auto-fix) approves frames that all pass QC (owner's call, 2026-12-18).
       autoApprove: false,
       channelIds: c.channelIds,
     })),
@@ -251,7 +254,7 @@ async function runClone(s: Schedule): Promise<Outcome> {
   const cloned = [...fresh.map((v) => v.url), ...(Array.isArray(s.state.cloned) ? s.state.cloned.map(String) : [])].slice(0, 500);
   return {
     status: 'ok',
-    message: `Cloning ${fresh.length} outlier${fresh.length === 1 ? '' : 's'}: ${fresh.map((v) => `${v.handle} ×${x10(v.score)}`).join(', ')}. Each stops at its frame review.${allow.why ? ` Only ${allow.n}: ${allow.why}.` : ''}`,
+    message: `Cloning ${fresh.length} outlier${fresh.length === 1 ? '' : 's'}: ${fresh.map((v) => `${v.handle} ×${x10(v.score)}`).join(', ')}. Each stops at its frame review, unless Autopilot (Settings › QC & auto-fix) approves its frames once they all pass QC.${allow.why ? ` Only ${allow.n}: ${allow.why}.` : ''}`,
     batchId,
     state: { ...s.state, next: turn.next, cloned },
     notice: allow.why ? 'schedule-problem' : 'schedule-done',

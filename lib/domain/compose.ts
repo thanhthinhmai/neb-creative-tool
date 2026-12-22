@@ -106,8 +106,22 @@ export function referenceGuide(roles: ReferenceRole[]): string | null {
   return parts.join(' ');
 }
 
-/** A frame prompt with its reference guide in front, when there are references. */
+/**
+ * Said of every frame drawn, whatever the ad (the user's rule, 2026-12-19, after a 49ers clone):
+ *   people   an ordinary member of the public, never anyone famous — a man in the player's jersey
+ *            came out looking like a star, and Flow refused every clip of him as a "prominent
+ *            person" (PROMINENT_PEOPLE_FILTER_FAILED), on the run's model and the fallback alike;
+ *   brands   other brands' logos and badges are left off — a drawn Porsche crest came out crooked
+ *            on the hood, a fault the viewer sees at once and no take fixed. Our product keeps its own.
+ */
+export const FRAME_RULES =
+  'Any person shown is an ordinary, non-famous member of the public with an everyday look of their own — not ' +
+  'resembling any athlete, celebrity or public figure, including the player whose name or number is on the product. ' +
+  "Other brands' logos, badges and emblems (on cars, signs, props and other people's clothes) are left off: those " +
+  'surfaces are plain. Our product keeps every mark of its own.';
+
+/** A frame prompt with its reference guide in front, when there are references, and FRAME_RULES after. */
 export function withReferenceGuide(prompt: string, roles: ReferenceRole[]): string {
   const guide = referenceGuide(roles);
-  return guide ? `${guide}\n\n${prompt}` : prompt;
+  return `${guide ? `${guide}\n\n` : ''}${prompt}\n\n${FRAME_RULES}`;
 }

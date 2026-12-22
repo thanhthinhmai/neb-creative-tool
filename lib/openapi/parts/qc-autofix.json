@@ -56,7 +56,7 @@
             "session": []
           }
         ],
-        "description": "Turn the auto-fix on or off and set its limits. Only the fields sent change. Owner only, signed-in browser only (turning it on lets the worker spend).",
+        "description": "Turn the auto-fix on or off and set its limits. Only the fields sent change. Owner only, signed-in browser only (turning it on lets the worker spend). While the Standard is on (settings.standard), a field it sets sent with another value answers 400 naming the field; sent with the Standard's own value it is accepted.",
         "requestBody": {
           "required": true,
           "content": {
@@ -208,7 +208,7 @@
             }
           }
         ],
-        "description": "Run the auto-fix on this run now instead of waiting for its next job (e.g. right after turning it on). Answers at once (202); the rounds and the fixes go on in the background. Only at the frame review (fixes frames) or after the clips are made (fixes clips). A member (or a member API token) reaches only the videos they made or that are tagged to a channel they manage; any other answers 404 as if it were not there. The owner and the owner's tokens reach every video.",
+        "description": "Run the auto-fix on this run now instead of waiting for its next job (e.g. right after turning it on). After Stop auto-fix (DELETE) this resumes the run, and a QC agent review the stop ended starts again. Answers at once (202); the rounds and the fixes go on in the background. Only at the frame review (fixes frames) or after the clips are made (fixes clips). A member (or a member API token) reaches only the videos they made or that are tagged to a channel they manage; any other answers 404 as if it were not there. The owner and the owner's tokens reach every video.",
         "responses": {
           "202": {
             "description": "Started.",
@@ -364,6 +364,80 @@
             }
           }
         }
+      },
+      "delete": {
+        "summary": "Stop the auto-fix of a run",
+        "operationId": "AutoFix_stop",
+        "tags": [
+          "QC & Auto-fix"
+        ],
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Run id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "description": "Stop auto-fix: the run stays as it is now. The takes the auto-fix and the QC agent queued are cancelled (one not started yet is refunded), the export the autopilot started too, and a QC agent at work stops within seconds. Nothing more is fixed, approved or exported on its own (qcRounds.autoFix becomes state stopped, byUser true) until POST resumes it. Free. A member (or a member API token) reaches only the videos they made or that are tagged to a channel they manage; any other answers 404 as if it were not there. The owner and the owner's tokens reach every video.",
+        "responses": {
+          "200": {
+            "description": "Stopped.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "cancelled": {
+                      "type": "integer",
+                      "description": "Jobs cancelled (queued fixes and the autopilot export)."
+                    },
+                    "qcRounds": {
+                      "type": "object",
+                      "nullable": true,
+                      "description": "The run's QC rounds and auto-fix state now."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in and no valid API token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such run.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
       }
     }
   },
@@ -448,8 +522,8 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 100000,
-          "example": 60,
-          "description": "Google Flow plan credits the auto-fix and the QC agent may queue for one run (Flow is priced $0, so budget never limits it). Each take is sized from its model and length (Omni 1.2 Flash ~3/s, Veo 3.1 Lite 10, Fast 20, Quality 100 per clip, Omni 1.1 Flash ~12 per 8 s; Flow frames 0). A fix that would pass it stops the shot (\"the next fix (~N Flow credits) would pass the run's limit of M Flow credits — approve or fix by hand\") and the QC agent's redraw/regenerate tools refuse it. Not applied to QC arena runs. 0 = no limit. Default 60."
+          "example": 100,
+          "description": "Google Flow plan credits the auto-fix and the QC agent may queue for one run (Flow is priced $0, so budget never limits it). Each take is sized from its model and length (Omni 1.2 Flash ~3/s, Veo 3.1 Lite 10, Fast 20, Quality 100 per clip, Omni 1.1 Flash ~12 per 8 s; Flow frames 0). A fix that would pass it stops the shot (\"the next fix (~N Flow credits) would pass the run's limit of M Flow credits — approve or fix by hand\") and the QC agent's redraw/regenerate tools refuse it. Not applied to QC arena runs. 0 = no limit. Default 100."
         },
         "speedMin": {
           "type": "number",
@@ -513,8 +587,8 @@
         },
         "fallbackVideo": {
           "type": "string",
-          "example": "grok",
-          "description": "Video model a shot switches to after its refusals (Flow \"prominent people\"); empty = never switch. Default \"grok\"."
+          "example": "auto",
+          "description": "Video model a shot switches to after its refusals (Flow \"prominent people\"), and on a wrong clip when fallbackOnFault is on: \"auto\" = picked from each run's own model (any Veo → flow:Omni 1.2 Flash, Omni or any other → flow:Veo 3.1 - Lite), the Standard's value; or an id from GET /api/video-models (\"flow:Veo 3.1 - Lite\", \"grokweb\"…); empty = never switch."
         },
         "bestTake": {
           "type": "boolean",
@@ -539,6 +613,20 @@
           "minimum": 0,
           "maximum": 10,
           "description": "Redraws the QC agent may spend per shot in that frame review. Default 2."
+        },
+        "standard": {
+          "type": "boolean",
+          "description": "Follow the Standard: the fields listed in the response's `standard` are set by the app and locked (a POST with another value for one is 400). Off = Advanced, starting from the Standard's values. Default true."
+        },
+        "repeatStop": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 20,
+          "description": "The same problem on this many takes of a shot (the first included; garbled lettering, a spin, hands, fabric, camera, too still / too much motion, speed) stops the shot: it keeps its best take. Garbled lettering or logos and hands stop after 2 takes at most. 0 = off. Standard 3."
+        },
+        "secondLook": {
+          "type": "boolean",
+          "description": "A take red only for findings the check often gets wrong (frames: framing, proportions, set, not photographic, start/end mismatch, prompt, other; clips: camera, motion, ending, object appeared, other) is checked once more before a paid fix; the second check stands and carries secondLook { at, first, agreed }. Not in a QC arena. Standard on."
         }
       }
     },
@@ -635,6 +723,20 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 10
+        },
+        "standard": {
+          "type": "boolean",
+          "description": "Follow the Standard: the fields listed in the response's `standard` are set by the app and locked (a POST with another value for one is 400). Off = Advanced, starting from the Standard's values. Default true."
+        },
+        "repeatStop": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 20,
+          "description": "The same problem on this many takes of a shot (the first included; garbled lettering, a spin, hands, fabric, camera, too still / too much motion, speed) stops the shot: it keeps its best take. 0 = off. Standard 3."
+        },
+        "secondLook": {
+          "type": "boolean",
+          "description": "A take red only for findings the check often gets wrong (frames: framing, proportions, set, not photographic, start/end mismatch, prompt, other; clips: camera, motion, ending, object appeared, other) is checked once more before a paid fix; the second check stands and carries secondLook { at, first, agreed }. Not in a QC arena. Standard on."
         }
       }
     },
@@ -646,6 +748,15 @@
         },
         "defaults": {
           "$ref": "#/components/schemas/AutoFixSettingsDto"
+        },
+        "standard": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "The Standard: the values locked while settings.standard is on (fallbackVideo \"auto\", frames, clips, rounds, maxTries 4, sameFault 2, repeatStop 3, secondLook, refusals 2, strict off, freeFixes on, warp off, holdDisputed, bestTake, speed 0.95–1.25, motion checks 0.6–1.6, stillShots off, both QC agent reviews with 2 per shot, fallbackOnFault on). Auto-fix on/off, the autopilot, the budget and Flow credits stay the owner's."
+        },
+        "mainVideo": {
+          "type": "string",
+          "description": "The main video model (Settings › General VIDEO_PROVIDER). A fallbackVideo equal to it switches nothing."
         }
       }
     },
@@ -787,6 +898,10 @@
             "at": {
               "type": "string",
               "format": "date-time"
+            },
+            "byUser": {
+              "type": "boolean",
+              "description": "Stopped by the user (DELETE /api/runs/{id}/auto-fix): nothing more is fixed, approved or exported on its own until POST resumes it."
             }
           }
         },
@@ -1035,6 +1150,10 @@
                 "type": "integer"
               },
               "description": "Generations it spent, by shot number."
+            },
+            "byUser": {
+              "type": "boolean",
+              "description": "Ended by the user's Stop auto-fix: resuming starts the review again."
             }
           }
         },
@@ -1071,6 +1190,10 @@
                 "type": "integer"
               },
               "description": "Generations it spent, by shot number."
+            },
+            "byUser": {
+              "type": "boolean",
+              "description": "Ended by the user's Stop auto-fix: resuming starts the review again."
             }
           }
         },

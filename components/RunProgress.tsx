@@ -18,6 +18,7 @@ import { AutoFixNote, QcRoundsPanel, RepeatedFailure, ShotCostChip, VeoRiskNote 
 import type { QcRounds } from '@/lib/social/clipQcTypes';
 import type { ShotCost } from '@/lib/queue/shotCosts';
 import { QcNotesPanel } from './QcNotesPanel';
+import { RunMetricsPanel } from './RunMetricsPanel';
 import { ScriptVoicePanel } from './ScriptVoicePanel';
 import { SaveTemplateButton } from './templates/SaveTemplateButton';
 import { ExportsButton } from './editor/ExportsPanel';
@@ -146,6 +147,7 @@ export function RunProgress({ runId }: { runId: string }) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [retryNote, setRetryNote] = useState<string | null>(null);
+  const [fixAction, setFixAction] = useState<'stopping' | 'resuming' | null>(null);
   // The pipeline steps: open while it runs, folded to one line once ready (null = follow that rule).
   const [showSteps, setShowSteps] = useState<boolean | null>(null);
   // The models a shot's next try can switch to (the "with" select on a failed check), loaded once.
@@ -329,6 +331,55 @@ export function RunProgress({ runId }: { runId: string }) {
     await fetch(`/api/runs/${runId}`, { method: 'DELETE' });
     refresh();
   }
+
+  // Stop auto-fix: the run stays as it is now (lib/queue/autoFix.ts stopAutoFix); Resume lets it work again.
+  async function stopAutoFix() {
+    if (
+      !(await confirmDialog({
+        title: 'Stop the auto-fix?',
+        message: 'The fixes it queued are cancelled (one not started yet is refunded) and the QC agent stops. Nothing more is fixed, approved or exported on its own until you resume it. What is made is kept.',
+        confirmLabel: 'Stop auto-fix',
+        danger: true,
+      }))
+    )
+      return;
+    setFixAction('stopping');
+    setActionError(null);
+    const res = await fetch(`/api/runs/${runId}/auto-fix`, { method: 'DELETE' }).catch(() => null);
+    const j = res ? await res.json().catch(() => ({})) : {};
+    setFixAction(null);
+    if (!res?.ok) {
+      const why = j.error ?? 'Could not stop the auto-fix.';
+      setActionError(why);
+      toast.error(why);
+    } else toast.success(j.cancelled ? `Auto-fix stopped · ${j.cancelled} fix${j.cancelled === 1 ? '' : 'es'} cancelled` : 'Auto-fix stopped');
+    refresh();
+  }
+
+  async function resumeAutoFix() {
+    setFixAction('resuming');
+    setActionError(null);
+    const res = await fetch(`/api/runs/${runId}/auto-fix`, { method: 'POST' }).catch(() => null);
+    const j = res ? await res.json().catch(() => ({})) : {};
+    setFixAction(null);
+    if (!res?.ok) {
+      const why = j.error ?? 'Could not resume the auto-fix.';
+      setActionError(why);
+      toast.error(why);
+    }
+    refresh();
+  }
+  const autoFix = run.qcRounds?.autoFix;
+  const fixButton =
+    autoFix?.state === 'working' ? (
+      <Button variant="secondary" size="sm" className="mt-1" disabled={fixAction !== null} onClick={() => void stopAutoFix()}>
+        {fixAction === 'stopping' ? 'Stopping…' : '■ Stop auto-fix'}
+      </Button>
+    ) : autoFix?.state === 'stopped' && autoFix.byUser ? (
+      <Button variant="secondary" size="sm" className="mt-1" disabled={fixAction !== null} onClick={() => void resumeAutoFix()}>
+        {fixAction === 'resuming' ? 'Resuming…' : '▶ Resume auto-fix'}
+      </Button>
+    ) : null;
 
   const imageModel = imageModelLabel(run);
   const videoModel = videoModelLabel(run);
@@ -573,7 +624,7 @@ export function RunProgress({ runId }: { runId: string }) {
           </div>
         )}
 
-        <QcRoundsPanel rounds={run.qcRounds} className="border-t border-line px-5 py-3" />
+        <QcRoundsPanel rounds={run.qcRounds} action={fixButton} className="border-t border-line px-5 py-3" />
 
         {(notice || run.error || run.status === 'failed' || run.status === 'cancelled' || retryNote) && (
           <div className="space-y-3 border-t border-line px-5 py-4">
@@ -659,6 +710,7 @@ export function RunProgress({ runId }: { runId: string }) {
         />
       )}
       <QcNotesPanel runId={runId} />
+      <RunMetricsPanel runId={runId} />
       {segments.length > 0 && (
         <section className="mt-8">
           <SectionHeader

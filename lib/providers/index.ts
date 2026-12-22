@@ -8,6 +8,7 @@ import { GeminiVideoProvider } from './gemini';
 import { ElevenLabsTTSProvider } from './elevenlabs';
 import { ChatGPTImageProvider, FlowImageProvider, FlowVideoProvider, GrokBrowserVideoProvider } from './browser';
 import { CodexImageProvider } from './codex';
+import { GeminiImageProvider } from './geminiImage';
 import { normalizeImageChoice, normalizeVideoChoice, parseChoice } from './catalog';
 import type { GenLength, WordTiming } from '../domain/types';
 import { workerRestartHint } from '../paths';
@@ -262,7 +263,7 @@ export function providers(): Providers {
    * credits and fail on every clip. Catch it here, at startup, with a message
    * that says what to do.
    */
-  if (want.video !== 'mock' && want.image === 'mock') {
+  if (want.video.split(':')[0] !== 'mock' && want.image.split(':')[0] === 'mock') {
     throw new Error(
       `VIDEO_PROVIDER="${want.video}" needs a real IMAGE_PROVIDER — image-to-video ` + `cannot animate a mock:// URL. Set IMAGE_PROVIDER=fal too.`,
     );
@@ -270,7 +271,7 @@ export function providers(): Providers {
 
   const unknown = (service: string, value: string) =>
     new Error(
-      `Unknown ${service} provider "${value}". Supported: mock, fal (image/video), openai (image), flow (image/video), chatgpt (image), codex (image), grok (video), flowapi (video), gemini (video), grokweb (video), elevenlabs (tts). ` +
+      `Unknown ${service} provider "${value}". Supported: mock, fal (image/video), openai (image), flow (image/video), chatgpt (image), codex (image), grok (video), flowapi (video), gemini (image/video), grokweb (video), elevenlabs (tts). ` +
         `Real adapters are never faked — implement one in lib/providers/ and register it here.`,
     );
 
@@ -279,23 +280,28 @@ export function providers(): Providers {
   else if (want.tts === 'elevenlabs') tts = new ElevenLabsTTSProvider();
   else throw unknown('TTS', want.tts);
 
+  // A default may name its model (Settings › General): "flow:Nano Banana 3", "flowapi:Veo-3.1".
+  const split = (v: string) => ({ vendor: v.split(':')[0], model: v.includes(':') ? v.slice(v.indexOf(':') + 1) : undefined });
+  const img = split(want.image);
+  const vid = split(want.video);
   let image: ImageProvider;
   let video: VideoProvider;
-  if (want.image === 'mock') image = new MockImageProvider();
-  else if (want.image === 'fal') image = new FalImageProvider();
-  else if (want.image === 'openai') image = new OpenAIImageProvider();
-  else if (want.image === 'flow') image = new FlowImageProvider();
-  else if (want.image === 'chatgpt') image = new ChatGPTImageProvider();
-  else if (want.image === 'codex') image = new CodexImageProvider();
+  if (img.vendor === 'mock') image = new MockImageProvider();
+  else if (img.vendor === 'fal') image = new FalImageProvider();
+  else if (img.vendor === 'openai') image = new OpenAIImageProvider(img.model);
+  else if (img.vendor === 'gemini') image = new GeminiImageProvider(img.model);
+  else if (img.vendor === 'flow') image = new FlowImageProvider(img.model);
+  else if (img.vendor === 'chatgpt') image = new ChatGPTImageProvider();
+  else if (img.vendor === 'codex') image = new CodexImageProvider();
   else throw unknown('image', want.image);
 
-  if (want.video === 'mock') video = new MockVideoProvider();
-  else if (want.video === 'fal') video = new FalVideoProvider();
-  else if (want.video === 'grok') video = new GrokVideoProvider();
-  else if (want.video === 'flowapi') video = new FlowKeyVideoProvider();
-  else if (want.video === 'gemini') video = new GeminiVideoProvider();
-  else if (want.video === 'flow') video = new FlowVideoProvider();
-  else if (want.video === 'grokweb') video = new GrokBrowserVideoProvider();
+  if (vid.vendor === 'mock') video = new MockVideoProvider();
+  else if (vid.vendor === 'fal') video = new FalVideoProvider();
+  else if (vid.vendor === 'grok') video = new GrokVideoProvider();
+  else if (vid.vendor === 'flowapi') video = new FlowKeyVideoProvider(vid.model);
+  else if (vid.vendor === 'gemini') video = new GeminiVideoProvider(vid.model);
+  else if (vid.vendor === 'flow') video = new FlowVideoProvider(vid.model);
+  else if (vid.vendor === 'grokweb') video = new GrokBrowserVideoProvider();
   else throw unknown('video', want.video);
 
   _providers = { key, value: { tts, image, video } };
@@ -317,7 +323,8 @@ function once<T extends ImageProvider | VideoProvider>(key: string, make: () => 
  */
 export function imageProviderFor(choice?: string | null): ImageProvider {
   const { vendor, model } = parseChoice(normalizeImageChoice(choice));
-  if (vendor === 'openai') return once('image:openai', () => new OpenAIImageProvider());
+  if (vendor === 'openai') return once(`image:openai:${model}`, () => new OpenAIImageProvider(model ?? undefined));
+  if (vendor === 'gemini') return once(`image:gemini:${model}`, () => new GeminiImageProvider(model ?? undefined));
   if (vendor === 'flow') return once(`image:flow:${model}`, () => new FlowImageProvider(model ?? undefined));
   if (vendor === 'chatgpt') return once('image:chatgpt', () => new ChatGPTImageProvider());
   if (vendor === 'codex') return once('image:codex', () => new CodexImageProvider());

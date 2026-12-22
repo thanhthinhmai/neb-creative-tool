@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { connectFailed } from './netError';
 import path from 'node:path';
 import { readJson, writeJson } from './accounts/jsonFile';
 import { clearAll, forget, markNeedsLogin, noteFailure, noteStrike, noteSuccess, pickOrder, restNow, retryAfterMs } from './accounts/health';
@@ -68,7 +69,7 @@ export const API_KEY_PROVIDERS = {
   gemini: {
     env: 'GEMINI_API_KEY',
     name: 'Gemini API (Veo)',
-    use: 'Veo 3.1 video clips through the Gemini API, start + end frame (pick "Gemini API · Veo" as a run’s video model). Billed per second by Google.',
+    use: 'Veo 3.1 video clips and Nano Banana images through the Gemini API (pick "Gemini API · …" as a run’s video or image model). A real Google key: leave Base URL empty. Billed by Google.',
     placeholder: 'AIza…',
     link: 'https://aistudio.google.com/apikey',
     /** A key can belong to a proxy that serves Veo OpenAI-style (9router, nexusmmo…): it keeps that server's address. */
@@ -330,6 +331,13 @@ export async function keyedFetch(
       if (err instanceof SkipKey) {
         skipped = err;
         if (i + 1 < chain.length) logSwitch(keyAccountId(key), err.message.slice(0, 160));
+        continue;
+      }
+      // The connection never opened (refused, no DNS, connect timeout): nothing was sent either.
+      if (connectFailed(err) && i + 1 < chain.length) {
+        proxyError = err;
+        console.warn(`[keys] ${list[0]} key could not connect — trying the next key`);
+        logSwitch(keyAccountId(key), 'could not connect');
         continue;
       }
       // This key's proxy is down: the request never left, so the next key may take it.

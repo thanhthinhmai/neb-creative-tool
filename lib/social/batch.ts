@@ -96,8 +96,21 @@ const ADAPT_TIMEOUT_MS = 20 * 60_000;
 /** Wait for a project to leave "adapting": its run created, or failed. */
 async function waitForProject(projectId: string): Promise<{ ok: boolean; runId: string | null; error: string | null }> {
   const until = Date.now() + ADAPT_TIMEOUT_MS;
+  let readFails = 0;
   for (;;) {
-    const [p] = await db.select({ status: socialProjects.status, runId: socialProjects.runId, error: socialProjects.error }).from(socialProjects).where(eq(socialProjects.id, projectId));
+    // One failed read is not a failed row (see the analysis wait below).
+    const read = await db.select({ status: socialProjects.status, runId: socialProjects.runId, error: socialProjects.error }).from(socialProjects).where(eq(socialProjects.id, projectId)).then(
+      (rows) => ((readFails = 0), { rows }),
+      (err: unknown) => {
+        if (++readFails >= 5) throw err;
+        return null;
+      },
+    );
+    if (!read) {
+      await new Promise((r) => setTimeout(r, POLL_MS));
+      continue;
+    }
+    const [p] = read.rows;
     if (!p) return { ok: false, runId: null, error: 'The project was deleted.' };
     if (p.runId) return { ok: true, runId: p.runId, error: null };
     if (p.status === 'failed') return { ok: false, runId: null, error: p.error ?? 'Failed.' };
@@ -346,11 +359,20 @@ async function importItem(batch: typeof videoBatches.$inferSelect, i: number, it
 
     // Analysed and planned (or failed), then made into a run with the batch's models.
     let [p] = await db.select({ status: socialProjects.status, runId: socialProjects.runId, error: socialProjects.error }).from(socialProjects).where(eq(socialProjects.id, projectId));
+    let readFails = 0;
     for (const until = Date.now() + PLAN_TIMEOUT_MS; p && !p.runId && p.status !== 'ready' && p.status !== 'failed'; ) {
       if (Date.now() > until) throw new Error('Still analysing after 30 minutes — open the project to retry.');
       if (!isWorking(projectId)) throw new Error('The analysis stopped (the app restarted) — open the project to retry.');
       await new Promise((r) => setTimeout(r, POLL_MS));
-      [p] = await db.select({ status: socialProjects.status, runId: socialProjects.runId, error: socialProjects.error }).from(socialProjects).where(eq(socialProjects.id, projectId));
+      // One failed read is not a failed row: the analysis goes on (a dropped database
+      // connection failed test 8's only row on 2026-12-19 while it was analysing fine).
+      try {
+        [p] = await db.select({ status: socialProjects.status, runId: socialProjects.runId, error: socialProjects.error }).from(socialProjects).where(eq(socialProjects.id, projectId));
+        readFails = 0;
+      } catch (err) {
+        if (++readFails >= 5) throw err;
+        console.warn(`[batch] ${batchId}: could not read the project (${readFails}), trying again:`, err instanceof Error ? err.message : err);
+      }
     }
     if (!p) throw new Error('The project was deleted.');
     if (p.status === 'failed') throw new Error(p.error ?? 'The analysis failed.');
