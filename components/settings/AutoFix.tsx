@@ -47,7 +47,7 @@ const NUMBERS: { key: NumKey; label: string; hint: string; motion?: boolean }[] 
   { key: 'repeatStop', label: 'Stop when the same problem shows', hint: 'On this many takes of a shot (the first included) — garbled lettering, a spin, hands, too still: the shot keeps its best take instead of trying again. 0 = off.' },
   { key: 'refusals', label: 'Refusals before changing approach', hint: 'Flow “prominent people” and other refusals.' },
   { key: 'agentFrameGens', label: 'QC agent redraws per frame', hint: 'What the QC agent may spend on the frames of one shot in its frame review, before the clips are made. 0 = earlier versions only.' },
-  { key: 'agentGens', label: 'QC agent generations per shot', hint: 'What the QC agent may spend on one shot in its review, besides free cuts and earlier takes. 0 = free fixes only.' },
+  { key: 'agentGens', label: 'QC agent generations per shot', hint: 'What the QC agent may spend on one shot in its review, besides putting back earlier takes. 0 = earlier takes only.' },
   { key: 'budget', label: 'Auto-fix budget per video (credits)', hint: 'What the fixes of one video may cost in all. 0 = no limit.' },
   { key: 'flowCredits', label: 'Flow credits per run', hint: 'Google Flow plan credits the auto-fix and the QC agent may use on one video — Flow counts as free in the budget above. 0 = no limit.' },
   { key: 'speedMin', label: 'Slowest speed for a person', hint: '1 = real time. Product shots may be squeezed.' },

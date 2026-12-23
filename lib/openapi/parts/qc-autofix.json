@@ -2,7 +2,7 @@
   "tags": [
     {
       "name": "QC & Auto-fix",
-      "description": "The QC of a video and its automatic fixes. Every start/end frame and clip is checked as it is made (segments[].frameQc / qc in GET /api/runs/{id}). With the auto-fix on (Settings › QC & auto-fix, off by default) the worker also checks all frames together, all clips together and the speed of every shot, and regenerates anything red — not trimmed — until it passes, within the limits: tries per frame/clip, the same fault before the approach changes (the QC's rewritten prompt → no end frame → a new start frame), refusals, and a credit budget per video. Each fix is an ordinary paid regeneration; its record is on the shot (GET /api/runs/{id} → costs[segmentId].autoFix). Shots marked \"keep\" are never touched. A stop is sent as the notice \"qc-stopped\" (Settings › Notifications). Clips are also measured against the reference with no AI (timing, amount, settled end, frame jumps, drift — issue kinds timing_mismatch, frame_jump…), and a red clip first gets the free fix: the stretch of the vendor clip that follows the reference best. With autopilot on, the run is approved, exported and its export checked by itself; a shot out of tries keeps its best take; refusals switch the shot to fallbackVideo."
+      "description": "The QC of a video and its automatic fixes. Every start/end frame and clip is checked as it is made (segments[].frameQc / qc in GET /api/runs/{id}). With the auto-fix on (Settings › QC & auto-fix, off by default) the worker also checks all frames together, all clips together and the speed of every shot, and regenerates anything red — not trimmed — until it passes, within the limits: tries per frame/clip, the same fault before the approach changes (the QC's rewritten prompt → no end frame → a new start frame), refusals, and a credit budget per video. Each fix is an ordinary paid regeneration; its record is on the shot (GET /api/runs/{id} → costs[segmentId].autoFix). Shots marked \"keep\" are never touched. A stop is sent as the notice \"qc-stopped\" (Settings › Notifications). Clips are also measured against the reference with no AI (timing, amount, settled end, frame jumps, drift — issue kinds timing_mismatch, frame_jump…), and with freeFixes on (off in the Standard) a red clip first gets the free fix: the stretch of the vendor clip that follows the reference best. With autopilot on, the run is approved, exported and its export checked by itself; a shot out of tries keeps its best take; refusals switch the shot to fallbackVideo."
     }
   ],
   "paths": {
@@ -602,7 +602,7 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 10,
-          "description": "Generations the QC agent may spend per shot in that review, besides free cuts and earlier takes. Default 3."
+          "description": "Generations the QC agent may spend per shot in that review, besides putting back earlier takes. Default 3."
         },
         "agentFrameReview": {
           "type": "boolean",
@@ -752,7 +752,7 @@
         "standard": {
           "type": "object",
           "additionalProperties": true,
-          "description": "The Standard: the values locked while settings.standard is on (fallbackVideo \"auto\", frames, clips, rounds, maxTries 4, sameFault 2, repeatStop 3, secondLook, refusals 2, strict off, freeFixes on, warp off, holdDisputed, bestTake, speed 0.95–1.25, motion checks 0.6–1.6, stillShots off, both QC agent reviews with 2 per shot, fallbackOnFault on). Auto-fix on/off, the autopilot, the budget and Flow credits stay the owner's."
+          "description": "The Standard: the values locked while settings.standard is on (fallbackVideo \"auto\", frames, clips, rounds, maxTries 4, sameFault 2, repeatStop 3, secondLook, refusals 2, strict off, freeFixes off, warp off, holdDisputed, bestTake, speed 0.95–1.25, motion checks 0.6–1.6, stillShots off, both QC agent reviews with 2 per shot, fallbackOnFault on). Auto-fix on/off, the autopilot, the budget and Flow credits stay the owner's."
         },
         "mainVideo": {
           "type": "string",

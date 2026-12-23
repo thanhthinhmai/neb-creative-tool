@@ -33,6 +33,8 @@ Khi có ít nhất một lịch **Scan channels** đang bật, việc quét mỗ
 
 Tích **Also search the Trends keywords** để lịch tìm lại cả các từ khóa đang theo dõi ở [Channels › Trends](09-kenh.md) (mỗi từ khóa tốn 1 credit ScrapeCreators cho mỗi nền tảng). Khi có lịch quét đang bật mà tích ô này, việc tìm từ khóa mỗi ngày mặc định của app sẽ tắt.
 
+Tích ô đó thì có thêm **Videos kept ready to clone**: số video app giữ sẵn cho mục **Ready to clone** ở Trends, mặc định 5, nhiều nhất 12. Claude xem mỗi video một lần trước khi đưa vào (khoảng 7.000 token một video, tính vào tài khoản Claude của app); đủ số rồi thì không xem thêm. Trends hiện 3 video một lúc, số còn lại thế chỗ khi bạn bấm **Clone** hoặc **Hide**. Chọn **Off** để không xem video nào, và mục **Ready to clone** cũng không hiện. Có nhiều lịch cùng tìm từ khóa thì app lấy số lớn nhất.
+
 ### Batch from a template
 
 - **Template**: template dùng để làm video (lưu từ một video đã xong, xem [Thư viện](08-thu-vien.md)).

@@ -1,11 +1,11 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Badge, Button, Field, Input, Modal, Select, Spinner, Textarea, toast } from '@/components/ui';
-import type { Platform } from '@/lib/channels/platform';
-import { channelPickLabel, compact } from '@/lib/channels/format';
+import { Badge, Button, Input, Modal, Select, Spinner, Textarea, toast } from '@/components/ui';
+import { PLATFORM_LABEL, PLATFORMS, type Platform } from '@/lib/channels/platform';
+import { channelName, channelPickLabel, compact } from '@/lib/channels/format';
 import { duplicateText, duplicateWarnings, type DupChannel, type TargetStatus } from '@/lib/channels/rules';
 import { send } from './shared';
 
@@ -83,24 +83,43 @@ function NoChannels() {
   );
 }
 
-/** Tick the channels a video is meant for. */
+/** Lower case without accents: "da nang" finds "Đà Nẵng". */
+const plain = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase();
+
+/**
+ * The channels a video is meant for: a closed box that opens a list with a search,
+ * grouped by platform; the ones picked show under it, each with a ×.
+ */
 export function ChannelMultiSelect({
   channels,
   value,
   onChange,
-  compactList,
   disabled,
   existing,
+  label = 'Channels',
 }: {
   channels: OwnChannel[] | null;
   value: string[];
   onChange: (ids: string[]) => void;
-  /** Chips in a row (forms) rather than one per line. */
-  compactList?: boolean;
   disabled?: boolean;
   /** Where the video already is (tagged / posted): ticking another channel of that platform warns. */
   existing?: { channelId: string; status: TargetStatus }[];
+  /** What a screen reader calls the box. */
+  label?: string;
 }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
+
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => !root.current?.contains(e.target as Node) && setOpen(false);
+    window.addEventListener('mousedown', away);
+    return () => window.removeEventListener('mousedown', away);
+  }, [open]);
+
   if (channels === null)
     return (
       <p className="flex items-center gap-2 text-[13px] text-ink-3">
@@ -108,32 +127,134 @@ export function ChannelMultiSelect({
       </p>
     );
   if (!channels.length) return <NoChannels />;
+
   const toggle = (id: string, on: boolean) => onChange(on ? [...value.filter((x) => x !== id), id] : value.filter((x) => x !== id));
-  const warnings = pickWarnings(channels, value, existing);
+  const picked = value.map((id) => channels.find((c) => c.id === id)).filter((c): c is OwnChannel => Boolean(c));
+  const words = plain(query).split(/\s+/).filter(Boolean);
+  const found = channels.filter((c) => {
+    const text = plain(`${channelLabel(c)} ${c.managed ? 'mine' : ''}`);
+    return words.every((w) => text.includes(w));
+  });
+  const close = () => {
+    setOpen(false);
+    trigger.current?.focus();
+  };
+  // Opened above when it would run past the bottom of the window and there is room there.
+  const place = (el: HTMLDivElement | null) => {
+    const at = trigger.current?.getBoundingClientRect();
+    if (!el || !at) return;
+    const h = el.offsetHeight;
+    if (at.bottom + h + 12 > window.innerHeight && at.top - h - 12 > 0) Object.assign(el.style, { top: 'auto', bottom: '100%', marginTop: '0', marginBottom: '0.375rem' });
+  };
+
   return (
-    <>
-      <div className={compactList ? 'flex flex-wrap gap-2' : 'flex flex-col gap-1'} role="group" aria-label="Channels">
-        {channels.map((c) => {
-          const on = value.includes(c.id);
-          return (
-            <label
-              key={c.id}
-              className={
-                compactList
-                  ? `inline-flex cursor-pointer items-center gap-2 rounded-control border px-2.5 py-1.5 text-[13px] ${on ? 'border-accent bg-accent/5 text-ink' : 'border-line text-ink-2 hover:border-line-strong'}`
-                  : 'flex cursor-pointer items-center gap-2.5 rounded-control px-2 py-1.5 text-[14px] hover:bg-subtle'
-              }
-              title={c.managed ? 'You manage this channel' : undefined}
-            >
-              <input type="checkbox" checked={on} disabled={disabled} onChange={(e) => toggle(c.id, e.target.checked)} className="size-4 accent-[var(--color-accent)]" />
-              <span className="min-w-0 truncate">{channelLabel(c)}</span>
-              {c.managed && <span className="text-caption text-ink-3">mine</span>}
-            </label>
-          );
-        })}
+    <div className="w-full min-w-0">
+      <div
+        ref={root}
+        className="relative"
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape' || !open) return;
+          // Only the list closes, not the dialog it may be in.
+          e.preventDefault();
+          e.stopPropagation();
+          close();
+        }}
+        onBlur={(e) => {
+          if (e.relatedTarget && !root.current?.contains(e.relatedTarget as Node)) setOpen(false);
+        }}
+      >
+        <button
+          ref={trigger}
+          type="button"
+          disabled={disabled}
+          aria-expanded={open}
+          aria-controls={open ? panelId : undefined}
+          aria-label={`${label}: ${picked.length ? `${picked.length} picked` : 'none picked'}`}
+          onClick={() => {
+            setQuery('');
+            setOpen((o) => !o);
+          }}
+          className="flex h-10 w-full items-center justify-between gap-2 rounded-control border border-line-strong bg-surface px-3.5 text-left text-[14.5px] outline-none transition-colors hover:border-ink-3 focus-visible:border-accent focus-visible:ring-4 focus-visible:ring-focus disabled:cursor-not-allowed disabled:opacity-45"
+        >
+          <span className={picked.length ? 'text-ink' : 'text-ink-3'}>{picked.length ? `${picked.length} channel${picked.length === 1 ? '' : 's'} picked` : 'Choose channels…'}</span>
+          <svg viewBox="0 0 16 16" aria-hidden className={`size-4 shrink-0 text-ink-3 transition-transform ${open ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+            <path d="m4 6 4 4 4-4" />
+          </svg>
+        </button>
+        {open && (
+          <div ref={place} id={panelId} className="absolute left-0 right-0 top-full z-40 mt-1.5 animate-pop-in rounded-xl border border-line bg-surface p-2 shadow-pop">
+            <Input
+              autoFocus
+              type="search"
+              controlSize="sm"
+              placeholder="Search channels"
+              aria-label="Search channels"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter') return;
+                // Never sends the form; ticks the channel when the search left just one.
+                e.preventDefault();
+                if (found.length === 1) toggle(found[0].id, !value.includes(found[0].id));
+              }}
+            />
+            <div className="mt-1.5 max-h-64 overflow-y-auto" role="group" aria-label={label}>
+              {!found.length && <p className="px-2 py-3 text-[13px] text-ink-3">No channel matches “{query.trim()}”.</p>}
+              {PLATFORMS.map((p) => {
+                const list = found.filter((c) => c.platform === p);
+                if (!list.length) return null;
+                return (
+                  <div key={p} className="pb-1">
+                    <p className="px-2 pb-0.5 pt-1.5 text-caption font-medium text-ink-3">
+                      {PLATFORM_LABEL[p]} · {list.length}
+                    </p>
+                    {list.map((c) => (
+                      <label key={c.id} className="flex cursor-pointer items-center gap-2.5 rounded-control px-2 py-1.5 text-[14px] text-ink hover:bg-subtle" title={c.managed ? 'You manage this channel' : undefined}>
+                        <input type="checkbox" checked={value.includes(c.id)} disabled={disabled} onChange={(e) => toggle(c.id, e.target.checked)} className="size-4 shrink-0 accent-[var(--color-accent)]" />
+                        <span className="min-w-0 truncate">{channelName(c)}</span>
+                        {c.managed && <span className="shrink-0 text-caption text-ink-3">mine</span>}
+                      </label>
+                    ))}
+                  </div>
+                );
+              })}
+            </div>
+            <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-line pt-2">
+              <Button size="sm" variant="ghost" disabled={disabled || !picked.length} onClick={() => onChange([])}>
+                Clear all
+              </Button>
+              <Button size="sm" variant="secondary" onClick={close}>
+                Done
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
-      <DuplicateNotes texts={warnings} className="mt-2" />
-    </>
+      {Boolean(picked.length) && (
+        <ul className="mt-2 flex flex-wrap gap-1.5" aria-label={`${label} picked`}>
+          {picked.map((c) => (
+            <li key={c.id} className="inline-flex max-w-full items-center gap-1 rounded-control border border-line bg-subtle py-1 pl-2.5 pr-1 text-[13px] text-ink">
+              <span className="min-w-0 truncate">{channelLabel(c)}</span>
+              <button type="button" disabled={disabled} onClick={() => toggle(c.id, false)} aria-label={`Remove ${channelLabel(c)}`} title="Remove" className="grid size-5 shrink-0 place-items-center rounded text-ink-3 hover:bg-line hover:text-ink disabled:opacity-45">
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <DuplicateNotes texts={pickWarnings(channels, value, existing)} className="mt-2" />
+    </div>
+  );
+}
+
+/** Label and hint around the picker, as Field draws them but not a <label>: a click in the list would press the box and close it. */
+export function ChannelsGroup({ hint, children }: { hint: string; children: ReactNode }) {
+  return (
+    <div>
+      <span className="mb-1.5 block text-[13.5px] font-medium text-ink-2">Channels</span>
+      {children}
+      <span className="mt-1.5 block text-[13px] text-ink-3">{hint}</span>
+    </div>
   );
 }
 
@@ -405,9 +526,9 @@ export function TagChannelsDialog({ runIds, channels: given, onClose }: { runIds
 export function ChannelsField({ value, onChange, hint }: { value: string[]; onChange: (ids: string[]) => void; hint?: string }) {
   const channels = useOwnChannels();
   return (
-    <Field label="Channels" hint={hint ?? 'Which of our channels it is meant for. Optional; change it later from the video’s ⋯ menu.'}>
-      <ChannelMultiSelect channels={channels} value={value} onChange={onChange} compactList />
-    </Field>
+    <ChannelsGroup hint={hint ?? 'Which of our channels it is meant for. Optional; change it later from the video’s ⋯ menu.'}>
+      <ChannelMultiSelect channels={channels} value={value} onChange={onChange} />
+    </ChannelsGroup>
   );
 }
 
@@ -438,8 +559,8 @@ export function ProjectChannelsField({ projectId, disabled }: { projectId: strin
     }
   }
   return (
-    <Field label="Channels" hint="Which of our channels it is meant for. Optional; change it later from the video’s ⋯ menu.">
-      <ChannelMultiSelect channels={value === null ? null : channels} value={value ?? []} onChange={(ids) => void change(ids)} compactList disabled={disabled} />
-    </Field>
+    <ChannelsGroup hint="Which of our channels it is meant for. Optional; change it later from the video’s ⋯ menu.">
+      <ChannelMultiSelect channels={value === null ? null : channels} value={value ?? []} onChange={(ids) => void change(ids)} disabled={disabled} />
+    </ChannelsGroup>
   );
 }

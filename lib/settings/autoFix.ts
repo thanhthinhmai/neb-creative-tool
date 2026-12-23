@@ -83,7 +83,7 @@ export interface AutoFixSettings {
   freeFixes: boolean;
   /**
    * With the free fix: also try each good stretch re-timed so its moves land where the
-   * reference's do (dynamic time warping, lib/social/autoWindow.ts). Free; on by default.
+   * reference's do (dynamic time warping, lib/social/autoWindow.ts). Free; off by default.
    */
   warp: boolean;
   /**
@@ -103,11 +103,11 @@ export interface AutoFixSettings {
   bestTake: boolean;
   /**
    * Autopilot, before delivering: the QC agent (lib/social/qcReview.ts) looks at every clip
-   * against the reference once, fixes what a viewer would see (free cuts and takes first),
+   * against the reference once, fixes what a viewer would see (earlier takes first, never a cut),
    * then the app exports. QC arena 2026-11-15: app QC + agent 7.9 vs app QC alone 7.1.
    */
   agentReview: boolean;
-  /** Generations the QC agent may spend per shot in that review (0 = free fixes only). */
+  /** Generations the QC agent may spend per shot in that review (0 = earlier takes only). */
   agentGens: number;
   /**
    * Autopilot, before the clips are paid for: the QC agent looks at every frame against
@@ -175,8 +175,10 @@ export const STANDARD = {
   secondLook: true,
   refusals: 2,
   strict: false,
-  freeFixes: true,
-  // Banned: re-timing a stretch inside a shot (no clip-edit jump fixes).
+  // Banned by the user: cutting or re-timing a clip on the app's own. A shot 1 cut to seconds
+  // 2–4.26 of its vendor clip lost its start and went another way than the reference
+  // (run 235085aa, 2026-12-23): a wrong clip is made again.
+  freeFixes: false,
   warp: false,
   holdDisputed: true,
   bestTake: true,

@@ -18,6 +18,7 @@ Mọi thứ trong bài này nằm ở [Settings](/settings). Chỉ chủ app m�
 | **Activity** | Nhật ký sự kiện tài khoản 14 ngày gần nhất |
 | **Users** | Người được đăng nhập |
 | **API tokens**, **Webhooks** | Cho agent và hệ thống khác. Xem [Agent và API](11-agent-va-api.md) |
+| **Sales** | Kết nối hệ thống quản lý đơn của bạn hoặc cửa hàng Shopify để biết sản phẩm nào bán chạy. Xem [Products](14-san-pham.md) |
 | **Backup** | Sao lưu dữ liệu |
 
 ## Thêm thành viên
@@ -41,7 +42,7 @@ Nhóm **Channels** (xem [Channels](09-kenh.md), mục Thông báo Telegram):
 
 Nhóm **Schedules** (xem [Schedules](13-lich-tu-dong.md)):
 
-- **A clone schedule found outliers waiting for your pick**: lịch clone tìm thấy outlier, chờ bạn chọn sản phẩm (mặc định bật).
+- **Videos wait for your pick: outliers a clone schedule found, or videos ready to clone on Trends**: lịch clone tìm thấy outlier chờ bạn chọn sản phẩm, hoặc lịch tìm từ khóa có cặp video và sản phẩm mới ở [Trends](09-kenh.md) (mặc định bật).
 - **A schedule failed or was held back**: lịch lỗi, hoặc bị chặn vì vượt giới hạn, còn nhiều video chờ duyệt frame, hay lỡ giờ vì app tắt (mặc định bật).
 - **A schedule ran**: mỗi lần lịch chạy xong (mặc định tắt, vì lịch quét chạy nhiều lần mỗi ngày).
 

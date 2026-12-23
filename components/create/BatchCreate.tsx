@@ -21,7 +21,7 @@ import {
   confirmDialog,
   toast,
 } from '@/components/ui';
-import { ChannelMultiSelect, useOwnChannels } from '@/components/channels/ChannelPicker';
+import { ChannelMultiSelect, ChannelsGroup, useOwnChannels } from '@/components/channels/ChannelPicker';
 import { LibraryPicker, type LibraryItem } from '@/components/products/LibraryPicker';
 
 interface Template {
@@ -101,6 +101,23 @@ export function BatchCreate() {
       return [...kept, ...added].slice(0, 20);
     });
   }
+
+  // Opened from Products › Best sellers: ?products=<library ids> fills the rows; nothing starts by itself.
+  const wanted = params.get('products') ?? '';
+  useEffect(() => {
+    if (!wanted) return;
+    let alive = true;
+    void fetch('/api/products', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { products?: (LibraryItem & { facts: string })[] } | null) => {
+        const picked = (j?.products ?? []).filter((p) => wanted.split(',').includes(p.id));
+        if (alive && picked.length) setRows(picked.slice(0, 20).map((p) => ({ ...blank(), productName: p.productName, link: p.link, facts: p.facts })));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [wanted]);
 
   useEffect(() => {
     let alive = true;
@@ -204,9 +221,9 @@ export function BatchCreate() {
                   </Field>
                 </div>
                 <div className="sm:col-span-2">
-                  <Field label="Channels" hint="Optional: which of our channels every video is meant for. A product can have its own below.">
-                    <ChannelMultiSelect channels={ownChannels} value={channelIds} onChange={setChannelIds} compactList />
-                  </Field>
+                  <ChannelsGroup hint="Optional: which of our channels every video is meant for. A product can have its own below.">
+                    <ChannelMultiSelect channels={ownChannels} value={channelIds} onChange={setChannelIds} />
+                  </ChannelsGroup>
                 </div>
               </div>
             )}
@@ -279,7 +296,7 @@ export function BatchCreate() {
                             <option value="own">Channels: its own…</option>
                           </Select>
                         </div>
-                        {r.channels && <ChannelMultiSelect channels={ownChannels} value={r.channels} onChange={(ids) => update(r.key, { channels: ids })} compactList />}
+                        {r.channels && <ChannelMultiSelect channels={ownChannels} value={r.channels} onChange={(ids) => update(r.key, { channels: ids })} label={`Channels of product ${i + 1}`} />}
                       </div>
                     )}
                   </div>

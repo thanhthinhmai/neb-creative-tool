@@ -43,8 +43,17 @@ export const ReferenceShot = z.object({
   action: z
     .string()
     .describe(
-      'What changes from the first frame to the last: hands, product, camera. Concrete, one or two sentences, and no bigger than it is: if almost nothing moves, say so.',
+      'What happens through the shot: hands, product, person, camera, including what starts and ends inside it. Concrete, one or two sentences, and no bigger than it is: if almost nothing moves, say so.',
     ),
+  beats: z
+    .array(
+      z.object({
+        fromS: z.number().describe('Seconds into the shot.'),
+        toS: z.number(),
+        what: z.string().describe('What moves, where it starts, which way it goes, what it passes over, where it stops. A hold is a beat too ("holds still").'),
+      }),
+    )
+    .describe('The movement in order, from THROUGH THE SHOT and FAST PART: 1–5 beats covering the whole shot. One beat for one steady move or a still shot.'),
   motionAmount: z
     .enum(MOTION_AMOUNTS)
     .describe('still = almost nothing moves; subtle = small slow movement; moderate = a clear action; large = the subject or camera travels far.'),

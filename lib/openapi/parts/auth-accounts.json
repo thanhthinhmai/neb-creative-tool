@@ -4626,7 +4626,7 @@
         },
         "schedule-pick": {
           "type": "boolean",
-          "description": "Send \"schedule-pick\" notices: a clone schedule (/schedules) found competitors' outliers that wait for a person to pick a product and clone, or dismiss (default on)",
+          "description": "Send \"schedule-pick\" notices: a clone schedule (/schedules) found competitors' outliers that wait for a person to pick a product and clone, or dismiss; or a scan schedule's keyword search found videos ready to clone for best sellers on Trends (default on)",
           "example": true
         },
         "schedule-problem": {

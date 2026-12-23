@@ -1,0 +1,1 @@
+ALTER TABLE "sales_items" ADD COLUMN "images" text[] DEFAULT '{}' NOT NULL;

@@ -2,7 +2,7 @@
   "tags": [
     {
       "name": "Products",
-      "description": "The product library (/products, lib/products): each product once — its page link (photos and facts are read from it; one product per link), a name, facts for the writer and tags (a team, a holiday). Picked in schedules (productId: its current name, link, facts and tags are used at each run) and in Batch. A clone schedule with match tags clones a competitor's outlier for the product whose tags appear in the video's title (case and accents ignored, whole words). Anyone signed in reads and changes it."
+      "description": "The product library (/products, lib/products): each product once — its page link (photos and facts are read from it; one product per link), up to 8 photos of our own used with the page's, a name, facts for the writer and tags (a team, a holiday). Picked in schedules (productId: its current name, link, facts and tags are used at each run) and in Batch. A clone schedule with match tags clones a competitor's outlier for the product whose tags appear in the video's title (case and accents ignored, whole words). Anyone signed in reads and changes it."
     }
   ],
   "paths": {
@@ -117,7 +117,7 @@
     "/api/products/{id}": {
       "patch": {
         "summary": "Change a product",
-        "description": "Anyone signed in. Any of productName, link, facts, tags. Schedules that picked it use the change at their next run.",
+        "description": "Anyone signed in. Any of productName, link, facts, tags, photos. Schedules that picked it use the change at their next run.",
         "operationId": "Products_update",
         "tags": [
           "Products"
@@ -267,6 +267,200 @@
           }
         }
       }
+    },
+    "/api/products/{id}/read": {
+      "post": {
+        "summary": "Read a product's page",
+        "description": "Anyone signed in. Reads the page now, to fill in Create: the library's own name and facts first, and up to 10 photos, stored here. Its own photos are among them, and are enough when the page cannot be read.",
+        "operationId": "Products_read",
+        "tags": [
+          "Products"
+        ],
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Product id (products.id)",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What the page says.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "facts": {
+                      "type": "string"
+                    },
+                    "photos": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "facts",
+                    "photos"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not in the library.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The page could not be read, or has no photo.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/products/photos": {
+      "post": {
+        "summary": "Upload photos for a product",
+        "description": "Anyone signed in. PNG, JPEG or WebP, 15 MB each, at most 8. Stores them and gives their addresses, to send as photos when the product is added or changed.",
+        "operationId": "Products_photos",
+        "tags": [
+          "Products"
+        ],
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "photos"
+                ],
+                "properties": {
+                  "photos": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "binary"
+                    },
+                    "description": "Files, or http(s) links to download."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Stored.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "photos"
+                  ],
+                  "properties": {
+                    "photos": {
+                      "type": "array",
+                      "maxItems": 8,
+                      "items": {
+                        "type": "string",
+                        "example": "/generated/3f2a9c.jpg"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No photo, too many, too big or not a picture.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "schemas": {
@@ -279,7 +473,8 @@
         "facts",
         "tags",
         "createdAt",
-        "updatedAt"
+        "updatedAt",
+        "photos"
       ],
       "properties": {
         "id": {
@@ -314,6 +509,15 @@
         "updatedAt": {
           "type": "string",
           "format": "date-time"
+        },
+        "photos": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "string",
+            "example": "/generated/3f2a9c.jpg"
+          },
+          "description": "Photos added to it, used with those of its page in every video for it."
         }
       }
     },
@@ -348,6 +552,15 @@
             }
           ],
           "description": "At most 20; repeats (case ignored) dropped."
+        },
+        "photos": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "string",
+            "example": "/generated/3f2a9c.jpg"
+          },
+          "description": "The addresses POST /api/products/photos gave; the whole list, in place of the one before."
         }
       }
     },

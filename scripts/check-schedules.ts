@@ -1,6 +1,7 @@
 // npm run check:schedules — lib/schedules/when.ts and types.ts (pure): next run times across days, weekdays and time zones, cleaning what a person types, products in turn.
 import { cleanTiming, describeTiming, nextRun, zoned } from '../lib/schedules/when';
 import { cleanConfig, inTurn } from '../lib/schedules/types';
+import { mostReady } from '../lib/schedules/ready';
 import { allowance } from '../lib/schedules/limits';
 import { cleanPause, firstRun, startOfDay } from '../lib/schedules/when';
 import { assignProducts, matchProduct, tagHits } from '../lib/products/match';
@@ -60,7 +61,7 @@ t('unknown zone falls back', cleanTiming({ mode: 'every', everyHours: 2, tz: 'Ma
 
 // configs
 const scan = cleanConfig('scan', { scope: 'competitor', platforms: ['tiktok', 'myspace'] });
-t('scan: scope and known platforms', JSON.stringify(scan) === JSON.stringify({ scope: 'competitor', platforms: ['tiktok'], channelIds: [], terms: false }), scan);
+t('scan: scope and known platforms', JSON.stringify(scan) === JSON.stringify({ scope: 'competitor', platforms: ['tiktok'], channelIds: [], terms: false, ready: 5 }), scan);
 const TPL = '11111111-1111-4111-8111-111111111111';
 t('batch: needs a template', throws(() => cleanConfig('batch', { products: [{ productName: 'A', link: 'https://x.com/a' }] }), /template/));
 t('batch: needs a product', throws(() => cleanConfig('batch', { templateId: TPL, products: [] }), /at least one product/));
@@ -143,6 +144,9 @@ t('clone: keywords only, bad ids dropped', 'fromTerms' in kw && kw.fromTerms && 
 t('clone: neither source refused', throws(() => cleanConfig('clone_outliers', { products: KP, fromChannels: false }), /competitors, from keywords/));
 const sk = cleanConfig('scan', { terms: true });
 t('scan: keywords only when ticked', 'terms' in sk && sk.terms === true && (cleanConfig('scan', {}) as { terms: boolean }).terms === false);
+const rd = (ready: unknown) => (cleanConfig('scan', { terms: true, ready }) as { ready: number }).ready;
+t('scan: videos kept ready, 0 = off, 5 when not said', rd(0) === 0 && rd('8') === 8 && rd(undefined) === 5 && throws(() => rd(13), /0 to 12/));
+t('ready: the most of those that search keywords, else the default', mostReady([]) === 5 && mostReady([{ terms: false, ready: 0 }]) === 5 && mostReady([{ terms: true, ready: 0 }]) === 0 && mostReady([{ terms: true, ready: 0 }, { terms: true, ready: 3 }]) === 3 && mostReady([{ terms: true }]) === 5);
 
 console.log(`\n${ok} ok, ${bad} failed`);
 process.exit(bad ? 1 : 0);

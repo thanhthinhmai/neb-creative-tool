@@ -39,7 +39,7 @@ Cần làm nhiều video một lúc: dùng link **"Many videos at once — impor
 - **Product facts**: mỗi dòng một sự thật, kể cả những gì sản phẩm **không** có (ví dụ "không có vòi xịt").
 - **Angle / brief**: góc bán hàng muốn nhấn (có thể dán từ [AI Copywriter](03-ai-copywriter.md)).
 - **Talent**: người sẽ thay người trong video mẫu.
-- **Channels** (không bắt buộc): tick các kênh của mình mà video này sẽ đăng lên. Kênh bạn quản lý đứng đầu, ghi **mine**. Sau này vẫn đổi được ở [Videos](/videos), menu ⋯ → **Channels…**. Xem [Channels](09-kenh.md).
+- **Channels** (không bắt buộc): bấm **Choose channels…** để mở danh sách, gõ vào ô **Search channels** để tìm, rồi tick các kênh của mình mà video này sẽ đăng lên. Danh sách chia theo nền tảng; kênh bạn quản lý ghi **mine**. Kênh đã chọn hiện bên dưới, bấm **×** để bỏ. Sau này vẫn đổi được ở [Videos](/videos), menu ⋯ → **Channels…**. Xem [Channels](09-kenh.md).
 
 Bấm **Analyse the video →**. App tải video mẫu, lên kế hoạch dựng lại và viết lại lời thoại (khoảng 1–2 phút).
 

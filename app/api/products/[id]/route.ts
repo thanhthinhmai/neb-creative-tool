@@ -5,7 +5,7 @@ import { deleteProduct, ProductError, updateProduct } from '@/lib/products/store
 
 /**
  * One product of the library. Anyone signed in.
- *   PATCH   { productName?, link?, facts?, tags? }
+ *   PATCH   { productName?, link?, facts?, tags?, photos? }
  *   DELETE  remove it (schedules that picked it keep its name and link)
  */
 

@@ -52,7 +52,7 @@ the same defect.
 
 **Measured clip checks (lib/social/clipMeasure.ts)** run inside every clip check, no AI: timing against the reference (`timing_mismatch`), amount of motion, still moving where the reference has settled, frame jumps (`frame_jump`, e.g. the last frames cutting to another background), the subject drifting across the frame, a reference drop-in we lack (reported only). Their numbers are in `segments.qc.measure`. Limits were calibrated on the Rays clone's accepted/rejected takes: after changing `MEASURE_LIMITS` run `npm run check:qc-calibration` (every take must be judged as the user judged it); `scripts/check-clip-measure.ts <runId>` prints the numbers for every take of any run. A check that errored is never a pass: the auto-fix checks it again and stops if it still cannot run.
 
-**Autopilot (Settings › QC & auto-fix › Autopilot)** carries a run to the finished video with nobody watching: strict red (minor motion/camera/ending/hand/person findings count), a free fix first (lib/social/autoWindow.ts: the stretch of the vendor clip that follows the reference best, used only if the full clip check passes it), switch to `fallbackVideo` (grok) after refusals, best take kept when a shot runs out of tries, frames approved and clips exported by itself, the export checked (lib/social/exportQc.ts: length, cuts, jumps, black, frozen, sound), then the "delivered" notice with what is still off (runs.qc_rounds.bestTakes / export). With autopilot on, the "wait for the user's go" rule below does not apply to that run — the owner gave it by turning autopilot on. Not automated yet: multi-size poster text overlays (the app's overlay is one centred block) and pasting a real patch cut-out over a garbled one.
+**Autopilot (Settings › QC & auto-fix › Autopilot)** carries a run to the finished video with nobody watching: strict red (minor motion/camera/ending/hand/person findings count), no cutting of clips (freeFixes and warp are off in the Standard, and the QC agent has no cutting tool: the user banned both — a wrong clip is made again), switch to `fallbackVideo` (grok) after refusals, best take kept when a shot runs out of tries, frames approved and clips exported by itself, the export checked (lib/social/exportQc.ts: length, cuts, jumps, black, frozen, sound), then the "delivered" notice with what is still off (runs.qc_rounds.bestTakes / export). With autopilot on, the "wait for the user's go" rule below does not apply to that run — the owner gave it by turning autopilot on. Not automated yet: multi-size poster text overlays (the app's overlay is one centred block) and pasting a real patch cut-out over a garbled one.
 
 **Nothing is redrawn or regenerated without the user.** The user's rule: QC
 reports the faulty images and clips, and a new image or video is made only
@@ -135,6 +135,12 @@ For each `shotN-clip.jpg` and the two dense sheets:
    moving product measure regions:
    `node .claude/skills/social-qc/scripts/region.mjs <video> <fromS> <toS> product:x0:y0:x1:y1 bg:x0:y0:x1:y1`
    (the background must read ~0 when `cameraFixed`).
+   **Main action** — follow it moment by moment in both dense sheets: where it
+   starts on the product, which way it goes, what it passes over, where it
+   ends. Another start, path or direction is a fault to remake for, not a note
+   (run 235085aa shot 1: the roller started on the left patch instead of the
+   number and passed as "minor"). A prop that becomes another design than in
+   our start frame (wooden handle → wire frame) is the same.
 3. **Product stays the product** — scan the dense sheet frame by frame:
    lettering and numbers do not morph, the patch does not slide or redraw, the
    colours hold, no fabric melting at the hem or sleeve.

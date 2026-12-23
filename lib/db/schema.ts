@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import {
   bigint,
   boolean,
+  date,
   doublePrecision,
   index,
   integer,
@@ -1475,8 +1476,8 @@ export const scheduleProposals = pgTable(
 
 /**
  * The brand's products, kept once and picked in schedules and in Batch
- * (/products): a name, its page (photos and facts are read from it), facts the
- * writer should know, and tags (a team, a holiday…) a clone schedule matches
+ * (/products): a name, its page (photos and facts are read from it), photos of
+ * our own that go with the page's, facts the writer should know, and tags (a team, a holiday…) a clone schedule matches
  * against a competitor's video to pick the product it is cloned for.
  */
 export const products = pgTable(
@@ -1490,6 +1491,8 @@ export const products = pgTable(
     link: text('link').notNull(),
     facts: text('facts').notNull().default(''),
     tags: text('tags').array().notNull().default([]),
+    /** Added by a person ("/generated/….jpg"), used with the page's in every video for it. */
+    photos: text('photos').array().notNull().default([]),
     createdBy: uuid('created_by'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -1560,6 +1563,34 @@ export const trendVideos = pgTable(
   (t) => [uniqueIndex('trend_videos_brand_platform_uidx').on(t.brandId, t.platform, t.platformId), index('trend_videos_term_idx').on(t.termId)],
 );
 
+/** What Claude saw on a rising video's cover (lib/trends/look.ts), by its link: is a product shown that we could remake it for. */
+export const trendLooks = pgTable(
+  'trend_looks',
+  {
+    brandId: uuid('brand_id')
+      .notNull()
+      .references(() => brands.id, { onDelete: 'cascade' }),
+    url: text('url').notNull(),
+    /** Its cover, kept here: the sites' own links expire within hours. null: it could not be read. */
+    cover: text('cover'),
+    /** 'copy' | 'no' */
+    verdict: text('verdict').notNull(),
+    /** What is shown ("jersey"), the name on it ("Los Angeles Dodgers"), and how ("on a hanger"). */
+    product: text('product').notNull().default(''),
+    name: text('name').notNull().default(''),
+    format: text('format').notNull().default(''),
+    lookedAt: timestamp('looked_at', { withTimezone: true }).notNull().defaultNow(),
+    /** All of it seen before it is offered as ready to clone (lib/sales/watch.ts): 'ok' | 'bad' | 'failed' (could not be fetched). null: not yet. */
+    watched: text('watched'),
+    /** Why it is bad. */
+    why: text('why').notNull().default(''),
+    watchedAt: timestamp('watched_at', { withTimezone: true }),
+    /** The video itself (/generated/…), kept while it is ready to clone: the clone then downloads nothing. */
+    file: text('file'),
+  },
+  (t) => [primaryKey({ columns: [t.brandId, t.url] })],
+);
+
 /** A video or sound a person hid from Trends, by its link. */
 export const trendHides = pgTable(
   'trend_hides',
@@ -1572,4 +1603,102 @@ export const trendHides = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.brandId, t.url] })],
+);
+
+/**
+ * Sales (/products?tab=sales, lib/sales): what sold, per product per day, to say
+ * which product to make videos for. Only counts and money: never a customer.
+ * A shop is one place we sell: a Shopify store read by its API, a
+ * store or Etsy shop of the person's own order system, or a name typed for the CSV files imported from a marketplace (Etsy, TikTok Shop…).
+ */
+export const salesShops = pgTable(
+  'sales_shops',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    brandId: uuid('brand_id')
+      .notNull()
+      .references(() => brands.id, { onDelete: 'cascade' }),
+    source: text('source').$type<'shopify' | 'own' | 'csv'>().notNull(),
+    /** "store.myshopify.com"; the own system's store code or "Etsy: <shop>"; or the name typed for a CSV ("Etsy"). */
+    shop: text('shop').notNull(),
+    currency: text('currency'),
+    /** The full days read so far, first and last ("2026-12-21", the shop's time zone): a day with no row in between sold nothing. */
+    firstDay: date('first_day'),
+    lastDay: date('last_day'),
+    /** The last good read; the last try, and why it failed (null = it did not). */
+    syncedAt: timestamp('synced_at', { withTimezone: true }),
+    triedAt: timestamp('tried_at', { withTimezone: true }),
+    error: text('error'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('sales_shops_brand_shop_uidx').on(t.brandId, t.source, t.shop)],
+);
+
+/** A product as one shop sells it; productId joins the same product across shops through the library. */
+export const salesItems = pgTable(
+  'sales_items',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    shopId: uuid('shop_id')
+      .notNull()
+      .references(() => salesShops.id, { onDelete: 'cascade' }),
+    /** The shop's own id; from a CSV its listing id, else its name. */
+    externalId: text('external_id').notNull(),
+    title: text('title').notNull(),
+    link: text('link'),
+    /** Its first photos at the shop (their addresses there), to know it by sight. */
+    images: text('images').array().notNull().default([]),
+    skus: text('skus').array().notNull().default([]),
+    /** Units left; null = not known or not counted. */
+    stock: integer('stock'),
+    /** Cannot be bought now: no variant left, or taken off sale. */
+    soldOut: boolean('sold_out').notNull().default(false),
+    productId: uuid('product_id').references(() => products.id, { onDelete: 'set null' }),
+    /** A person set productId (or cleared it): matching by link and SKU leaves it alone. */
+    linkedByHand: boolean('linked_by_hand').notNull().default(false),
+    /** "Not now": not suggested before this. */
+    hiddenUntil: timestamp('hidden_until', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('sales_items_shop_external_uidx').on(t.shopId, t.externalId), index('sales_items_product_idx').on(t.productId)],
+);
+
+/** One product's sales on one day (the shop's time zone). */
+export const salesDays = pgTable(
+  'sales_days',
+  {
+    itemId: uuid('item_id')
+      .notNull()
+      .references(() => salesItems.id, { onDelete: 'cascade' }),
+    day: date('day').notNull(),
+    orders: integer('orders').notNull().default(0),
+    /** Units ordered, and how many of them were refunded or removed since. */
+    units: integer('units').notNull().default(0),
+    refunded: integer('refunded').notNull().default(0),
+    /** After discounts and refunds, in the shop's currency. */
+    revenue: doublePrecision('revenue').notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.itemId, t.day] })],
+);
+
+/**
+ * Where the buyers of a product came from, per day (lib/sales/sources.ts): only the orders whose
+ * landing link the order system tells, so fewer than salesDays. Nothing of the link is kept but these.
+ */
+export const salesSources = pgTable(
+  'sales_sources',
+  {
+    itemId: uuid('item_id')
+      .notNull()
+      .references(() => salesItems.id, { onDelete: 'cascade' }),
+    day: date('day').notNull(),
+    /** A key of SOURCE_LABEL (lib/sales/sources.ts). */
+    source: text('source').notNull(),
+    /** The video whose product link was followed (the tag of its run); '' = none. */
+    video: text('video').notNull().default(''),
+    orders: integer('orders').notNull().default(0),
+    /** Those where this is the first product of the order: summed, each order counts once. */
+    firsts: integer('firsts').notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.itemId, t.day, t.source, t.video] }), index('sales_sources_video_idx').on(t.video)],
 );

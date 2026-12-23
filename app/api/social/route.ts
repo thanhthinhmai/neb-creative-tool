@@ -9,7 +9,8 @@ import { getStyle } from '@/lib/domain/styles';
 import { getVoice, isNoVoice } from '@/lib/domain/voices';
 import { track } from '@/lib/social/background';
 import { analyzeProject, saveProductPhoto } from '@/lib/social/project';
-import { validateVideoLink } from '@/lib/social/download';
+import { checkReference, validateVideoLink } from '@/lib/social/download';
+import { isMock } from '@/lib/social/analyze';
 import { AD_KINDS, type AdKind } from '@/lib/voice/adapt';
 import { stampCreator } from '@/lib/library/creator';
 import { currentUser } from '@/lib/auth/server';
@@ -99,6 +100,15 @@ async function postHandler(req: Request) {
     return NextResponse.json({ error: 'bad aspect ratio' }, { status: 400 });
   }
   if (!getStyle(styleId)) return NextResponse.json({ error: `unknown style "${styleId}"` }, { status: 400 });
+
+  // A video its site will not give is told here, while the link can still be changed.
+  if (sourceUrl && !isMock()) {
+    try {
+      await checkReference(sourceUrl, brand.id);
+    } catch (err) {
+      return NextResponse.json({ error: (err as Error).message }, { status: 400 });
+    }
+  }
 
   let videoUrl = '';
   if (hasFile) {

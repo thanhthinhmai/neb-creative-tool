@@ -19,7 +19,7 @@ import { envFile, resourcesDir } from '../paths';
 import { localPath } from '../storage';
 import { arenaOf, gensUsed, markArena } from './arena';
 import { exportReference, recheckFrames } from './clipQc';
-import { RECUT_SPEED, type ClipQc, type FrameQc, type ShotVerdict } from './clipQcTypes';
+import { type ClipQc, type FrameQc, type ShotVerdict } from './clipQcTypes';
 import { checkExport } from './exportQc';
 
 const exec = promisify(execFile);
@@ -85,7 +85,7 @@ async function refuseOverFlowCap(
   opts: Parameters<typeof flowCreditsOf>[2],
 ): Promise<void> {
   const problem = await flowCapProblem(run.id, flowCreditsOf(seg, run, opts));
-  if (problem) throw new Error(`Refused: ${problem}. Use the free fixes (edit_clip, restore_take) or keep the shot as it is.`);
+  if (problem) throw new Error(`Refused: ${problem}. Use restore_take or keep the shot as it is.`);
 }
 
 function shotOf(segs: Seg[], n: unknown): Seg {
@@ -133,6 +133,7 @@ async function status(runId: string): Promise<string> {
         `  frame check: ${issuesText(s.frameQc)}`,
         s.frameQc?.suggestion?.picture ? `  frame check suggests picture: ${s.frameQc.suggestion.picture}` : '',
         s.videoUrl ? `  clip check: ${issuesText(s.qc)}` : '  no clip yet',
+        s.frameQc?.suggestion?.motion ? `  frame check suggests motion: ${s.frameQc.suggestion.motion}` : '',
         s.qc?.suggestion?.motion ? `  clip check suggests motion: ${s.qc.suggestion.motion}` : '',
         s.qc?.measure ? `  measured: motion amount ×${fmt(s.qc.measure.amount)} of the reference, timing off ${fmt(s.qc.measure.timingS)} s, drift ${fmt(s.qc.measure.drift)}, jumps ${s.qc.measure.jumps.length}` : '',
         `  earlier takes: ${(s.frameHistory ?? []).length} frame versions, ${(s.videoHistory ?? []).length} clips`,
@@ -235,7 +236,7 @@ How to work:
 3. Frame stage (status awaiting_frame_review): for each shot compare our frame to the reference frame (framing and size of the product, crop, side shown, hands, set, light) and to the photos (every design detail: names, numbers, fonts, colours, patches and which side they are on, trims, logos, material). Redraw the frames that are wrong — with new words in the picture that state what must change; a redraw with the same words tends to repeat the defect. "Zoom out" fixes a product drawn too large. When every frame is right (or a frame is the best you can get), approve_frames: the clips are then made (a few minutes; call wait).
 4. Clip stage (status ready): for each clip compare to the reference's clip: the camera move and the product's motion (direction, amount, timing), the ending, hands (none added, none lost, no deformed fingers), the product staying the product through the whole clip (lettering not morphing, patches not sliding, colours holding, fabric not melting), glitches of 1–3 frames, sudden jumps. Check the dense sheets for short glitches.
 5. Fix in the cheapest way that works:
-   - free: edit_clip — use another stretch of the vendor's longer clip (from_s/to_s, e.g. to cut a hand that appears at the start or a wander at the end), fade_out_s (never a zoom: a push-in added to a clip is a fault, not a fix); the stretch must be about the shot's own length (${RECUT_SPEED.min}–${RECUT_SPEED.max}×: never slowed or squeezed); restore_take — put back an earlier take that was better;
+   - free: restore_take — put back an earlier take that was better; fade_out — only where the reference fades. A clip is never cut, stretched or zoomed to hide a fault: it is made again;
    - one generation: regenerate_clip (optionally with new motion words; video_model "fallback" — the owner's fallback model — when the run's model refuses or keeps failing the shot), redraw_frame (at the clip stage this also makes a new clip from the new frame).
    After a generation, wait, then look again: a new take can fix one thing and break another. Compare takes and keep the best.
 6. Generations are limited per shot (status shows used/limit). Spend them where the defect is visible to a viewer (the product and talent faults under Judging always count as visible); do not burn them on what the viewer cannot see. When a shot is out of generations, keep its best take.
@@ -252,16 +253,13 @@ export const QC_AGENT_WITH_AUTOFIX = "The app's auto-fix with autopilot runs on 
  * Told to the agent in the autopilot's review (lib/social/qcReview.ts): the auto-fix
  * has finished, the agent looks once and fixes, the app exports after it.
  */
-export const QC_AGENT_REVIEW = (gens: number) => `THIS RUN: the app's auto-fix and autopilot have already made every clip, checked it and regenerated what their checks marked red; shots that ran out of tries kept their best take. You are the last look before the app exports and delivers it. Review every clip once against the reference (look_shots 'clip', and 'dense' where something may glitch), judge from the pictures — the automatic checks are hints and are sometimes wrong both ways (a measured "drift" during a zoom is often harmless). A finding marked "disputed" is a motion or camera fault the picture check reported where the measured motion follows the reference: the auto-fix left it for you — look at that shot ('dense') and fix it only when you see the fault yourself. Judge every shot first (the Judging rules above), then fix what a viewer would notice, cheapest first: edit_clip (another stretch of the vendor clip) and restore_take are free; you have ${gens} generation${gens === 1 ? '' : 's'} of your own per shot (regenerate_clip with new motion words, redraw_frame) — the tools refuse more. Where nothing is worth fixing, change nothing — but still name its faults. You do not export: when every shot is as good as you can get it, call finish with every shot's verdict, faults and changes; the app exports and checks the video after you. Be brief: a run that already looks right needs one look per shot and finish.`;
+export const QC_AGENT_REVIEW = (gens: number) => `THIS RUN: the app's auto-fix and autopilot have already made every clip, checked it and regenerated what their checks marked red; shots that ran out of tries kept their best take. You are the last look before the app exports and delivers it. Review every clip once against the reference (look_shots 'clip', and 'dense' where something may glitch), judge from the pictures — the automatic checks are hints and are sometimes wrong both ways (a measured "drift" during a zoom is often harmless). A finding marked "disputed" is a motion or camera fault the picture check reported where the measured motion follows the reference: the auto-fix left it for you — look at that shot ('dense') and fix it only when you see the fault yourself. Judge every shot first (the Judging rules above), then fix what a viewer would notice, cheapest first: restore_take is free (a clip is never cut or stretched); you have ${gens} generation${gens === 1 ? '' : 's'} of your own per shot (regenerate_clip with new motion words, redraw_frame) — the tools refuse more. Where nothing is worth fixing, change nothing — but still name its faults. You do not export: when every shot is as good as you can get it, call finish with every shot's verdict, faults and changes; the app exports and checks the video after you. Be brief: a run that already looks right needs one look per shot and finish.`;
 
 /**
  * Told to the agent in the autopilot's frame review (lib/social/qcReview.ts): the frames
  * passed the app's checks, the agent looks once and redraws, the app approves after it.
  */
 export const QC_AGENT_FRAME_REVIEW = (gens: number) => `THIS RUN IS AT ITS FRAME REVIEW: the frames are drawn and passed the app's automatic frame checks; no clip is made yet. Nobody else looks at them: when you finish, the app approves them and every clip is made from these frames — a wrong frame makes every clip from it wrong, and a clip costs far more than a frame. Review every shot's frames once against the reference frame and the product photos (look_shots 'frames', crop for lettering, numbers, patches, trims): the product's shape and parts (sleeves, collar, hem), every design detail and which side it is on, the framing and size against the reference, the hands, what a start frame and its end frame must share (the same camera, framing, backdrop, light and product, differing only by the reference's own change — a pair that differs more makes the clip hard-cut to the end mid-shot). The automatic checks are hints, sometimes wrong both ways. Judge every shot first (the Judging rules above), then redraw what is really wrong or would make a bad clip, with new words in picture / end_picture that state what must change (the same words repeat the defect); zoom_out for a product drawn too large; restore_take where an earlier frame version was better (free). You have ${gens} redraw${gens === 1 ? '' : 's'} per shot — the tool refuses more. After a redraw, wait and look at it. You do not approve: when every frame is as good as you can get it, call finish with every shot's verdict, faults and changes. Be brief: frames that already look right need one look and finish.`;
-
-/** Re-cuts (edit_clip) per shot in one review. */
-const EDITS_PER_SHOT = 2;
 
 export function qcAgentKit(runId: string, opts: { autoFix?: boolean; review?: { gens: number; stage?: 'frame' | 'clip' } } = {}): AgentKit & { finished: () => string | null; verdicts: () => ShotVerdict[] | null; gens: () => Record<string, number> } {
   let finishedNote: string | null = null;
@@ -271,17 +269,8 @@ export function qcAgentKit(runId: string, opts: { autoFix?: boolean; review?: { 
   const spend = (shot: number) => {
     if (!opts.review) return;
     const n = spent[shot] ?? 0;
-    if (n >= opts.review.gens) throw new Error(`No generations left for shot ${shot} in this review (${opts.review.gens} per shot): ${opts.review.stage === 'frame' ? 'use restore_take' : 'use edit_clip or restore_take'}, or keep it as it is.`);
+    if (n >= opts.review.gens) throw new Error(`No generations left for shot ${shot} in this review (${opts.review.gens} per shot): use restore_take, or keep it as it is.`);
     spent[shot] = n + 1;
-  };
-  // Re-cuts per shot in a review: each one is a look and a check more, and the shot 3 loop of
-  // test 7 (2026-12-19) re-cut six times for half the review's turns.
-  const edits: Record<string, number> = {};
-  const editOnce = (shot: number) => {
-    if (!opts.review) return;
-    const n = edits[shot] ?? 0;
-    if (n >= EDITS_PER_SHOT) throw new Error(`Refused: shot ${shot} was re-cut ${n} times in this review. Keep its best take (restore_take) or regenerate_clip with new motion words.`);
-    edits[shot] = n + 1;
   };
   // The user stopped the auto-fix (Stop auto-fix): the autopilot's review makes and exports nothing more.
   const refuseWhenStopped = async () => {
@@ -359,7 +348,7 @@ export function qcAgentKit(runId: string, opts: { autoFix?: boolean; review?: { 
     },
 
     run_check: {
-      description: "Run the app's automatic check again on one shot (frame check or clip check) and return its findings. Free of generations; use after a free fix (clip edit, restore) to get the measured numbers again.",
+      description: "Run the app's automatic check again on one shot (frame check or clip check) and return its findings. Free of generations; use after a free fix (restore, fade) to get the measured numbers again.",
       shape: { shot: z.number().int(), stage: z.enum(['frame', 'clip']) },
       label: (i) => `Checking shot ${i.shot} again…`,
       run: async (input) => {
@@ -381,6 +370,7 @@ export function qcAgentKit(runId: string, opts: { autoFix?: boolean; review?: { 
         shot: z.number().int(),
         picture: z.string().optional().describe('The new start-frame text, complete (replaces the current picture text).'),
         end_picture: z.string().optional().describe('The new end-frame text, complete (only for a shot with an end frame).'),
+        motion: z.string().optional().describe('The new motion text, complete. Give it whenever the new picture changes what the motion names (which patch or lettering the hand touches).'),
         zoom_out: z.enum(['start', 'end']).optional().describe('Only zoom out this drawn frame (frame stage).'),
       },
       label: (i) => `Redrawing shot ${i.shot}…`,
@@ -399,6 +389,7 @@ export function qcAgentKit(runId: string, opts: { autoFix?: boolean; review?: { 
         const patch: Partial<Seg> = {};
         if (typeof input.picture === 'string' && input.picture.trim()) patch.frameSubject = input.picture.trim();
         if (typeof input.end_picture === 'string' && input.end_picture.trim()) patch.endFramePrompt = input.end_picture.trim();
+        if (typeof input.motion === 'string' && input.motion.trim()) patch.animationSubject = input.motion.trim();
         if (Object.keys(patch).length) await db.update(segments).set(patch).where(eq(segments.id, seg.id));
         await refuseWhenStopped();
         spend(seg.index + 1);
@@ -446,50 +437,21 @@ export function qcAgentKit(runId: string, opts: { autoFix?: boolean; review?: { 
       },
     },
 
-    edit_clip: {
-      description: `Free: cut the shot's clip again from the vendor's original clip (usually longer than the shot) and fit it to the shot. from_s/to_s = the stretch of the vendor clip used; it must be ${RECUT_SPEED.min}–${RECUT_SPEED.max}× the shot's length (it plays near real time: a shorter stretch would be slow motion, a longer one fast-forward — the tool refuses them; regenerate_clip instead). fade_out_s. Pass only what you change; clear removes the whole edit. ${EDITS_PER_SHOT} edits per shot in a review: a stretch that is not right after that will not be — keep the take or regenerate_clip.`,
-      shape: {
-        shot: z.number().int(),
-        from_s: z.number().optional(),
-        to_s: z.number().optional(),
-        fade_out_s: z.number().optional(),
-        clear: z.boolean().optional().describe('Remove every edit (the whole vendor clip, squeezed into the shot).'),
-      },
-      label: (i) => `Editing shot ${i.shot}'s clip…`,
+    // No tool cuts, stretches or zooms a clip: the user banned those fixes (a shot cut to a later
+    // stretch lost its start and went another way than the reference). A fade only darkens the end.
+    fade_out: {
+      description: "Free: fade the end of a shot's clip to black, only where the reference's shot fades. seconds = the reference's fade length; 0 removes the fade. Nothing is cut or stretched: a clip with the wrong motion is made again (regenerate_clip).",
+      shape: { shot: z.number().int(), seconds: z.number().min(0).max(2) },
+      label: (i) => `Fading out shot ${i.shot}…`,
       run: async (input) => {
         const { segs } = await load(runId);
         const seg = shotOf(segs, input.shot);
-        editOnce(seg.index + 1);
-        const post = input.clear
-          ? null
-          : {
-              ...(seg.post ?? {}),
-              ...(input.from_s != null ? { fromS: Number(input.from_s) } : {}),
-              ...(input.to_s != null ? { toS: Number(input.to_s) } : {}),
-              ...(input.fade_out_s != null ? { fadeOutS: Number(input.fade_out_s) } : {}),
-            };
-        // Never made-up frames (RECUT_SPEED), never a zoom to hide a fault (a picture jump inside the shot).
-        if (post) {
-          delete post.interpolate;
-          delete post.pushIn;
-        }
-        // Near real time only: the stretch used, against the shot's length.
-        const rawS = seg.generatedSeconds || seg.genLength;
-        const shotS = seg.endS - seg.startS;
-        const fromS = post?.fromS ?? 0;
-        const toS = post?.toS ?? rawS;
-        const speed = shotS > 0 ? (toS - fromS) / shotS : 1;
-        if (!(speed >= RECUT_SPEED.min && speed <= RECUT_SPEED.max)) {
-          const lo = +(shotS * RECUT_SPEED.min).toFixed(2);
-          const hi = +(shotS * RECUT_SPEED.max).toFixed(2);
-          throw new Error(
-            `Refused: ${fromS}–${toS} s is ${(toS - fromS).toFixed(2)} s of vendor clip for a ${shotS.toFixed(2)} s shot (${speed.toFixed(2)}× — ${speed < 1 ? 'slow motion' : 'fast-forward'}). A re-cut must be ${lo}–${hi} s long. If no stretch that long is right, use regenerate_clip or keep the take.`,
-          );
-        }
-        await editClip(seg.id, post, true);
+        const post = { ...(seg.post ?? {}) };
+        if (Number(input.seconds) > 0) post.fadeOutS = Number(input.seconds);
+        else delete post.fadeOutS;
+        await editClip(seg.id, Object.keys(post).length ? post : null, true);
         await keepShot(seg.id).catch(() => {});
-        const raw = seg.generatedSeconds || seg.genLength;
-        return `Done: shot ${seg.index + 1} is now cut ${JSON.stringify(post)} from the ${raw} s vendor clip. Its clip check was cleared — run_check it, and look at it.`;
+        return `Done: shot ${seg.index + 1} ${post.fadeOutS ? `fades out over ${post.fadeOutS} s` : 'has no fade'}. Its clip check was cleared — run_check it, and look at it.`;
       },
     },
 
@@ -638,7 +600,7 @@ export function qcAgentKit(runId: string, opts: { autoFix?: boolean; review?: { 
   if (frameReview) {
     // No clips yet.
     delete tools.regenerate_clip;
-    delete tools.edit_clip;
+    delete tools.fade_out;
   }
   return {
     server: 'qcagent',

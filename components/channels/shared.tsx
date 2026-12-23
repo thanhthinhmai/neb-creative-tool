@@ -20,14 +20,14 @@ export function PlatformBadge({ platform }: { platform: Platform }) {
 }
 
 /** POST a JSON body (or none); the answer's JSON and whether it was ok. */
-export async function send(url: string, method: string, body?: unknown): Promise<{ ok: boolean; j: Record<string, unknown> }> {
+export async function send(url: string, method: string, body?: unknown): Promise<{ ok: boolean; status: number; j: Record<string, unknown> }> {
   const res = await fetch(url, {
     method,
     headers: body === undefined ? undefined : { 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   }).catch(() => null);
   const j = res ? await res.json().catch(() => ({})) : {};
-  return { ok: Boolean(res?.ok), j };
+  return { ok: Boolean(res?.ok), status: res?.status ?? 0, j };
 }
 
 /** "Scan now": reads the channel's latest videos (up to a minute or two for YouTube) and says what it found. */

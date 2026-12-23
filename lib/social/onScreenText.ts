@@ -179,9 +179,13 @@ export interface TextLook {
   textColour?: string;
   textOutline?: string;
   textPlate?: string;
+  /** A coloured glow round the outlined letters. */
+  textGlow?: string;
 }
 
 const hex = (c: number[]) => '#' + c.map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('').toUpperCase();
+/** How colourful: the widest channel less the narrowest (0–255). */
+const chroma = (c: number[]) => Math.max(...c) - Math.min(...c);
 const luma = (c: number[]) => 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
 const dist = (a: number[], b: number[]) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
 
@@ -205,7 +209,58 @@ export const LOOK_LIMITS = {
   plateEdgeShare: 0.4,
   /** An outline's pixels lie within 2 px of the fill at least this often. */
   outlineHug: 0.6,
+  /** White letters in a coloured outline: this share of the box is white (every channel at least stickerWhite)… */
+  stickerWhite: 225,
+  stickerFill: 0.12,
+  /** …and this share of the pixels just around the letters is one vivid colour (chroma at least vivid). */
+  vivid: 120,
+  stickerEdge: 0.5,
+  /** Its glow: this share of the pixels at the box's top and bottom edges is another vivid colour, and most of the far ring is not. */
+  glowNear: 0.4,
+  glowFar: 0.25,
 } as const;
+
+/**
+ * White letters in a vivid outline, with or without a glow round them (a "sticker" title): four
+ * layers, where the three groups below took the red outline of a white title for its fill and
+ * the clone's hook came out thin red on navy, hardly readable (49ers unboxing, 2026-12-23).
+ */
+function stickerLook(at: (x: number, y: number) => number[], b: { x0: number; x1: number; y0: number; y1: number }, W: number, H: number): TextLook | null {
+  const L = LOOK_LIMITS;
+  const bw = b.x1 - b.x0 + 1;
+  const bh = b.y1 - b.y0 + 1;
+  const white = new Uint8Array(bw * bh);
+  let n = 0;
+  for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) if (Math.min(...at(b.x0 + x, b.y0 + y)) >= L.stickerWhite) { white[y * bw + x] = 1; n++; }
+  if (n < bw * bh * L.stickerFill) return null;
+  // The pixels a few px out from the letters (past the blended edge).
+  const r = Math.max(2, Math.round(bh * 0.06));
+  const around: number[][] = [];
+  for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
+    if (white[y * bw + x]) continue;
+    const hit = (d: number) => [[d, 0], [-d, 0], [0, d], [0, -d]].some(([dx, dy]) => x + dx >= 0 && x + dx < bw && y + dy >= 0 && y + dy < bh && white[(y + dy) * bw + x + dx] === 1);
+    if (hit(r) && !hit(1)) around.push(at(b.x0 + x, b.y0 + y));
+  }
+  const channel = (ps: number[][], c: number) => ps.map((q) => q[c]).sort((p, q) => p - q)[Math.floor(ps.length / 2)];
+  const middle = (ps: number[][]) => [0, 1, 2].map((c) => channel(ps, c));
+  const vivid = around.filter((q) => chroma(q) >= L.vivid);
+  if (around.length < 30 || vivid.length < around.length * L.stickerEdge) return null;
+  const outline = middle(vivid);
+  // One colour, not a colourful picture behind plain white letters.
+  if (vivid.filter((q) => dist(q, outline) <= 120).length < around.length * L.stickerEdge) return null;
+  const ring = (d: number) => {
+    const out: number[][] = [];
+    for (let x = b.x0; x <= b.x1; x += 2) for (const y of [b.y0 - d, b.y1 + d]) if (y >= 0 && y < H && x < W) out.push(at(x, y));
+    return out;
+  };
+  const glowing = (ps: number[][]) => ps.filter((q) => chroma(q) >= L.vivid && dist(q, outline) > 120);
+  // The OCR box takes in the glow's strong part: read at its edge and a little inside it.
+  const near = [...ring(0), ...ring(-Math.round(bh * 0.1))];
+  const far = ring(Math.round(bh * 1.2));
+  const lit = glowing(near);
+  const glow = near.length && lit.length >= near.length * L.glowNear && glowing(far).length <= far.length * L.glowFar ? middle(lit) : null;
+  return { textColour: '#FFFFFF', textOutline: hex(outline), ...(glow ? { textGlow: hex(glow) } : {}) };
+}
 
 /**
  * The overlay's colours, from the pixels inside its OCR boxes:
@@ -236,6 +291,8 @@ export async function textLook(file: string, lines: TextLine[]): Promise<TextLoo
   const bw = x1 - x0 + 1;
   const bh = y1 - y0 + 1;
   if (bw * bh < 60) return null;
+  const sticker = stickerLook(at, { x0, x1, y0, y1 }, W, H);
+  if (sticker) return sticker;
   const grid: number[][] = [];
   for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) grid.push(at(x, y));
   const mean = (ps: number[][]) => [0, 1, 2].map((c) => ps.reduce((sum, q) => sum + q[c], 0) / Math.max(1, ps.length));
@@ -504,14 +561,14 @@ export function oneLookPerText<S extends ShotInfo & TextLook>(shots: S[]): S[] {
     const agree = Math.max(...lumas) - Math.min(...lumas) <= LOOK_AGREE && (plates === 0 || plates === measured.length);
     // Agreeing: the look of the shot with the median fill.
     const pick = measured[lumas.indexOf(median(lumas))];
-    const look: TextLook = agree ? { textColour: pick.textColour, textOutline: pick.textOutline, textPlate: pick.textPlate } : {};
-    for (const s of group) fix.set(s, { textY: y, ...(height != null ? { textHeight: height } : {}), textColour: look.textColour, textOutline: look.textOutline, textPlate: look.textPlate } as Partial<S>);
+    const look: TextLook = agree ? { textColour: pick.textColour, textOutline: pick.textOutline, textPlate: pick.textPlate, textGlow: pick.textGlow } : {};
+    for (const s of group) fix.set(s, { textY: y, ...(height != null ? { textHeight: height } : {}), textColour: look.textColour, textOutline: look.textOutline, textPlate: look.textPlate, textGlow: look.textGlow } as Partial<S>);
   }
   return shots.map((s) => {
     const f = fix.get(s);
     if (!f) return s;
     const next = { ...s, ...f };
-    for (const k of ['textColour', 'textOutline', 'textPlate'] as const) if (next[k] == null) delete next[k];
+    for (const k of ['textColour', 'textOutline', 'textPlate', 'textGlow'] as const) if (next[k] == null) delete next[k];
     return next;
   });
 }

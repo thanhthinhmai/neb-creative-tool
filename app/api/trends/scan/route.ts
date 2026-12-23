@@ -1,6 +1,8 @@
 import { after, NextResponse } from 'next/server';
 import { requireUser } from '@/lib/auth/server';
 import { currentBrand } from '@/lib/db/brand';
+import { watchPairs } from '@/lib/sales/watch';
+import { lookAtNew } from '@/lib/trends/look';
 import { listTerms, scanAllTerms } from '@/lib/trends/store';
 import { scConfigured } from '@/lib/channels/scrapecreators';
 
@@ -21,7 +23,11 @@ export async function POST() {
       { status: 400 },
     );
   const terms = await listTerms(brand.id);
-  after(() => scanAllTerms(brand.id));
+  after(async () => {
+    await scanAllTerms(brand.id);
+    await lookAtNew(brand.id);
+    await watchPairs(brand.id);
+  });
   return NextResponse.json(
     {
       terms: terms.length,

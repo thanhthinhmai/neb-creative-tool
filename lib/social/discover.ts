@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { ytdlpPath } from '../tools/ytdlp';
+import { isYouTube, refusesUs, restMessage, restYouTube, youTubeRest, youTubeTurn } from './youTubeRest';
 
 const exec = promisify(execFile);
 
@@ -61,19 +62,32 @@ function checkLink(raw: string): string {
 /**
  * Run yt-dlp (no cookies, no config) and return its output; a failure becomes
  * an Error with a message for the person. Shared with lib/channels/scan.ts.
+ * YouTube is asked one at a time, and not at all while it refuses us (youTubeRest.ts).
  */
 export async function ytdlp(args: string[], timeoutMs: number = TIMEOUT_MS): Promise<string> {
+  return args.some(isYouTube) ? youTubeTurn(() => runYtdlp(args, timeoutMs, true)) : runYtdlp(args, timeoutMs, false);
+}
+
+async function runYtdlp(args: string[], timeoutMs: number, youTube: boolean): Promise<string> {
   const bin = await ytdlpPath();
   try {
-    const { stdout } = await exec(bin, ['--no-warnings', '--ignore-config', ...args], { timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+    const { stdout, stderr } = await exec(bin, ['--no-update', '--ignore-config', ...args], { timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+    // With --ignore-no-formats-error a refusal is only a warning, and the numbers come back empty.
+    if (youTube && refusesUs(String(stderr))) restYouTube();
     return String(stdout);
   } catch (err) {
     const e = err as { stderr?: string; message?: string };
-    const text = `${e.stderr ?? ''} ${e.message ?? ''}`.toLowerCase();
-    if (text.includes('login') || text.includes('cookies') || text.includes('private')) throw new Error('This site shows that list only to a signed-in account. Open the videos yourself and paste the link of the one you want.');
+    const said = String(e.stderr ?? '');
+    if (youTube && refusesUs(said)) {
+      restYouTube();
+      throw new Error(restMessage(youTubeRest() ?? new Date()));
+    }
+    const errors = said.split('\n').filter((l) => l.includes('ERROR'));
+    const text = (errors.join(' ') || said || e.message || '').toLowerCase();
+    if (text.includes('login') || text.includes('log in') || text.includes('cookies') || text.includes('private')) throw new Error('This site shows that list only to a signed-in account. Open the videos yourself and paste the link of the one you want.');
     if (text.includes('unsupported url')) throw new Error('That site is not supported for listing videos.');
-    const last = String(e.stderr ?? '').trim().split('\n').filter((l) => l.includes('ERROR')).pop();
-    throw new Error(last ? last.replace(/^ERROR:\s*/, '').slice(0, 300) : 'The list could not be read.');
+    const last = errors.pop();
+    throw new Error(last ? last.trim().replace(/^ERROR:\s*/, '').slice(0, 300) : 'The list could not be read.');
   }
 }
 

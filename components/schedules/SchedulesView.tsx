@@ -7,7 +7,7 @@ import { Badge, Button, Checkbox, Empty, Field, Input, Menu, Modal, Notice, Segm
 import { AutoRefresh } from '@/components/videos/AutoRefresh';
 import { LibraryPicker, type LibraryItem } from '@/components/products/LibraryPicker';
 import { DAY_SHORT } from '@/lib/schedules/when';
-import { KIND_LABEL, type BatchConfig, type CloneConfig, type Limits, type Product, type ScanConfig } from '@/lib/schedules/types';
+import { KIND_LABEL, READY_DEFAULT, type BatchConfig, type CloneConfig, type Limits, type Product, type ScanConfig } from '@/lib/schedules/types';
 import type { ScheduleKind, ScheduleTiming } from '@/lib/db/schema';
 import { PLATFORM_LABEL, PLATFORMS, type Platform } from '@/lib/channels/platform';
 
@@ -250,7 +250,7 @@ function summary(s: ScheduleItem, choices: ScheduleChoices): string {
     const c = s.config as unknown as ScanConfig;
     if (c.channelIds?.length) return `Scans ${c.channelIds.map(name).join(', ')}`;
     const who = c.scope === 'own' ? 'our channels' : c.scope === 'competitor' ? 'competitors' : 'every channel';
-    return `Scans ${who}${c.platforms?.length ? ` on ${c.platforms.map((p) => PLATFORM_LABEL[p]).join(', ')}` : ''}${c.terms ? ' · searches the Trends keywords' : ''}`;
+    return `Scans ${who}${c.platforms?.length ? ` on ${c.platforms.map((p) => PLATFORM_LABEL[p]).join(', ')}` : ''}${c.terms ? ` · searches the Trends keywords${c.ready === 0 ? '' : `, keeps ${c.ready ?? READY_DEFAULT} ready to clone`}` : ''}`;
   }
   if (s.kind === 'batch') {
     const c = s.config as unknown as BatchConfig;
@@ -667,6 +667,7 @@ function ScheduleDialog({ item, choices, onClose }: { item: ScheduleItem | null;
   const [fromTerms, setFromTerms] = useState(clone.fromTerms ?? false);
   const [termIds, setTermIds] = useState<string[]>(clone.termIds ?? []);
   const [scanTerms, setScanTerms] = useState(scan.terms ?? false);
+  const [ready, setReady] = useState(scan.ready ?? READY_DEFAULT);
   const terms = choices.terms ?? [];
   const [minScore, setMinScore] = useState(String(clone.minScore ?? 3));
   const [withinDays, setWithinDays] = useState(String(clone.withinDays ?? 7));
@@ -691,7 +692,7 @@ function ScheduleDialog({ item, choices, onClose }: { item: ScheduleItem | null;
     const list = linked.map(({ lib, ...p }) => (lib ? { ...p, productId: lib.id } : p));
     const config =
       kind === 'scan'
-        ? { scope, platforms, channelIds: [], terms: scanTerms }
+        ? { scope, platforms, channelIds: [], terms: scanTerms, ready }
         : kind === 'batch'
           ? { templateId, products: list, perRun: Number(perRun), channelIds: tagIds, adKind: null, ...limits }
           : { fromChannels, sourceIds, fromTerms, termIds, minScore: Number(minScore), withinDays: Number(withinDays), perRun: Number(perRun), products: list, match, channelIds: tagIds, adKind: null, scanFirst, pick, ...limits };
@@ -824,6 +825,17 @@ function ScheduleDialog({ item, choices, onClose }: { item: ScheduleItem | null;
             <Group label="Keywords" hint={terms.length ? `${terms.length} followed on Channels › Trends. Each costs a ScrapeCreators credit per platform per search; while this is on, the app's own daily search stops.` : 'None followed yet: add them on Channels › Trends.'}>
               <Checkbox label="Also search the Trends keywords" checked={scanTerms} onChange={(e) => setScanTerms(e.target.checked)} />
             </Group>
+            {scanTerms && (
+              <Field label="Videos kept ready to clone" hint={ready ? 'Claude watches each video once before it is offered (your Claude account, about 7,000 tokens a video). Trends shows 3 at a time.' : 'No video is watched, and Trends has no Ready to clone.'}>
+                <Select controlSize="sm" value={ready} onChange={(e) => setReady(Number(e.target.value))}>
+                  {[...new Set([0, 1, 3, 5, 8, 12, ready])].sort((a, b) => a - b).map((n) => (
+                    <option key={n} value={n}>
+                      {n || 'Off'}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
           </>
         )}
 

@@ -11,7 +11,7 @@ import { reviewOwner } from './reviewLive';
 /**
  * Autopilot's last look before export: the QC agent (lib/social/qcAgent.ts, on
  * the Claude plan) reviews every clip against the reference once and fixes what
- * a viewer would see — free cuts and earlier takes first, then at most
+ * a viewer would see — earlier takes first (it never cuts a clip), then at most
  * `gens` generations per shot. The auto-fix leaves the run alone meanwhile
  * (runs.qc_rounds.agentReview.state = working); when the agent finishes, every
  * shot is kept as it left it and the auto-fix sweeps again, which exports,

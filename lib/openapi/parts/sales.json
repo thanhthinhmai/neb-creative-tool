@@ -1,0 +1,1143 @@
+{
+  "tags": [
+    {
+      "name": "Sales",
+      "description": "What sells (/products?tab=sales, lib/sales): orders per product per day from the person's own order system (every store and Etsy shop in it) and a Shopify store when connected (read twice a day, read only), and from CSV files of other marketplaces. Each product's last 7 full days are set against its usual week (the 28 days before) and it is put in a group; the ones worth a video are marked `suggested`. Nothing is made by itself. No customer data is kept."
+    }
+  ],
+  "paths": {
+    "/api/sales": {
+      "get": {
+        "summary": "What sells",
+        "description": "Anyone signed in; `revenue` is null for a member. The same product in several shops is one row once they are tied to one library product (by page link, by SKU, or by hand). Best first: rising, steady, fading, quiet, refunds, out; then by orders.",
+        "operationId": "Sales_list",
+        "tags": [
+          "Sales"
+        ],
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SalesViewDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sales/sync": {
+      "post": {
+        "summary": "Read the connected shops now",
+        "description": "Owner only. Shopify: the last 36 days again (58 the first time); own order system: from 10 days before the last day read (58 days the first time, which can take minutes). Answers as GET /api/sales. One that fails does not stop the other, and answers 502 with the reasons. Calls at the same time share one read.",
+        "operationId": "Sales_sync",
+        "tags": [
+          "Sales"
+        ],
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SalesViewDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "What was wrong, in `error`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "A shop could not be read; the reason is in `error` and kept for the page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sales/import": {
+      "post": {
+        "summary": "Import a sales CSV",
+        "description": "Owner only. One row per item sold; columns are found by name: a date, a product name or SKU and a quantity are needed; total or price, order number, listing id, link, status and currency are used when there. Etsy's \"Sold Order Items\" works as it is. Buyer columns are not kept. The days the file covers replace those imported before under the same shop name; today is left out.",
+        "operationId": "Sales_import",
+        "tags": [
+          "Sales"
+        ],
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SalesImportDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SalesImportResultDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "What was wrong, in `error`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The file is over 10 MB.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sales/items": {
+      "post": {
+        "summary": "Hide a product, tie it to the library, add it there, or clone a video for it",
+        "description": "Anyone signed in. `hide`: not suggested for two weeks; `show`: suggested again; `link`: it is this library product (productId null: none), and matching leaves it alone from then on; `library`: answers its library product, added when missing (`link` is needed when the sales had no page link); `clone`: starts a Social clone of `videoLink` for it now, with the default models (analysis and frames are paid for), and answers its batch (GET /api/social/batches/{id}); the link is tried first, 400 with the reason when its site will not give the video; it stops at its frame review unless Autopilot approves its frames.",
+        "operationId": "Sales_items",
+        "tags": [
+          "Sales"
+        ],
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SalesItemsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SalesItemsResultDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "What was wrong, in `error`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The product or shop is gone.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "library: no page was found for it: send `link`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sales/shops/{id}": {
+      "delete": {
+        "summary": "Forget a shop's numbers",
+        "description": "Owner only. Library products and videos stay. A Shopify store still connected is read again; disconnect it in Settings › Sales.",
+        "operationId": "Sales_removeShop",
+        "tags": [
+          "Sales"
+        ],
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The product or shop is gone.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/sales": {
+      "get": {
+        "summary": "Read where sales come from",
+        "description": "The connected Shopify store and own order system. Owner only, and only from a signed-in browser. Keys are masked.",
+        "operationId": "Settings_getSales",
+        "tags": [
+          "Settings"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SalesSettingsDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Connect, check or disconnect Shopify or own order system",
+        "description": "Shopify by default; with source `own` (the person's own order system), `save` takes address and apiKey. `save` with shop and either clientId + clientSecret or token: stored sealed and checked at once; kept even when refused, so the reason shows as check.error. `check`: again. `clear`: forget the key (numbers read stay). `link` (own): what is added to the product links of videos. Owner only, and only from a signed-in browser.",
+        "operationId": "Settings_updateSales",
+        "tags": [
+          "Settings"
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SalesSettingsUpdateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SalesSettingsDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "What was wrong, in `error`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A member: \"Only the owner can do this.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sales/videos/{runId}": {
+      "get": {
+        "summary": "Product links and orders of a video",
+        "description": "Anyone who may see the video. links: the page of its product with this video's tag (utm_source, utm_medium=video, utm_campaign and utm_content), one for each site it may be posted on. orders: those of the last 30 days that came by these links. Both empty when no order system tells where buyers came from; links also when the page of the product is not known.",
+        "operationId": "Sales_video",
+        "tags": [
+          "Sales"
+        ],
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "description": "Run id (runs.id)",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Its links and orders.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoSalesDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session cookie, or the session is invalid or expired (proxy.ts). Message: \"Sign in first.\"",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such video, or not one you may see.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "schemas": {
+    "SalesViewDto": {
+      "type": "object",
+      "required": [
+        "connected",
+        "shops",
+        "rows",
+        "sources",
+        "sourcesReading"
+      ],
+      "properties": {
+        "connected": {
+          "type": "boolean",
+          "description": "Shopify or own order system is connected."
+        },
+        "ownError": {
+          "type": "string",
+          "nullable": true,
+          "description": "Why the last read of the own order system failed."
+        },
+        "left": {
+          "type": "integer",
+          "description": "Products with few orders left out of rows (300 are listed at most)."
+        },
+        "shops": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/SalesShopDto"
+          }
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/SalesRowDto"
+          }
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "source",
+              "orders"
+            ],
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "tiktok",
+                  "youtube",
+                  "instagram",
+                  "facebook",
+                  "threads",
+                  "pinterest",
+                  "reddit",
+                  "snapchat",
+                  "x",
+                  "google",
+                  "google_ads",
+                  "bing",
+                  "bing_ads",
+                  "yahoo",
+                  "duckduckgo",
+                  "search",
+                  "ai",
+                  "email",
+                  "sms",
+                  "direct",
+                  "other",
+                  "unknown"
+                ]
+              },
+              "orders": {
+                "type": "integer"
+              }
+            }
+          },
+          "description": "Where the orders of the last 30 days came from, all products together, most first. Empty when not known."
+        },
+        "sourcesReading": {
+          "type": "boolean",
+          "description": "Where orders came from is being read right now: it takes some minutes after a read of the sales."
+        }
+      }
+    },
+    "SalesShopDto": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "",
+          "format": "uuid"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "shopify",
+            "own",
+            "csv"
+          ]
+        },
+        "shop": {
+          "type": "string",
+          "description": "The store, or the name typed at import."
+        },
+        "firstDay": {
+          "type": "string",
+          "description": "First full day read.",
+          "format": "date",
+          "nullable": true
+        },
+        "lastDay": {
+          "type": "string",
+          "description": "Last full day read.",
+          "format": "date",
+          "nullable": true
+        },
+        "syncedAt": {
+          "type": "string",
+          "description": "Last good read.",
+          "format": "date-time",
+          "nullable": true
+        },
+        "error": {
+          "type": "string",
+          "description": "Why the last read failed.",
+          "nullable": true
+        }
+      }
+    },
+    "SalesRowDto": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "The library product id; else `design:<page name>` for one design sold in several stores of the own order system; else the item id."
+        },
+        "itemIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "maxItems": 50,
+          "description": "itemIds of one row of GET /api/sales."
+        },
+        "title": {
+          "type": "string",
+          "description": ""
+        },
+        "link": {
+          "type": "string",
+          "description": "",
+          "nullable": true
+        },
+        "images": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 4,
+          "description": "Its first photos: links at the shop, else those kept in the library. Empty when none is known."
+        },
+        "productId": {
+          "type": "string",
+          "description": "Its library product.",
+          "format": "uuid",
+          "nullable": true
+        },
+        "shops": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Where it sold, most orders first."
+        },
+        "group": {
+          "type": "string",
+          "enum": [
+            "rising",
+            "steady",
+            "fading",
+            "quiet",
+            "refunds",
+            "out"
+          ],
+          "description": "rising: at least 5 orders, 1.5 times the usual week, and more than chance; fading: half the usual or fewer; steady: 5 orders or more; quiet: fewer; refunds: 20% or more of at least 10 units came back; out: cannot be bought."
+        },
+        "orders": {
+          "type": "integer",
+          "description": "Last 7 full days."
+        },
+        "units": {
+          "type": "integer"
+        },
+        "usual": {
+          "type": "number",
+          "nullable": true,
+          "description": "Orders in a usual week; null when fewer than 14 days before were read."
+        },
+        "revenue": {
+          "type": "array",
+          "nullable": true,
+          "description": "Last 7 full days, per currency. Null for a member. Empty when the source gives no prices (own order system).",
+          "items": {
+            "type": "object",
+            "properties": {
+              "currency": {
+                "type": "string"
+              },
+              "amount": {
+                "type": "number"
+              }
+            }
+          }
+        },
+        "refundShare": {
+          "type": "number"
+        },
+        "stock": {
+          "type": "integer",
+          "nullable": true
+        },
+        "videos": {
+          "type": "integer",
+          "description": "Videos started for it in the last 30 days."
+        },
+        "suggested": {
+          "type": "boolean"
+        },
+        "hidden": {
+          "type": "boolean"
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "source",
+              "orders"
+            ],
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "tiktok",
+                  "youtube",
+                  "instagram",
+                  "facebook",
+                  "threads",
+                  "pinterest",
+                  "reddit",
+                  "snapchat",
+                  "x",
+                  "google",
+                  "google_ads",
+                  "bing",
+                  "bing_ads",
+                  "yahoo",
+                  "duckduckgo",
+                  "search",
+                  "ai",
+                  "email",
+                  "sms",
+                  "direct",
+                  "other",
+                  "unknown"
+                ]
+              },
+              "orders": {
+                "type": "integer"
+              }
+            }
+          },
+          "description": "Where its buyers of the last 30 days came from, most first: only the orders whose source the own order system gives. Empty when it gives none."
+        }
+      }
+    },
+    "SalesImportDto": {
+      "type": "object",
+      "required": [
+        "shop",
+        "csv"
+      ],
+      "properties": {
+        "shop": {
+          "type": "string",
+          "description": "Where the sales are from.",
+          "example": "Etsy",
+          "maxLength": 60
+        },
+        "csv": {
+          "type": "string",
+          "description": "The file, as text."
+        },
+        "dateOrder": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "mdy",
+            "dmy"
+          ],
+          "default": "auto",
+          "description": "How 03/04/2026 is read; auto answers 400 when the file does not tell."
+        }
+      }
+    },
+    "SalesImportResultDto": {
+      "type": "object",
+      "properties": {
+        "shop": {
+          "type": "string"
+        },
+        "products": {
+          "type": "integer"
+        },
+        "firstDay": {
+          "type": "string",
+          "description": "",
+          "format": "date"
+        },
+        "lastDay": {
+          "type": "string",
+          "description": "",
+          "format": "date"
+        },
+        "cancelled": {
+          "type": "integer",
+          "description": "Cancelled rows left out."
+        },
+        "unread": {
+          "type": "integer",
+          "description": "Rows that could not be read."
+        }
+      }
+    },
+    "SalesItemsDto": {
+      "type": "object",
+      "required": [
+        "action",
+        "itemIds"
+      ],
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "hide",
+            "show",
+            "link",
+            "library",
+            "clone"
+          ]
+        },
+        "itemIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "maxItems": 50,
+          "description": "itemIds of one row of GET /api/sales."
+        },
+        "productId": {
+          "type": "string",
+          "description": "link: the library product.",
+          "format": "uuid",
+          "nullable": true
+        },
+        "link": {
+          "type": "string",
+          "description": "library, clone: its page. Left out, it is taken from the sales or asked of the product's store."
+        },
+        "videoLink": {
+          "type": "string",
+          "description": "clone: the video to remake."
+        }
+      }
+    },
+    "SalesItemsResultDto": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "description": "hide, show, link."
+        },
+        "productId": {
+          "type": "string",
+          "description": "library.",
+          "format": "uuid"
+        },
+        "batchId": {
+          "type": "string",
+          "description": "clone.",
+          "format": "uuid"
+        }
+      }
+    },
+    "SalesSettingsDto": {
+      "type": "object",
+      "properties": {
+        "shopify": {
+          "type": "object",
+          "nullable": true,
+          "properties": {
+            "shop": {
+              "type": "string",
+              "example": "my-store.myshopify.com"
+            },
+            "key": {
+              "type": "string",
+              "description": "Masked: its kind and last 4 characters."
+            },
+            "savedAt": {
+              "type": "number"
+            },
+            "check": {
+              "type": "object",
+              "nullable": true,
+              "properties": {
+                "at": {
+                  "type": "number"
+                },
+                "ok": {
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string",
+                  "description": "The store's name."
+                },
+                "error": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "own": {
+          "type": "object",
+          "nullable": true,
+          "properties": {
+            "address": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string",
+              "description": "Masked: its last 4 characters."
+            },
+            "savedAt": {
+              "type": "number"
+            },
+            "check": {
+              "type": "object",
+              "nullable": true,
+              "properties": {
+                "at": {
+                  "type": "number"
+                },
+                "ok": {
+                  "type": "boolean"
+                },
+                "stores": {
+                  "type": "boolean",
+                  "description": "It may read store orders."
+                },
+                "etsy": {
+                  "type": "boolean",
+                  "description": "It may read Etsy orders."
+                },
+                "error": {
+                  "type": "string"
+                }
+              }
+            },
+            "linkExtra": {
+              "type": "string",
+              "description": "Added to the product links of videos.",
+              "example": "ref=anna"
+            },
+            "sources": {
+              "type": "boolean",
+              "description": "It tells where buyers came from (GET /revenue-email or GET /sales)."
+            },
+            "credited": {
+              "type": "boolean",
+              "description": "It tells so only of the orders credited to someone (GET /sales), not of every order (GET /revenue-email)."
+            }
+          }
+        }
+      }
+    },
+    "SalesSettingsUpdateDto": {
+      "type": "object",
+      "required": [
+        "action"
+      ],
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "save",
+            "check",
+            "clear",
+            "link"
+          ]
+        },
+        "shop": {
+          "type": "string",
+          "description": "my-store.myshopify.com or its admin link."
+        },
+        "clientId": {
+          "type": "string"
+        },
+        "clientSecret": {
+          "type": "string"
+        },
+        "token": {
+          "type": "string",
+          "description": "An older shpat_ access token, instead of clientId and clientSecret."
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "shopify",
+            "own"
+          ],
+          "default": "shopify"
+        },
+        "apiKey": {
+          "type": "string",
+          "description": "own: the API key, sent to it as x-api-key."
+        },
+        "address": {
+          "type": "string",
+          "description": "own: the address of its API, https (http only on this computer)."
+        },
+        "linkExtra": {
+          "type": "string",
+          "description": "own, action `link`: added to the product links of videos, as in a link; empty for nothing.",
+          "example": "ref=anna"
+        }
+      }
+    },
+    "VideoSalesDto": {
+      "type": "object",
+      "required": [
+        "links",
+        "orders"
+      ],
+      "properties": {
+        "links": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "on",
+              "url"
+            ],
+            "properties": {
+              "on": {
+                "type": "string",
+                "enum": [
+                  "tiktok",
+                  "youtube",
+                  "instagram",
+                  "facebook"
+                ]
+              },
+              "url": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "orders": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "source",
+              "orders"
+            ],
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "tiktok",
+                  "youtube",
+                  "instagram",
+                  "facebook",
+                  "threads",
+                  "pinterest",
+                  "reddit",
+                  "snapchat",
+                  "x",
+                  "google",
+                  "google_ads",
+                  "bing",
+                  "bing_ads",
+                  "yahoo",
+                  "duckduckgo",
+                  "search",
+                  "ai",
+                  "email",
+                  "sms",
+                  "direct",
+                  "other",
+                  "unknown"
+                ]
+              },
+              "orders": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

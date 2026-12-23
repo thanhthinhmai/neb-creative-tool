@@ -5,6 +5,9 @@ import { useRouter } from 'next/navigation';
 import { Badge, Button, Empty, Field, Input, Menu, Modal, Table, Td, Textarea, Th, confirmDialog, toast } from '@/components/ui';
 import type { LibraryProduct } from '@/lib/products/store';
 
+/** As lib/products/store.ts MAX_PHOTOS (the server's; its module cannot come to the browser). */
+const MAX_PHOTOS = 8;
+
 const TAG_ICON = (
   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
     <path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9-9-9Z" />
@@ -93,6 +96,11 @@ export function ProductsView({ items, q: q0 }: { items: LibraryProduct[]; q: str
                     </div>
                   </Td>
                   <Td className="max-w-[320px] py-2">
+                    {p.photos.length > 0 && (
+                      <span className="text-caption text-ink-3">
+                        {p.photos.length} photo{p.photos.length === 1 ? '' : 's'} added
+                      </span>
+                    )}
                     <span className="line-clamp-2 text-caption">{p.facts || <span className="text-ink-3">—</span>}</span>
                   </Td>
                   <Td className="py-2">
@@ -130,10 +138,25 @@ function ProductDialog({ item, onClose }: { item: LibraryProduct | null; onClose
   const [link, setLink] = useState(item?.link ?? '');
   const [facts, setFacts] = useState(item?.facts ?? '');
   const [tags, setTags] = useState((item?.tags ?? []).join(', '));
+  const [photos, setPhotos] = useState(item?.photos ?? []);
+  const [uploading, setUploading] = useState(false);
   const [busy, setBusy] = useState(false);
+  async function upload(files: File[]) {
+    if (!files.length) return;
+    if (photos.length + files.length > MAX_PHOTOS) return toast.error(`At most ${MAX_PHOTOS} photos a product.`);
+    setUploading(true);
+    const form = new FormData();
+    for (const f of files) form.append('photos', f);
+    const res = await fetch('/api/products/photos', { method: 'POST', body: form }).catch(() => null);
+    const j = (await res?.json().catch(() => null)) as { photos?: string[]; error?: string } | null;
+    setUploading(false);
+    if (!res?.ok || !j?.photos) return toast.error(j?.error ?? 'Could not upload.');
+    const added = j.photos;
+    setPhotos((p) => [...new Set([...p, ...added])]);
+  }
   async function save() {
     setBusy(true);
-    const body = { productName, link, facts, tags };
+    const body = { productName, link, facts, tags, photos };
     const r = item ? await send(`/api/products/${item.id}`, 'PATCH', body) : await send('/api/products', 'POST', body);
     setBusy(false);
     if (!r.ok) return toast.error(r.error ?? 'Could not save.');
@@ -152,7 +175,7 @@ function ProductDialog({ item, onClose }: { item: LibraryProduct | null; onClose
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="primary" onClick={() => void save()} disabled={busy || !link.trim()}>
+          <Button variant="primary" onClick={() => void save()} disabled={busy || uploading || !link.trim()}>
             {busy ? 'Saving…' : item ? 'Save' : 'Add'}
           </Button>
         </>
@@ -165,6 +188,37 @@ function ProductDialog({ item, onClose }: { item: LibraryProduct | null; onClose
         <Field label="Name" hint="Empty: the page's title.">
           <Input controlSize="sm" value={productName} onChange={(e) => setName(e.target.value)} placeholder="Dodgers Día de los Muertos jersey" />
         </Field>
+        <div>
+          <p className="mb-1.5 text-[13.5px] font-medium text-ink-2">More photos (optional)</p>
+          <div className="flex flex-wrap gap-2">
+            {photos.map((u, i) => (
+              <span key={u} className="relative">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={u} alt={`Photo ${i + 1}`} className="size-16 rounded-control border border-line object-cover" />
+                <button type="button" aria-label={`Remove photo ${i + 1}`} onClick={() => setPhotos((p) => p.filter((x) => x !== u))} className="absolute -right-1.5 -top-1.5 grid size-6 place-items-center rounded-full border border-line bg-surface text-[13px] text-ink-2 hover:text-ink">
+                  ×
+                </button>
+              </span>
+            ))}
+            {photos.length < MAX_PHOTOS && (
+              <label className={`grid size-16 cursor-pointer place-items-center rounded-control border border-dashed border-line-strong text-caption text-ink-3 focus-within:border-ink-3 hover:border-ink-4 hover:text-ink ${uploading ? 'pointer-events-none opacity-60' : ''}`}>
+                {uploading ? '…' : '+ Add'}
+                <input
+                  type="file"
+                  multiple
+                  accept="image/png,image/jpeg,image/webp"
+                  className="sr-only"
+                  aria-label="Add photos"
+                  onChange={(e) => {
+                    void upload(Array.from(e.target.files ?? []));
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            )}
+          </div>
+          <p className="mt-1 text-caption text-ink-3">The back, a patch, a sleeve: what its page does not show. Every video made for it uses them with the page&apos;s photos.</p>
+        </div>
         <Field label="Tags" hint="Split by commas. A clone schedule picks this product for a competitor's video whose title has one of them (case and accents ignored).">
           <Input controlSize="sm" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="Dodgers, Día de los Muertos" />
         </Field>

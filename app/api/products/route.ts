@@ -7,7 +7,8 @@ import { createProduct, listProducts, ProductError } from '@/lib/products/store'
  * The product library (/products, lib/products): products kept once and picked in
  * schedules and in Batch. Anyone signed in.
  *   GET   every product of the brand
- *   POST  { productName?, link, facts?, tags? }: add one (tags: a list, or words split by commas)
+ *   POST  { productName?, link, facts?, tags?, photos? }: add one (tags: a list, or words split by commas;
+ *         photos: addresses POST /api/products/photos gave)
  */
 
 export async function GET() {

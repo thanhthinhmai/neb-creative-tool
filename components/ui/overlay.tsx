@@ -302,7 +302,10 @@ export function Menu({
     if (!el || up) return;
     const at = box.current?.getBoundingClientRect();
     const h = el.offsetHeight;
-    if (at && at.bottom + h + 12 > window.innerHeight && at.top - h - 12 > 0) Object.assign(el.style, { top: 'auto', bottom: '100%', marginTop: '0', marginBottom: '0.5rem' });
+    // A scrolling box around it (a table) cuts off what goes past its top.
+    let top = 0;
+    for (let p = box.current?.parentElement; p && p !== document.body; p = p.parentElement) if (getComputedStyle(p).overflowY !== 'visible') top = Math.max(top, p.getBoundingClientRect().top);
+    if (at && at.bottom + h + 12 > window.innerHeight && at.top - h - 12 > top) Object.assign(el.style, { top: 'auto', bottom: '100%', marginTop: '0', marginBottom: '0.5rem' });
   };
   // A divider only between items: none first, last, or twice in a row.
   const list: (MenuItem | 'divider')[] = [];

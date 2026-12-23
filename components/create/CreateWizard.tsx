@@ -12,6 +12,7 @@ import { FindByViews } from './FindByViews';
 import { VoiceLinesEditor, type EditableLine } from '../voice/VoiceLinesEditor';
 import { ModelPicker, useModelOptions } from '../ModelPicker';
 import { useDocPrefill } from '@/components/flo/useDocPrefill';
+import { readLibraryProduct } from './readLibraryProduct';
 import { useRemakePrefill } from '@/components/videos/useRemakePrefill';
 import { ChannelsField, ProjectChannelsField } from '@/components/channels/ChannelPicker';
 import { Badge, Button, Empty, Input, Notice, PageHeader, PageShell, Slider, Spinner, Textarea, buttonClass, confirmDialog, cx } from '@/components/ui';
@@ -119,6 +120,8 @@ export function CreateWizard() {
   const scriptParam = params.get('script');
   // "Clone this" on a competitor's video (/channels): its link filled in as the reference.
   const linkParam = params.get('link');
+  // With it, the library product it is made for (Best sellers, Trends): its page read into step 2.
+  const productParam = params.get('product');
   const models = useModelOptions();
 
   // ── Before the project exists (steps 1–2) ──
@@ -129,6 +132,7 @@ export function CreateWizard() {
   const [aspect, setAspect] = useState('9:16');
   const [link, setLink] = useState(linkParam ?? '');
   const [videoFile, setVideoFile] = useState<File | null>(null);
+  const [reading, setReading] = useState<'busy' | string | null>(productParam && !projectId ? 'busy' : null);
   // Files picked here, or image links pasted (the server downloads those: lib/api/fetchUrl.ts formFiles).
   const [photos, setPhotos] = useState<(File | string)[]>([]);
   const [photoLink, setPhotoLink] = useState('');
@@ -176,6 +180,25 @@ export function CreateWizard() {
         if (t?.adKind && ['social', 'ugc', 'vsl'].includes(t.adKind)) pickKind(t.adKind as AdKindId);
       });
     // Once, on opening: the list, and the kind of a template the page was opened with.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!productParam || projectId) return;
+    let alive = true;
+    void readLibraryProduct(productParam).then((p) => {
+      if (!alive) return;
+      if ('error' in p) return setReading(p.error);
+      // What was typed or picked while its page was read stays.
+      setProductName((cur) => cur || p.name);
+      setFacts((cur) => cur || p.facts);
+      setPhotos((cur) => (cur.length ? cur : p.photos));
+      setReading(null);
+    });
+    return () => {
+      alive = false;
+    };
+    // Once, on opening.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -649,6 +672,14 @@ export function CreateWizard() {
             {/* ── 2. Product ── */}
             {step === 2 && (
               <div className="space-y-5">
+                {reading === 'busy' && (
+                  <Notice tone="info">Reading the product&apos;s page: its name, facts and photos fill in here in a few seconds.</Notice>
+                )}
+                {reading && reading !== 'busy' && (
+                  <Notice tone="warn" title="The product's page could not be read">
+                    {reading} Fill it in here instead.
+                  </Notice>
+                )}
                 <Block title="Product name">
                   <Input value={productName} onChange={(e) => setProductName(e.target.value)} placeholder="Custom Hockey Jersey" />
                 </Block>

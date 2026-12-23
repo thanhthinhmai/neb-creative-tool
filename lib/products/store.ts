@@ -1,10 +1,11 @@
 import { and, asc, eq } from 'drizzle-orm';
 import { db } from '../db';
 import { products } from '../db/schema';
+import { sameLink } from '../sales/score';
 
 /**
  * The product library (/products): each product kept once — its name, its page
- * (photos and facts are read from it), facts for the writer and tags — and
+ * (photos and facts are read from it), photos of our own, facts for the writer and tags — and
  * picked in schedules and in Batch. Anyone signed in can add and change them.
  */
 
@@ -23,6 +24,8 @@ export interface LibraryProduct {
   link: string;
   facts: string;
   tags: string[];
+  /** Added by a person, used with the page's: "/generated/….jpg". */
+  photos: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -33,6 +36,7 @@ const shape = (r: typeof products.$inferSelect): LibraryProduct => ({
   link: r.link,
   facts: r.facts,
   tags: r.tags,
+  photos: r.photos,
   createdAt: r.createdAt.toISOString(),
   updatedAt: r.updatedAt.toISOString(),
 });
@@ -55,15 +59,27 @@ export function cleanTags(x: unknown): string[] {
   return out;
 }
 
+/** Own photos kept for a product; a video takes 10 in all, with those of its page. */
+export const MAX_PHOTOS = 8;
+
+/** Only photos this app stored (POST /api/products/photos gives their addresses). */
+function cleanPhotos(x: unknown): string[] {
+  const list = [...new Set((Array.isArray(x) ? x : []).map(String))];
+  if (list.some((u) => !/^\/generated\/[\w-]+\.jpg$/.test(u))) throw new ProductError(400, 'Upload the photos first.');
+  if (list.length > MAX_PHOTOS) throw new ProductError(400, `At most ${MAX_PHOTOS} photos a product.`);
+  return list;
+}
+
 interface Input {
   productName?: unknown;
   link?: unknown;
   facts?: unknown;
   tags?: unknown;
+  photos?: unknown;
 }
 
 function clean(input: Input, partial: boolean) {
-  const out: Partial<{ productName: string; link: string; facts: string; tags: string[] }> = {};
+  const out: Partial<{ productName: string; link: string; facts: string; tags: string[]; photos: string[] }> = {};
   if (!partial || input.link !== undefined) {
     const link = String(input.link ?? '').trim();
     if (!/^https?:\/\/\S+\.\S+/.test(link)) throw new ProductError(400, 'Paste the product’s page link (https://…): its photos and facts are read from it.');
@@ -72,6 +88,7 @@ function clean(input: Input, partial: boolean) {
   if (!partial || input.productName !== undefined) out.productName = String(input.productName ?? '').trim().slice(0, 200);
   if (!partial || input.facts !== undefined) out.facts = String(input.facts ?? '').trim().slice(0, 2000);
   if (!partial || input.tags !== undefined) out.tags = cleanTags(input.tags);
+  if (input.photos !== undefined) out.photos = cleanPhotos(input.photos);
   return out;
 }
 
@@ -83,7 +100,7 @@ export async function listProducts(brandId: string): Promise<LibraryProduct[]> {
 }
 
 export async function createProduct(brandId: string, input: Input, createdBy: string | null): Promise<LibraryProduct> {
-  const v = clean(input, false) as { productName: string; link: string; facts: string; tags: string[] };
+  const v = clean(input, false) as { productName: string; link: string; facts: string; tags: string[]; photos?: string[] };
   try {
     const [row] = await db.insert(products).values({ brandId, ...v, createdBy }).returning();
     return shape(row);
@@ -115,6 +132,19 @@ export async function deleteProduct(brandId: string, id: string): Promise<void> 
   const gone = await db.delete(products).where(and(eq(products.id, id), eq(products.brandId, brandId))).returning({ id: products.id });
   if (!gone.length) throw new ProductError(404, 'That product is gone — reload the page.');
 }
+
+/** The own photos of the library product behind any of these links (its page, or a photo given as its link). */
+export async function ownPhotos(brandId: string, links: (string | null | undefined)[]): Promise<string[]> {
+  const given = links.filter((l): l is string => Boolean(l));
+  if (!given.length) return [];
+  const pages = new Set(given.map(sameLink).filter(Boolean));
+  const rows = await db.select({ link: products.link, photos: products.photos }).from(products).where(eq(products.brandId, brandId));
+  const hit = rows.find((r) => given.includes(r.link)) ?? rows.find((r) => pages.has(sameLink(r.link)));
+  return hit?.photos ?? [];
+}
+
+/** The photos a video is made from: the page's first one stays first, then our own, then the page's others; 10 in all. */
+export const withOwn = (page: string[], own: string[]): string[] => [...new Set([...page.slice(0, 1), ...own, ...page.slice(1)])].slice(0, 10);
 
 /** A product as a schedule keeps it: picked from the library (productId) or typed in. */
 export interface ProductRef {

@@ -1,0 +1,1 @@
+ALTER TABLE "trend_looks" ADD COLUMN "file" text;

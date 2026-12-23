@@ -65,8 +65,8 @@ const QcModel = z.object({
 
 /**
  * The shot's contract (segments.must, written with the plan): graded item by item, an
- * unmet item becomes an issue here in code — product and talent severe, motion and
- * ending minor — so the verdict holds the line the plan set (lib/social/clipQcTypes.ts ShotMust).
+ * unmet item becomes an issue here in code — product and talent severe, motion severe
+ * when the main action goes another way (main_path_wrong), else minor, ending minor — so the verdict holds the line the plan set (lib/social/clipQcTypes.ts ShotMust).
  */
 const MUST_RULES = `THIS SHOT MUST, when given: what this shot was planned to show, agreed
 before it was made. Grade every item in must: met, unmet, not_shown (the
@@ -83,6 +83,10 @@ const MustResultModel = z
       status: z.enum(['met', 'unmet', 'not_shown', 'item_wrong']),
       frame: z.enum(['start', 'end']).nullable().describe('Frame check: the frame graded. Clip check: null.'),
       where: z.string().describe('Where you looked or saw it broken: the moment, close-up row or frame, and what it shows.'),
+      main_path_wrong: z
+        .boolean()
+        .nullable()
+        .describe('Clip check, an unmet motion item only: true when the main action breaks MAIN ACTION (another start, path, direction or action than the reference); false for a small difference. Null otherwise.'),
     }),
   )
   .describe('One entry per THIS SHOT MUST item; empty when none is given.');
@@ -98,14 +102,14 @@ function mustText(items: ShotMust[]): string {
   return `THIS SHOT MUST (agreed when it was planned — grade every item):\n${items.map((m, k) => `${k + 1}. [${m.kind}] ${m.text.trim()}`).join('\n')}`;
 }
 
-/** Unmet contract items, with what each is: severe for product and talent. */
+/** Unmet contract items, with what each is: severe for product, talent and a main action that goes another way. */
 function unmetMust(items: ShotMust[], results: z.infer<typeof MustResultModel> | undefined): { must: ShotMust; severity: 'severe' | 'minor'; frame: 'start' | 'end' | null; note: string; wrong?: boolean }[] {
   return (results ?? []).flatMap((r) => {
     const must = items[r.item - 1];
     // A wrong item is the plan's mistake, not the clip's: shown, never remade for.
     if (must && r.status === 'item_wrong') return [{ must, severity: 'minor' as const, frame: r.frame, note: `The plan's must looks wrong: ${must.text.trim()} — ${r.where.trim()}`, wrong: true }];
     if (!must || r.status !== 'unmet') return [];
-    const severity = must.kind === 'product' || must.kind === 'talent' ? ('severe' as const) : ('minor' as const);
+    const severity = must.kind === 'product' || must.kind === 'talent' || (must.kind === 'motion' && r.main_path_wrong) ? ('severe' as const) : ('minor' as const);
     return [{ must, severity, frame: r.frame, note: `Must: ${must.text.trim()} — ${r.where.trim()}` }];
   });
 }
@@ -135,9 +139,12 @@ List every defect. Severe = the clip cannot be used as is:
                    redrawing or changing design, colours shifting, the garment
                    turning into another garment
   fabric_glitch    fabric tearing, melting, merging with the hanger or hands
-  object_appeared  an object, person or text that pops in or out
+  object_appeared  an object, person or text that pops in or out, or a prop that
+                   becomes another one (see PROPS)
   added_text       captions, logos or text not in the start frame, or the
                    reference product's team logo appearing anywhere in the set
+  motion_mismatch  the main action goes another way than the reference's (see
+                   MAIN ACTION); a small difference in it is minor
 Minor = worth a look, usable:
   camera_mismatch  the camera moves clearly unlike the reference (direction,
                    amount); our clip is played faster than real time, so judge
@@ -155,6 +162,25 @@ between moments is normal for every video model and NOT a defect (the user has
 accepted such clips); at most minor when a part of the design clearly
 disappears. The tiles are small: do not read compression or tile-size loss of
 detail as change.
+
+MAIN ACTION. The one thing the shot is about (a roller going up over the
+number, a hand turning the sleeve). Follow it through REFERENCE and OUR CLIP
+moment by moment: where on the product it starts, which way it goes, what it
+passes over, where it ends. Severe motion_mismatch when a viewer who sees the
+two side by side would say it is another action: it starts on another part of
+the product (the other side of the chest), goes another way, first goes the
+opposite way for a good part of the shot, passes over areas the reference
+never touches, or does another thing. Minor or nothing when the path is the
+same and only the reach, speed, timing or the hand's pose differ a little.
+Where the reference is missing, or our product differs so the reference's
+place does not exist on it, judge the path MOTION asks for.
+
+PROPS. A tool or prop in use (a lint roller, a steamer, a hanger, a box) must
+stay the one in the START FRAME: its handle, shape, material and colour. When
+in OUR CLIP it is plainly another design (a short wooden handle becomes a
+long metal wire frame), that is object_appeared, severe. A part hidden by the
+hand, turned away, blurred or out of the frame is not a change, and neither is
+a prop that only differs from the reference's.
 
 Camera: the clip has been edited — sped up to fit the shot and sometimes with
 a slow push-in added — so a steady zoom across moments is a push, not a jump.

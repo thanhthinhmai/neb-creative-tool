@@ -3,6 +3,8 @@ import { dueForScan } from './score';
 import { scanCandidates, scanChannelNow } from './store';
 import { maybeSendDigest } from './notices';
 import { hasScanSchedule, hasTermSchedule } from '../schedules/store';
+import { watchPairs } from '../sales/watch';
+import { lookAtNew } from '../trends/look';
 import { scanTermNow, termsDue } from '../trends/store';
 import { scConfigured } from './scrapecreators';
 
@@ -36,7 +38,11 @@ async function tick(): Promise<void> {
       for (const c of dueForScan(await scanCandidates(brand.id), new Date(), STALE_MS, PER_TICK)) await scanChannelNow(c.id);
     // Trends keywords: once a day each, a few a tick, unless a scan schedule searches them.
     if (scConfigured() && !(await hasTermSchedule(brand.id)))
-      for (const t of await termsDue(brand.id, new Date(), STALE_MS, PER_TICK)) await scanTermNow(t.id);
+      for (const t of await termsDue(brand.id, new Date(), STALE_MS, PER_TICK)) {
+        await scanTermNow(t.id);
+        await lookAtNew(brand.id);
+        await watchPairs(brand.id);
+      }
     // The day's posts still to go out, once a day when turned on (Settings › Notifications).
     await maybeSendDigest(brand.id);
   } catch {

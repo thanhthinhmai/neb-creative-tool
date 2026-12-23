@@ -74,6 +74,8 @@ export async function previewSchedule(brandId: string, input: { id?: unknown; ki
       const terms = await listTerms(brandId);
       const reqs = terms.reduce((n, t) => n + t.platforms.length, 0);
       notes.push(terms.length ? `It also searches ${plural(terms.length, 'keyword')} on Trends: ${plural(reqs, 'ScrapeCreators credit')}.` : 'Search keywords is ticked, but no keyword is followed on Trends yet.');
+      const ready = c.ready;
+      notes.push(ready ? `Then Claude watches the next videos in line, each once, to keep ${plural(ready, 'video')} ready to clone on Trends.` : 'Ready to clone is off: no video is watched for it.');
     }
     return {
       ...base,

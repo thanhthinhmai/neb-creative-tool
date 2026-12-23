@@ -47,6 +47,25 @@ async function main() {
   // A key saved (its free check answers 404 here: saved all the same).
   await (await import('../lib/channels/scrapecreators')).saveSc({ apiKey: 'sc_live_TESTKEY_1234567890' });
 
+  // ---- YouTube left alone once it refuses us ----
+  const yr = await import('../lib/social/youTubeRest');
+  t('youtube links', yr.isYouTube('https://www.youtube.com/shorts/a') && yr.isYouTube('https://youtu.be/a') && !yr.isYouTube('youtubetab:approximate_date') && !yr.isYouTube('https://notyoutube.com/a'));
+  t('refusals told from closed videos', yr.refusesUs("Sign in to confirm you're not a bot. Use --cookies") && yr.refusesUs('HTTP Error 429: Too Many Requests') && !yr.refusesUs('rate-limit reached or login required') && !yr.refusesUs('Private video. Sign in'));
+  let at = 0;
+  let most = 0;
+  const read = () => yr.youTubeTurn(async () => { most = Math.max(most, ++at); await new Promise((r) => setTimeout(r, 20)); at--; });
+  await Promise.all([read(), read()]);
+  t('read one at a time', most === 1, most);
+  yr.restYouTube();
+  let asked = false;
+  const said = await yr.youTubeTurn(async () => { asked = true; }).catch((e: Error) => e.message);
+  t('not asked while resting', !asked && /asks it again after/.test(String(said)), said);
+  const before = calls.length;
+  await searchOn('youtube', 'run').catch(() => null);
+  t('no credit spent while resting', calls.length === before);
+  yr.youTubeAnswered();
+  t('an answer ends the rest', yr.youTubeRest() === null);
+
   // ---- terms ----
   t('term: lower case, single spaces', cleanTerm('  Serum   Review ') === 'serum review');
   t('term: a hashtag loses its spaces', cleanTerm('#Skin Care') === '#skincare');

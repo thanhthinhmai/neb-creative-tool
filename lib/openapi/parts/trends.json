@@ -662,6 +662,48 @@
             "type": "string"
           },
           "description": "Clone schedules it waits in."
+        },
+        "look": {
+          "type": "object",
+          "nullable": true,
+          "description": "What Claude saw on its cover; null: not looked at yet.",
+          "properties": {
+            "copy": {
+              "type": "boolean"
+            },
+            "product": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "format": {
+              "type": "string",
+              "description": "How the product is shown, like \"on a hanger\"."
+            },
+            "watched": {
+              "type": "string",
+              "nullable": true,
+              "enum": [
+                "ok",
+                "bad",
+                null
+              ],
+              "description": "What Claude found when it saw moments of the whole video: bad would make the product look bad (thrown away, mocked, shown as fake). null: not watched yet."
+            },
+            "why": {
+              "type": "string",
+              "description": "Why it is bad; else empty."
+            }
+          },
+          "required": [
+            "copy",
+            "product",
+            "name",
+            "format",
+            "watched",
+            "why"
+          ]
         }
       }
     },
@@ -770,8 +812,108 @@
         "searchReady": {
           "type": "boolean",
           "description": "A ScrapeCreators key is saved."
+        },
+        "keywords": {
+          "type": "object",
+          "properties": {
+            "ideas": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "term": {
+                    "type": "string"
+                  },
+                  "orders": {
+                    "type": "integer"
+                  },
+                  "products": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "term",
+                  "orders",
+                  "products"
+                ]
+              }
+            },
+            "stale": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "term": {
+                    "type": "string"
+                  },
+                  "orders": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id",
+                  "term",
+                  "orders"
+                ]
+              }
+            }
+          },
+          "required": [
+            "ideas",
+            "stale"
+          ],
+          "description": "ideas: names that sell and no keyword covers, to follow (nothing is followed by itself). stale: followed keywords of nothing, or little, that sells."
+        },
+        "worthCopying": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Ids of the items that show a product and could be remade for another: what Claude saw on the cover (each video once, after a search). Until it has looked at any, a guess from the titles. In the order to show them: those of a kind of product that sells (GET /api/sales) first, then best score."
+        },
+        "selling": {
+          "type": "boolean",
+          "description": "Sales are read (GET /api/sales): the app asks which best seller a video is cloned for."
+        },
+        "pairs": {
+          "type": "array",
+          "maxItems": 3,
+          "description": "Videos ready to clone, each with a best seller. Only videos Claude saw all of and found good (look.watched \"ok\"). the same name on the same kind of product first, then the same kind. POST /api/sales/items { action: \"clone\", itemIds, videoLink } starts one.",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "itemIds",
+              "title",
+              "orders"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "The item (items[].id)."
+              },
+              "itemIds": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "title": {
+                "type": "string",
+                "description": "The product."
+              },
+              "orders": {
+                "type": "integer",
+                "description": "In the last 7 days."
+              }
+            }
+          }
         }
-      }
+      },
+      "required": []
     },
     "TrendTermsDto": {
       "type": "object",

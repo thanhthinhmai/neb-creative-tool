@@ -1,8 +1,8 @@
 import type { ClipPost } from './templateTypes';
 
 /**
- * How fast a stretch of the vendor's clip may play in its shot when the app or the
- * QC agent re-cuts it (the free fix, edit_clip): near real time only, never with
+ * How fast a stretch of the vendor's clip may play in its shot when the app re-cuts
+ * it (the free fix, off in the Standard; the QC agent never cuts): near real time only, never with
  * made-up frames. A 0.4 s stretch slowed into a 1.37 s shot (49ers shot 7,
  * 2026-12-18) and the re-timed Longhorns shots read as a jump or slow motion
  * inside the shot; the user banned those fixes. Outside this, the shot is made again.

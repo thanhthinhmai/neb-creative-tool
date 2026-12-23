@@ -325,7 +325,7 @@ function approachFor(fault: Fault, history: AutoFixAttempt[], s: AutoFixSettings
     // Navy batch (2e44536b shot 4, 2026-11-22) until redrawn from the check's own rewrite.
     const zoomable = Boolean(seg.sceneUrl && (fault.frame === 'end' ? seg.endFrameUrl : seg.frameUrl));
     if (fault.tooClose && zoomable && !used.has('zoom_out')) return 'zoom_out';
-    const picture = seg.frameQc?.suggestion?.picture && !seg.frameQc.suggestion.appliedAt ? 'suggestion' : null;
+    const picture = (seg.frameQc?.suggestion?.picture || seg.frameQc?.suggestion?.motion) && !seg.frameQc.suggestion.appliedAt ? 'suggestion' : null;
     // First try: the check's own rewrite, else the same words (a one-off glitch often goes away).
     if (!same.length) return picture ?? 'same';
     // The same fault came back: new words written from the findings, each time from the latest
@@ -484,6 +484,11 @@ async function queueFix(fault: Fault, approach: string, attempt: number, provide
   const seg = fault.seg;
   const autoFix: AutoFixAttempt = { signal: fault.signal, attempt, approach, reason: fault.reason.slice(0, 500), stage: fault.stage };
   const note = `auto-fix try ${attempt}: ${approach} — ${fault.reason.slice(0, 200)}`;
+  // The frame check's new motion words go in with every frame fix: a frame redrawn with the right
+  // patch kept a motion that stroked the old one, and the clips grew the old one's lettering
+  // (49ers unboxing shot 3, 2026-12-23).
+  const frameMotion = fault.stage === 'frame' && !seg.frameQc?.suggestion?.appliedAt ? seg.frameQc?.suggestion?.motion?.trim() : null;
+  if (frameMotion) await db.update(segments).set({ animationSubject: frameMotion }).where(eq(segments.id, seg.id));
   // A rewritten text only takes effect from the segment's own fields: a
   // "video only" regeneration ignores prompts sent with the job.
   if (approach === 'suggestion') {

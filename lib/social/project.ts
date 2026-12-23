@@ -98,7 +98,7 @@ export async function analyzeProject(id: string): Promise<void> {
     let [p] = await db.select().from(socialProjects).where(eq(socialProjects.id, id));
     if (!p) throw new Error('Social project not found');
     if (!p.referenceVideoUrl && p.sourceUrl) {
-      const { url, title } = await downloadReference(p.sourceUrl);
+      const { url, title } = await downloadReference(p.sourceUrl, p.brandId);
       [p] = await db
         .update(socialProjects)
         .set({
@@ -114,7 +114,7 @@ export async function analyzeProject(id: string): Promise<void> {
     const file = localPath(p.referenceVideoUrl);
     if (!file) throw new Error('The reference video is not on disk.');
     const { durationS, shots } = await detectShots(file, p.referenceVideoUrl);
-    const read = await analyzeReference(shots);
+    const read = await analyzeReference(shots, file);
     // The overlay text measured by OCR: its exact line and size, and its boxes (lib/social/onScreenText.ts).
     const analysis = { ...read, shots: await measureOnScreenText(read.shots, shots, file) };
     await db

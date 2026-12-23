@@ -175,13 +175,17 @@ export async function detectShots(file: string, key: string): Promise<{ duration
       return (await save({ data: await readFile(jpg), ext: 'jpg', key: `social-${name}|${key}` })).url;
     };
     for (const [index, s] of shots.entries()) {
+      // The last picture BEFORE the whip into the next shot: inside it, an unboxing's end frame was the
+      // blur, and the video model made up the jersey in the box (49ers, 2026-12-23).
+      const smearS = described[index]?.outOf.whipOutS ?? 0;
+      const lastAt = s.endS - (smearS ? smearS + 0.05 : 0) - LAST_FRAME_MARGIN_S;
       out.push({
         index,
         startS: s.startS,
         endS: s.endS,
         keyframeUrl: await still(s.startS + (s.endS - s.startS) / 2, `keyframe-${index}`, 512),
         firstFrameUrl: await still(s.startS + 0.01, `first-${index}`, 1080),
-        lastFrameUrl: await still(Math.max(s.startS + 0.01, s.endS - LAST_FRAME_MARGIN_S), `last-${index}`, 1080),
+        lastFrameUrl: await still(Math.max(s.startS + 0.01, lastAt), `last-${index}`, 1080),
         ...(index > 0 && described[index - 1] ? { cutIn: described[index - 1] } : {}),
         ...(await stillFor(file, s.startS, s.endS)),
       });

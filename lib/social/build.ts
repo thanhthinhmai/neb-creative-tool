@@ -86,6 +86,7 @@ function measuredLook(info?: unknown): Partial<OverlayStyle> {
     ...(m.textColour ? { colour: m.textColour } : {}),
     ...(m.textOutline ? { outline: m.textOutline } : {}),
     ...(m.textPlate ? { plate: m.textPlate } : {}),
+    ...(m.textGlow ? { glow: m.textGlow } : {}),
     ...(m.textIn != null ? { inS: m.textIn } : {}),
     ...(m.textOut != null ? { outS: m.textOut } : {}),
     ...(m.textSplits?.length ? { splits: m.textSplits } : {}),

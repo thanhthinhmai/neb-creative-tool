@@ -22,6 +22,10 @@ export interface Product {
   link: string;
 }
 
+/** Videos kept ready to clone on Trends when nobody chose a number; at most READY_MAX. */
+export const READY_DEFAULT = 5;
+export const READY_MAX = 12;
+
 export interface ScanConfig {
   scope: 'all' | 'own' | 'competitor';
   /** None = every platform. */
@@ -30,6 +34,8 @@ export interface ScanConfig {
   channelIds: string[];
   /** Also search the keywords followed on Trends (ScrapeCreators credits). */
   terms: boolean;
+  /** With terms: videos kept ready to clone on Trends, each seen whole by Claude first (lib/sales/watch.ts). 0 = none, and none are watched. */
+  ready: number;
 }
 
 /** Limits a batch or a clone schedule keeps to (null = none). */
@@ -129,7 +135,7 @@ export function cleanConfig(kind: ScheduleKind, raw: unknown): ScheduleConfig {
   if (kind === 'scan') {
     const scope = (['all', 'own', 'competitor'] as const).find((s) => s === r.scope) ?? 'all';
     const platforms = [...new Set((Array.isArray(r.platforms) ? r.platforms : []).filter((p): p is Platform => PLATFORMS.includes(p as Platform)))];
-    return { scope, platforms, channelIds: ids(r.channelIds), terms: r.terms === true };
+    return { scope, platforms, channelIds: ids(r.channelIds), terms: r.terms === true, ready: intIn(r.ready, 0, READY_MAX, READY_DEFAULT, 'Videos kept ready to clone') };
   }
   if (kind === 'batch') {
     const templateId = String(r.templateId ?? '');

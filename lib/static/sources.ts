@@ -265,7 +265,8 @@ export async function fetchProduct(pageUrl: string): Promise<FetchedProduct> {
     images = p.images.map((i) => i.src);
   } else {
     const html = await pageHtml(pageUrl);
-    const meta = (name: string) => html.match(new RegExp(`<meta[^>]+(?:property|name)=["']${name}["'][^>]+content=["']([^"']+)`, 'i'))?.[1] ?? '';
+    // Up to the quote it was opened with: "Men's jersey" holds the other one.
+    const meta = (name: string) => textOf(html.match(new RegExp(`<meta[^>]+(?:property|name)=["']${name}["'][^>]+content=(["'])(.*?)\\1`, 'is'))?.[2] ?? '');
     title = meta('og:title') || (html.match(/<title>([^<]+)/i)?.[1] ?? '').trim();
     facts = meta('og:description') || meta('description');
     images = [...html.matchAll(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)/gi)].map((m) => m[1]);

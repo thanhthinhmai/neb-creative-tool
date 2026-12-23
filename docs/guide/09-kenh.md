@@ -42,7 +42,7 @@ Menu ⋯ của thẻ: **Name and note…** (đổi tên, ghi chú), **Move to Co
 | Nền tảng | Đọc tự động | Ghi chú |
 |---|---|---|
 | TikTok | Có | 40 video mới nhất: lượt xem, like, bình luận, ngày đăng. Không có số người theo dõi. |
-| YouTube | Có | Gộp tab Shorts và Videos, 40 video mới nhất. Video dài chỉ có lượt xem và ngày đăng gần đúng; like và bình luận có khi bấm **Refresh numbers**. |
+| YouTube | Có | Gộp tab Shorts và Videos, 40 video mới nhất. Video dài chỉ có lượt xem và ngày đăng gần đúng; like và bình luận có khi bấm **Refresh numbers**. App đọc từng video một; khi YouTube từ chối vì hỏi quá nhiều, app tự nghỉ 3 giờ rồi mới đọc tiếp, clone do bạn bấm vẫn được thử. |
 | Instagram | Có, khi đã kết nối Meta hoặc có key ScrapeCreators | Kênh của mình đã kết nối Meta: 40 reels mới nhất với lượt xem, like, bình luận. Kênh khác (đối thủ, kênh mình không quản lý) qua ScrapeCreators: video công khai với lượt xem, like, bình luận. Không có key mà kênh đối thủ là tài khoản doanh nghiệp/nhà sáng tạo: like và bình luận, không có lượt xem. |
 | Facebook | Có, khi đã kết nối Meta hoặc có key ScrapeCreators | Trang của mình đã kết nối Meta: video và reels mới nhất với lượt xem, like, bình luận, độ dài. Trang khác qua ScrapeCreators: reels mới nhất với lượt xem (có thể làm tròn, kiểu 1.2K), like và bình luận của vài video mới nhất. |
 
@@ -99,7 +99,7 @@ Mỗi video có thể gắn với một hoặc nhiều kênh của mình mà nó
 
 - **Lúc tạo video**: ô **Channels** ở bước Product của [Tạo Video Ads](04-tao-video-ads.md); khi làm batch thì chọn cho cả batch (đổi riêng từng sản phẩm được); khi import file thì dùng cột **Channel**.
 - **Sau khi tạo**: ở [Videos](/videos), menu ⋯ → **Channels…**. Tick kênh, và với mỗi kênh ghi **Caption**, **#hashtags**, ngày giờ dự kiến đăng, rồi bấm **Save**. Nhiều video một lúc: tick các thẻ → **Tag channels**.
-- Ai cũng gắn được; danh sách liệt kê mọi kênh của mình, kênh bạn quản lý đứng đầu (ghi **mine**).
+- Ai cũng gắn được; danh sách liệt kê mọi kênh của mình, kênh bạn quản lý ghi **mine**. Lúc tạo video, danh sách là ô xổ xuống, tìm được theo tên kênh hoặc nền tảng.
 - Video làm bằng **Only a script** (VSL wizard): ô **Channels** ở tab **Visual brief**, như ở bước Product.
 - Trang của video ghi các kênh đã gắn và trạng thái (**To post** kèm giờ, **Posted** kèm lượt xem, **Skipped**), có nút **Channels…** (cùng hộp thoại như ở Videos) và **Mark as published…** khi video đã xong.
 
@@ -166,20 +166,45 @@ Owner bật ở Settings › **Notifications**, nhóm **Channels** (xem [Quản 
 Tab **Trends** gom vào một bảng các video đang lên, mỗi video có sẵn nút để làm video từ nó.
 
 - **Nguồn** (thanh trên cùng): **All**, **Competitors** (outlier của kênh đối thủ), **Keywords & hashtags** (video tìm được theo từ khóa), **Sounds** (âm thanh được dùng nhiều).
-- **Posted in**: chỉ lấy video đăng trong 48 giờ, 7 ngày hoặc 30 ngày gần đây.
-- **At least**: chỉ lấy video đạt từ 2×, 3×, 5× hoặc 10× trung vị trở lên.
+- **Bộ lọc** (nút góc phải, ghi sẵn bộ lọc đang dùng, ví dụ **Worth copying · last 7 days · 3× or more**): bấm để đổi.
+  - Thời gian đăng: 48 giờ, 7 ngày hoặc 30 ngày gần đây.
+  - Điểm: từ 2×, 3×, 5× hoặc 10× trung vị trở lên.
+  - **Worth copying / Every video**: mặc định chỉ hiện video đáng làm theo. Sau mỗi lần tìm, Claude xem ảnh bìa của từng video mới (mỗi video một lần, tính vào tài khoản Claude của app) và chỉ giữ video quay sản phẩm mà mình làm lại được; tin tức, trận đấu, video cầu thủ bị bỏ ra. Video quay đúng loại hàng shop đang bán (theo [Best sellers](14-san-pham.md)) nằm trên, rồi mới đến loại khác; trong mỗi phần, điểm cao đứng trước. Chọn **Every video** để xem hết, xếp theo điểm.
+
+### Ready to clone: video đã ghép sẵn sản phẩm
+
+Khi đã đọc đơn ở [Best sellers](14-san-pham.md), đầu trang Trends hiện tối đa 3 video đáng làm theo, mỗi video ghép sẵn một món đang bán chạy. App ưu tiên video quay đúng tên và loại hàng của món (áo 49ers với áo 49ers), thiếu thì lấy video cùng loại hàng. Mỗi đội hoặc thương hiệu một món.
+
+Trước khi đưa một video vào đây, Claude xem các khoảnh khắc trải đều từ đầu đến cuối video (mỗi video một lần, tính vào tài khoản Claude của app). Video chê, đùa cợt hoặc làm hỏng sản phẩm, ví dụ cuối video vứt áo vào thùng rác, bị bỏ ra khỏi đây và khỏi **Worth copying**. Vì vậy cặp mới có thể hiện chậm vài phút sau khi tìm. Muốn đổi số video giữ sẵn hoặc tắt hẳn phần này: mở lịch **Scan channels** ở [Schedules](13-lich-tu-dong.md), ô **Videos kept ready to clone**.
+
+App giữ sẵn file của các video này (tự xóa khi video không còn trong danh sách 7 ngày hoặc bị ẩn), nên bấm **Clone** là làm luôn, không phải tải lại từ TikTok hay YouTube.
+
+- **Clone**: chạy luôn cho món đó và ở lại trang, để bạn duyệt tiếp cặp khác. Bấm **Started · open** để xem tiến độ. Chỉ tốn tiền từ lúc bấm nút này.
+- **Other product**: vẫn video đó, chọn món khác.
+- **Hide**: bỏ video này, cặp khác thế chỗ.
+
+Với video ngoài phần này, khi bấm **Clone** app thử link trước vài giây. Video riêng tư, video chỉ cho người đã đăng nhập xem, hoặc trang đang chặn máy bạn thì app báo ngay lý do. Khi đó chọn video khác, hoặc tự tải video về rồi tạo clone mới bằng **or upload a file**.
+
+Muốn sáng nào cũng được báo: tạo lịch **Scan channels** có tích **Also search the Trends keywords** ở [Schedules](13-lich-tu-dong.md). Tìm xong mà có cặp mới thì app gửi thông báo kèm link Trends.
 
 ### Theo dõi từ khóa và #hashtag
 
-Cần key ScrapeCreators (xem mục ScrapeCreators ở trên). Trong khung **Keywords & hashtags**, gõ từ khóa (ví dụ `serum review`) hoặc hashtag (ví dụ `#skincareroutine`), tích nền tảng cần tìm (TikTok, Instagram, YouTube) rồi bấm **Follow**. App tìm ngay lần đầu, sau đó tự tìm lại mỗi ngày một lần. Muốn tìm ngay thì bấm **Search now**. Bấm × trên từ khóa để bỏ theo dõi.
+Cần key ScrapeCreators (xem mục ScrapeCreators ở trên). Bấm **Edit keywords** (chưa có từ khóa nào thì là **Add keywords**) để mở ô **Keywords & hashtags**, rồi gõ từ khóa (ví dụ `serum review`) hoặc hashtag (ví dụ `#skincareroutine`), tích nền tảng cần tìm (TikTok, Instagram, YouTube) rồi bấm **Follow**. App tìm ngay lần đầu, sau đó tự tìm lại mỗi ngày một lần. Muốn tìm ngay thì bấm **Search now**. Bấm × trên từ khóa để bỏ theo dõi.
 
 - **Chi phí**: mỗi từ khóa tốn 1 credit ScrapeCreators cho mỗi nền tảng, mỗi lần tìm. Ví dụ 5 từ khóa trên 3 nền tảng, tìm mỗi ngày, tốn 15 credit một ngày. Tối đa 30 từ khóa.
 - **Cách chấm điểm**: mỗi video được so với trung vị của các kết quả cùng từ khóa, cùng nền tảng. TikTok và YouTube tính theo lượt xem. Instagram tính theo like, vì kết quả tìm kiếm của Instagram không có lượt xem; cột điểm ghi thêm ♥.
+- **Selling now**: từ khóa gợi ý từ những tên đang có đơn ở Best sellers mà chưa từ khóa nào phủ, kèm số đơn 7 ngày. Bấm vào từ khóa để theo dõi trên TikTok và Instagram (2 credit mỗi lần tìm). App không tự thêm. Từ khóa đang theo dõi có nhãn **no sales** nghĩa là shop gần như không bán món nào khớp; bấm × để thôi tốn credit. Theo dõi đủ 10 từ khóa thì app thôi gợi ý.
 - TikTok và YouTube tìm video đăng trong tháng này. Instagram chỉ tìm được reel mà Google đã lưu, nên có thể thiếu.
 
 ### Làm gì với một video
 
-- **Clone**: mở [Tạo Video Ads](04-tao-video-ads.md) với link video đó điền sẵn làm video mẫu. Video đã có bản clone thì hiện **Cloned · open** để mở project đó.
+- **Clone**: hiện ô **Which product is it for?** để chọn best seller sẽ làm theo video này. Món hợp với video (cùng tên, cùng loại hàng) nằm trên đầu ở **Suits this video**; món khác thì gõ vào ô tìm. **Bấm vào món nào là clone chạy luôn**, kiểu Social, dùng model mặc định: app đọc trang sản phẩm, phân tích video rồi vẽ khung hình (bắt đầu tốn tiền từ đây). App mở trang theo dõi; khung hình xong thì dừng chờ bạn duyệt, trừ khi đang bật Autopilot.
+  - Bên trái mỗi món có ảnh. Bấm vào ảnh để xem ảnh lớn ngay trong ô này; bấm **Clone** nếu đúng món, hoặc **Back** để quay lại danh sách. Món từ Etsy hoặc file CSV có thể không có ảnh.
+  - App không tìm được trang bán của món đó thì hỏi link.
+  - Muốn chọn UGC, VSL, giọng đọc hay model: ⋯ → **Clone with options…**, chọn món, app mở [Tạo Video Ads](04-tao-video-ads.md) điền sẵn link video, tên, ảnh và thông tin.
+  - Món không có trong danh sách: **Another product**, app mở trang tạo video với link video.
+  - Chưa đọc đơn hàng nào ở [Best sellers](14-san-pham.md) thì **Clone** mở thẳng trang tạo video.
+  - Video đã có bản clone thì hiện **Cloned · open** để mở project đó; muốn làm thêm cho món khác: ⋯ → **Clone again**.
 - Menu ⋯:
   - **Offer to a clone schedule…**: đưa video vào một lịch **Clone new outliers**. Video chờ ở đầu trang [Schedules](13-lich-tu-dong.md) để bạn chọn sản phẩm rồi clone.
   - **Watch … as a competitor**: thêm kênh đã đăng video đó vào **Competitors**.
