@@ -161,6 +161,23 @@ export async function findShots(file: string, durationS: number, opts: { transit
   return { shots, described: track ? describeCuts(track, shots.slice(1).map((s) => s.startS)) : [] };
 }
 
+/** A transition's tail is fainter than the motion it is measured by: this much more is left out of the stills. */
+const WHIP_MARGIN_S = 0.1;
+
+/**
+ * When a shot's first and last stills are taken: after the whip it opens with and
+ * before the one it ends with. The edit adds the whip itself (ClipPost), so a still
+ * from inside it puts the effect in the drawn frame: an unboxing's end frame was a
+ * blur and the video model made up the jersey, and a glitch cut's torn slices were
+ * drawn into the product (49ers, 2026-12-23/24). Never more than 30% in from an edge.
+ */
+export function edgeStills(s: { startS: number; endS: number }, cutIn?: CutTransition, cutOut?: CutTransition): { first: number; last: number } {
+  const most = 0.3 * (s.endS - s.startS);
+  const skip = (whipS?: number) => (whipS ? Math.min(whipS + WHIP_MARGIN_S, most) : 0);
+  const first = s.startS + (skip(cutIn?.into.whipInS) || 0.01);
+  return { first, last: Math.max(first, s.endS - skip(cutOut?.outOf.whipOutS) - LAST_FRAME_MARGIN_S) };
+}
+
 export async function detectShots(file: string, key: string): Promise<{ durationS: number; shots: DetectedShot[] }> {
   const durationS = await probeDuration(file);
   if (!(durationS > 0)) throw new Error('That file could not be read as video.');
@@ -169,23 +186,21 @@ export async function detectShots(file: string, key: string): Promise<{ duration
   const dir = await mkdtemp(path.join(os.tmpdir(), 'social-keyframes-'));
   try {
     const out: DetectedShot[] = [];
+    // The moment is in the name: a reference read again after the moments changed kept its old pictures.
     const still = async (at: number, name: string, width: number) => {
       const jpg = path.join(dir, `${name}.jpg`);
       await ffmpeg(['-ss', Math.max(0, at).toFixed(3), '-i', file, '-frames:v', '1', '-vf', `scale='min(${width},iw)':-2`, '-q:v', '2', jpg]);
-      return (await save({ data: await readFile(jpg), ext: 'jpg', key: `social-${name}|${key}` })).url;
+      return (await save({ data: await readFile(jpg), ext: 'jpg', key: `social-${name}|${at.toFixed(3)}|${key}` })).url;
     };
     for (const [index, s] of shots.entries()) {
-      // The last picture BEFORE the whip into the next shot: inside it, an unboxing's end frame was the
-      // blur, and the video model made up the jersey in the box (49ers, 2026-12-23).
-      const smearS = described[index]?.outOf.whipOutS ?? 0;
-      const lastAt = s.endS - (smearS ? smearS + 0.05 : 0) - LAST_FRAME_MARGIN_S;
+      const at = edgeStills(s, index > 0 ? described[index - 1] : undefined, described[index]);
       out.push({
         index,
         startS: s.startS,
         endS: s.endS,
         keyframeUrl: await still(s.startS + (s.endS - s.startS) / 2, `keyframe-${index}`, 512),
-        firstFrameUrl: await still(s.startS + 0.01, `first-${index}`, 1080),
-        lastFrameUrl: await still(Math.max(s.startS + 0.01, lastAt), `last-${index}`, 1080),
+        firstFrameUrl: await still(at.first, `first-${index}`, 1080),
+        lastFrameUrl: await still(at.last, `last-${index}`, 1080),
         ...(index > 0 && described[index - 1] ? { cutIn: described[index - 1] } : {}),
         ...(await stillFor(file, s.startS, s.endS)),
       });
