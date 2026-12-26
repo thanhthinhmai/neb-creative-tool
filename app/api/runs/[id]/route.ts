@@ -4,6 +4,8 @@ import { db } from '@/lib/db';
 import { runs, segments } from '@/lib/db/schema';
 import { currentPriceSheet } from '@/lib/domain/priceSheet';
 import { discardAtReview } from '@/lib/queue/orchestrator';
+import { refitForModel } from '@/lib/queue/editorOps';
+import { compareFor } from '@/lib/social/compare';
 import { shotCosts } from '@/lib/queue/shotCosts';
 import { runHome } from '@/lib/social/runHome';
 import { reapStranded } from '@/lib/queue/recover';
@@ -31,7 +33,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
   // videos from the same figures the server charges.
   // What each shot has cost and whether it keeps failing the same way (lib/queue/shotCosts.ts).
   const costs = await shotCosts(id).catch(() => ({}));
-  return NextResponse.json({ run, segments: rows, prices: currentPriceSheet(run), costs, home: await runHome(run) });
+  return NextResponse.json({ run, segments: rows, prices: currentPriceSheet(run), costs, home: await runHome(run), compare: run.status === 'ready' ? await compareFor(id, rows).catch(() => null) : null });
 }
 
 /**
@@ -58,6 +60,8 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   );
   if (problem) return NextResponse.json({ error: problem }, { status: 400 });
   const [row] = await db.update(runs).set({ videoProvider, updatedAt: new Date() }).where(eq(runs.id, id)).returning();
+  // Shots still without a clip were planned for the old model's clip length.
+  if (videoProvider !== run.videoProvider) await refitForModel(id, run.videoProvider, videoProvider);
   return NextResponse.json({ ok: true, videoProvider: row?.videoProvider ?? null });
 }
 

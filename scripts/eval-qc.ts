@@ -199,6 +199,8 @@ async function main() {
   const qc: Qc = variant === 'old' ? ((await import('../lib/social/clipQcOld')) as unknown as Qc) : await import('../lib/social/clipQc');
 
   let cases: Case[] = JSON.parse(await readFile(CASES_FILE, 'utf8'));
+  const picked = args.find((a) => a.startsWith('--cases='))?.split('=')[1].split(',').map(Number);
+  if (picked) cases = picked.map((i) => cases[i]).filter(Boolean);
   if (only) cases = cases.filter((c) => c.stage === only);
   if (limit) cases = cases.slice(0, limit);
   console.log(`variant ${variant} (${process.env.CLAUDE_MODEL}): ${cases.length} cases`);

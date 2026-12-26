@@ -14,7 +14,7 @@ interface Settings {
 }
 
 const KINDS: { kind: Kind; label: string }[] = [
-  { kind: 'needs-login', label: 'An account needs signing in again' },
+  { kind: 'needs-login', label: 'An account needs you (sign in again, answer a check)' },
   { kind: 'all-resting', label: 'Every account of a kind is resting' },
   { kind: 'proxy-down', label: 'A proxy in use stops working' },
   { kind: 'ip-change', label: 'A proxy in use changes its IP' },
@@ -35,7 +35,7 @@ const KINDS: { kind: Kind; label: string }[] = [
   { kind: 'channel-ready', label: 'A video tagged to one of our channels is ready to post (once per video and channel)' },
   { kind: 'channel-outlier', label: 'A competitor has a new outlier (once per video)' },
   { kind: 'channel-digest', label: 'Daily: today’s posts not yet posted, by channel (around 8:00)' },
-  { kind: 'schedule-pick', label: 'A clone schedule found outliers waiting for your pick' },
+  { kind: 'schedule-pick', label: 'Videos wait for your pick: outliers a clone schedule found, or videos ready to clone on Trends' },
   { kind: 'schedule-problem', label: 'A schedule failed or was held back (over its cap, videos still waiting, the app was off)' },
   { kind: 'schedule-done', label: 'A schedule ran (each run: scans, batches started)' },
 ];

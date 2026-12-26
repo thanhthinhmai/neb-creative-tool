@@ -1,6 +1,8 @@
 import { after, NextResponse } from 'next/server';
 import { requireUser } from '@/lib/auth/server';
 import { currentBrand } from '@/lib/db/brand';
+import { watchPairs } from '@/lib/sales/watch';
+import { lookAtNew } from '@/lib/trends/look';
 import { addTerm, listTerms, scanTermNow } from '@/lib/trends/store';
 import { readJson, trendErrorResponse } from '@/lib/trends/http';
 import { scConfigured } from '@/lib/channels/scrapecreators';
@@ -33,7 +35,11 @@ export async function POST(req: Request) {
   const body = await readJson(req);
   try {
     const t = await addTerm(brand.id, body.term, body.platforms, auth.user.id);
-    after(() => scanTermNow(t.id));
+    after(async () => {
+      await scanTermNow(t.id);
+      await lookAtNew(brand.id);
+      await watchPairs(brand.id);
+    });
     return NextResponse.json({ id: t.id, term: t.term }, { status: 201 });
   } catch (err) {
     return trendErrorResponse(err);

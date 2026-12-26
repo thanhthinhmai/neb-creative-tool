@@ -3,6 +3,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { run as ffmpeg } from '../render/ffmpeg';
 import type { QcIssue } from './clipQcTypes';
+import { cameraMotionOf } from './cameraMove';
+import { shakier, WOBBLE_LIMITS, wobbleOf } from './wobble';
+
+/** How a zoom overshoot's note ends: the auto-fix reads it (autoFix.ts approachFor). */
+export const GOES_TOO_FAR = 'it goes too far';
 
 /**
  * Measured clip checks: the motion of our clip against the same stretch of
@@ -46,8 +51,8 @@ export interface ClipMeasure {
   /** Motion in the last quarter, ours ÷ the reference's mean motion, and the same for the reference. */
   tailOurs: number | null;
   tailRef: number | null;
-  /** Frames that jump, with how many times their neighbours' difference. */
-  jumps: { atS: number; ratio: number }[];
+  /** Frames that jump, with how many times their neighbours' difference, and the share of the picture that changed (jumpShare; absent = not measured). */
+  jumps: { atS: number; ratio: number; share?: number }[];
   /** Edge motion per second, ours and the reference's. */
   edgesOurs: number | null;
   edgesRef: number | null;
@@ -57,6 +62,12 @@ export interface ClipMeasure {
   missingIntro: boolean;
   /** How much further the subject travels across the frame than in the reference (fraction of the width, + = right). */
   drift: number | null;
+  /** How much the picture trembles around its own smooth path (wobble.ts), ours and the reference's; absent = not measured. */
+  wobble?: { ours: number; ref: number };
+  /** How far the camera closes in over the shot (cameraMove.ts; 0.3 = 30%), ours and the reference's; absent = not measured, or not a steady push in ours. */
+  zoom?: { ours: number; ref: number };
+  /** The plan asks for a camera that stands still (segments.cameraFixed): too little motion is then a note. */
+  plannedStill?: boolean;
 }
 
 export const MEASURE_LIMITS = {
@@ -75,6 +86,8 @@ export const MEASURE_LIMITS = {
   amountMin: 0.45,
   amountMax: 2.2,
   amountMaxPerson: 2.6,
+  /** Planned with a still camera, less than this is a frozen clip, severe all the same. */
+  amountFrozen: 0.12,
   /** tail: ours above this × the reference's mean while the reference's tail is below refTail. */
   tail: 1.0,
   refTail: 0.5,
@@ -82,6 +95,16 @@ export const MEASURE_LIMITS = {
   /** A jump: this many times the median of the 6 frames around it, and above jumpFloor per second. */
   jump: 5,
   jumpFloor: 60,
+  /**
+   * A jump in less than this share of the picture is something in the shot moving at once (scissors
+   * snapping shut: 0.13 and 0.17), not the clip cutting to another picture (0.60–1.00 on every real one
+   * of 45 stored takes): a note, the picture check decides from its close look. The Longhorns shot 1
+   * was remade three times for its own snip (run b7489480, 2026-12-24).
+   */
+  jumpShare: 0.25,
+  /** Our push goes further than the reference's by more than this, and by this share of it: severe. Georgia, by eye (2026-12-25): 15% for 3%, 57% for 37%, 52% for 29%. */
+  zoomOver: 0.1,
+  zoomOverRel: 0.45,
   /** Edges: ours above this per second while the reference's edges stay below edgesStill. */
   edges: 14,
   edgesStill: 5,
@@ -265,10 +288,78 @@ export async function positionTrack(file: string, fromS: number, seconds: number
   }
 }
 
+/**
+ * How much of the picture changes at a jump: the share of the coarse grid's cells
+ * (48×84 grey, 6×6 cells) that differ from the frame before by 4 levels or more, at
+ * the frame of the biggest change within 0.05 s of `atS`. Null when it cannot be read.
+ */
+export async function jumpShare(file: string, atS: number): Promise<number | null> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'clip-jump-'));
+  try {
+    const from = Math.max(0, atS - 0.1);
+    await ffmpeg(['-ss', from.toFixed(3), '-t', '0.2', '-i', file, '-an', '-vf', `scale=${GW}:${GH}:flags=area,format=gray`, '-f', 'rawvideo', 'j.raw'], { cwd: dir });
+    const raw = await readFile(path.join(dir, 'j.raw'));
+    const size = GW * GH;
+    const cells = (GW / CELL) * (GH / CELL);
+    let top = -1;
+    let share: number | null = null;
+    for (let i = 1; (i + 1) * size <= raw.length; i++) {
+      let sum = 0;
+      let moved = 0;
+      for (let c = 0; c < cells; c++) {
+        const d = cellDifference(raw, (i - 1) * size, i * size, c);
+        sum += d;
+        if (d >= 4) moved++;
+      }
+      if (sum > top) {
+        top = sum;
+        share = Math.round((moved / cells) * 100) / 100;
+      }
+    }
+    return share;
+  } catch {
+    return null;
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/**
+ * Whether the whole picture changes at once near `atS` (±0.3 s) — a light switched on: one frame,
+ * at 30 a second, in which a fifth of the cells change and several times as many as in the frames
+ * around it. For the reference: jumpsOf cannot read one whose frames are doubled (60 fps).
+ */
+export async function jumpsNear(file: string, atS: number): Promise<boolean> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'ref-jump-'));
+  try {
+    await ffmpeg(['-ss', Math.max(0, atS - 0.3).toFixed(3), '-t', '0.6', '-i', file, '-an', '-vf', `fps=30,scale=${GW}:${GH}:flags=area,format=gray`, '-f', 'rawvideo', 'j.raw'], { cwd: dir });
+    const raw = await readFile(path.join(dir, 'j.raw'));
+    const size = GW * GH;
+    const cells = (GW / CELL) * (GH / CELL);
+    const shares: number[] = [];
+    for (let i = 1; (i + 1) * size <= raw.length; i++) {
+      let moved = 0;
+      for (let c = 0; c < cells; c++) if (cellDifference(raw, (i - 1) * size, i * size, c) >= 4) moved++;
+      shares.push(moved / cells);
+    }
+    return shares.length > 4 && Math.max(...shares) >= 0.2 && Math.max(...shares) >= 4 * Math.max(0.02, median(shares));
+  } catch {
+    return false;
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 /** How far the subject travels across the frame from the first sixth to the last sixth (fraction of the width, + = right). */
 function travel(p: number[]): number {
   const k = Math.max(1, Math.round(p.length / 6));
   return mean(p.slice(-k)) - mean(p.slice(0, k));
+}
+
+/** The transition the app puts on a fitted clip's edges (post.whipInS / flashInS …), seconds at each end. */
+export interface AppTransition {
+  inS: number;
+  outS: number;
 }
 
 /**
@@ -281,21 +372,55 @@ export async function measureClip(
   file: string,
   seconds: number,
   ref: { file: string; startS: number } | null,
-  opts: { person?: boolean } = {},
+  opts: {
+    person?: boolean;
+    transition?: AppTransition | null;
+    plannedStill?: boolean;
+    /** Our shot starts with the product in place, which the reference reaches this many seconds in (video.ts settledStart): compared from there. */
+    settledS?: number | null;
+  } = {},
 ): Promise<ClipMeasure | null> {
   const span = Math.max(0.3, seconds - 0.05);
   const ours = await motionTrack(file, 0, span);
   if (!ours) return null;
   const theirs = ref ? await motionTrack(ref.file, ref.startS, span) : null;
-  const res = compareTracks(ours, theirs, span, opts);
+  const settled = theirs && opts.settledS ? Math.min(opts.settledS, span / 2) : 0;
+  const res = compareTracks(tail(ours, settled), theirs && tail(theirs, settled), span - settled, opts);
+  // Jumps count over the whole clip, the part before the product settles too.
+  if (settled) {
+    res.seconds = span;
+    res.jumps = compareTracks(ours, theirs, span, opts).jumps;
+  }
+  // The app's own whip or flash at the shot's edges is not the clip jumping (Longhorns shot 1: "jumps at 3.07s" was its whip-out).
+  const { inS, outS } = opts.transition ?? { inS: 0, outS: 0 };
+  res.jumps = res.jumps.filter((j) => !(inS > 0 && j.atS <= inS + 0.05) && !(outS > 0 && j.atS >= seconds - outS - 0.05));
+  for (const j of res.jumps.slice(0, 4)) {
+    const share = await jumpShare(file, j.atS);
+    if (share != null) j.share = share;
+  }
   if (ref) {
-    const [pa, pb] = await Promise.all([positionTrack(file, 0, span), positionTrack(ref.file, ref.startS, span)]);
+    const [pa, pb] = await Promise.all([positionTrack(file, settled, span - settled), positionTrack(ref.file, ref.startS + settled, span - settled)]);
+    // The app's own transition at the edges is not the clip trembling.
+    const from = Math.max(inS, settled);
+    const inner = span - from - outS;
+    const [wa, wb] = await Promise.all([wobbleOf(file, from, inner), wobbleOf(ref.file, ref.startS + from, inner)]);
+    if (wa != null && wb != null) res.wobble = { ours: wa, ref: wb };
+    if (!opts.person) {
+      const [ca, cb] = [await cameraMotionOf(file, from, span - outS).catch(() => null), await cameraMotionOf(ref.file, ref.startS + from, ref.startS + span - outS).catch(() => null)];
+      if (ca?.kind === 'push-in' && cb) res.zoom = { ours: ca.zoom, ref: cb.zoom };
+    }
     if (pa && pb) res.drift = Math.round((travel(pa) - travel(pb)) * 1000) / 1000;
   }
   return res;
 }
 
-export function compareTracks(ours: MotionTrack, theirs: MotionTrack | null, seconds: number, opts: { person?: boolean } = {}): ClipMeasure {
+/** A track from `fromS` on, its clock starting again at 0. */
+function tail(tr: MotionTrack, fromS: number): MotionTrack {
+  const k = fromS > 0 ? tr.t.findIndex((t) => t >= fromS) : 0;
+  return k > 0 ? { t: tr.t.slice(k).map((t) => t - fromS), whole: tr.whole.slice(k), edges: tr.edges.slice(k) } : tr;
+}
+
+export function compareTracks(ours: MotionTrack, theirs: MotionTrack | null, seconds: number, opts: { person?: boolean; plannedStill?: boolean } = {}): ClipMeasure {
   const L = MEASURE_LIMITS;
   const jumps = jumpsOf(ours).filter((j) => {
     // The reference has its own jump near there (a real flash or a whip): not ours to fix.
@@ -315,6 +440,7 @@ export function compareTracks(ours: MotionTrack, theirs: MotionTrack | null, sec
     stillReference: false,
     missingIntro: false,
     drift: null,
+    ...(opts.plannedStill ? { plannedStill: true } : {}),
   };
   if (!theirs) return res;
   // Jumps are counted above; they would also swamp the motion profile.
@@ -566,7 +692,21 @@ export function measureIssues(m: ClipMeasure, L: MeasureLimits = MEASURE_LIMITS)
     if (m.edgesRef != null && m.edgesRef > L.driftRefMoving) out.push({ kind: 'other', severity: 'minor', note: `${note} (the reference's camera moves too, so this is only a note)`, atS: null });
     else out.push({ kind: 'camera_mismatch', severity: 'severe', note, atS: null });
   }
-  for (const j of m.jumps.slice(0, 2)) {
+  // Reported, not chased: hands and a turning product count in it too, and remaking a shaky clip again and again is not the cure.
+  if (m.wobble && shakier(m.wobble.ours, m.wobble.ref)) {
+    out.push({ kind: 'other', severity: 'minor', note: `the picture trembles more than the reference (${m.wobble.ours} against ${m.wobble.ref}; at most ${WOBBLE_LIMITS.ratio}×)`, atS: null });
+  }
+  if (m.zoom) {
+    const theirs = Math.max(0, m.zoom.ref);
+    if (m.zoom.ours - theirs > Math.max(L.zoomOver, L.zoomOverRel * theirs)) {
+      out.push({ kind: 'camera_mismatch', severity: 'severe', note: `the camera closes in ${Math.round(m.zoom.ours * 100)}% where the reference does ${Math.round(theirs * 100)}%: ${GOES_TOO_FAR}`, atS: null });
+    }
+  }
+  const small = m.jumps.filter((j) => j.share != null && j.share < L.jumpShare);
+  for (const j of small.slice(0, 1)) {
+    out.push({ kind: 'other', severity: 'minor', note: `one area changes at once at ${j.atS.toFixed(2)}s (${Math.round((j.share ?? 0) * 100)}% of the picture): fine when it is the shot's own action`, atS: j.atS });
+  }
+  for (const j of m.jumps.filter((x) => !small.includes(x)).slice(0, 2)) {
     out.push({ kind: 'frame_jump', severity: 'severe', note: `the picture jumps at ${j.atS.toFixed(2)}s (that frame changes ${j.ratio}× more than the frames around it)`, atS: j.atS });
   }
   if (m.stillReference) {
@@ -586,7 +726,10 @@ export function measureIssues(m: ClipMeasure, L: MeasureLimits = MEASURE_LIMITS)
   }
   const max = m.person ? L.amountMaxPerson : L.amountMax;
   if (m.amount != null && (m.amount < L.amountMin || m.amount > max)) {
-    out.push({ kind: 'camera_mismatch', severity: 'severe', note: `moves ${m.amount}× as much as the reference (allowed ${L.amountMin}–${max}×)`, atS: null });
+    // The plan leaves out the reference's hand-held sway: less motion is what was asked for, and whether
+    // the shot's action happened is the picture check's to say (a tram that glided in was remade for it, 2026-12-25).
+    if (m.plannedStill && m.amount < L.amountMin && m.amount >= L.amountFrozen) out.push({ kind: 'other', severity: 'minor', note: `moves ${m.amount}× as much as the reference: the plan keeps the camera still, so this is only a note`, atS: null });
+    else out.push({ kind: 'camera_mismatch', severity: 'severe', note: `moves ${m.amount}× as much as the reference (allowed ${L.amountMin}–${max}×)`, atS: null });
   }
   // Under 1.5 s the last quarter is a handful of frames: noise, not a settled end (Rays shot 2, 0.9 s, accepted).
   if (m.seconds >= L.tailMinS && m.tailOurs != null && m.tailRef != null && m.tailRef < L.refTail && m.tailOurs > L.tail) {

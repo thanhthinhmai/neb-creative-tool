@@ -185,13 +185,13 @@ export function BatchView({ id }: { id: string }) {
   return (
     <PageShell width="wide">
       <PageHeader
-        eyebrow={b.kind === 'import' ? 'Video Ads · import' : 'Video Ads · batch'}
+        eyebrow={b.kind === 'import' ? 'Video Ads · clone' : 'Video Ads · batch'}
         title={<span className="block break-words">{b.name}</span>}
         description={
           b.kind === 'import'
             ? b.items.length === 1
-              ? '1 video from a file. It waits at its frame review unless it approves its own frames.'
-              : `${b.items.length} videos from a file, made one at a time: the next one starts when the one before waits at its frame review.`
+              ? '1 video. It waits at its frame review unless it approves its own frames.'
+              : `${b.items.length} videos, made one at a time: the next one starts when the one before waits at its frame review.`
             : `${b.items.length} products from ${b.templateName ? `“${b.templateName}”` : 'a template'}${b.estimateTotal ? ` · estimated ${b.estimateTotal.toFixed(2)}` : ''}. Each video stops at its frame review.`
         }
         back={{ href: '/create/batch', label: 'Batches' }}

@@ -61,7 +61,9 @@
     "check:meta": "tsx scripts/check-meta.ts",
     "check:scrapecreators": "tsx scripts/check-scrapecreators.ts",
     "check:schedules": "tsx scripts/check-schedules.ts",
-    "check:trends": "tsx scripts/check-trends.ts"
+    "check:compare": "tsx scripts/check-compare.ts",
+    "check:trends": "tsx scripts/check-trends.ts",
+    "check:sales": "tsx scripts/check-sales.ts"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.296",

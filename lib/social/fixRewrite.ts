@@ -1,6 +1,7 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { imageBlock, structured } from './analyze';
+import { CAMERA_LINE_RULE } from './motionText';
 
 /**
  * The auto-fix's rewrite: new words for a copied shot's picture or motion,
@@ -38,7 +39,10 @@ Write the motion text again:
 - Keep what is right; change only what the findings say is wrong.
 - Texts already tried failed: do not send one of them again with a few words moved. Change the approach — say the thing the earlier texts left implicit, cut the clause that kept causing the extra movement, or describe the motion more simply.
 - Say plainly the one movement the reference makes (direction, how much, when it starts and stops) and what must not happen (no second turn, no swaying, no hands added, the product stays the same) in short clauses.
-- Never ask for more than the reference does; when in doubt, less. No camera words that the reference does not have.`;
+- The clip starts from OUR START FRAME, already drawn: what it shows is in place. Never ask for that thing to come in, be brought or appear, and never ask for a change our frame already has.
+- Under THIS SHOT MUST is what the plan agreed: the new text still makes every item happen, all the way to its end ("the lights come up fully and stay on").
+- Never ask for more than the reference does; when in doubt, less. No camera words that the reference does not have.
+- ${CAMERA_LINE_RULE}`;
 
 export async function rewriteFrameText(args: {
   text: string;
@@ -87,14 +91,20 @@ export async function rewriteMotionText(args: {
   pictures?: Anthropic.Beta.BetaContentBlockParam[];
   /** Earlier texts on this shot, newest first. */
   tried?: TriedMotion[];
+  /** The frame the clip starts from, and what the plan says the shot must do. */
+  startFrameUrl?: string | null;
+  must?: string[];
 }): Promise<Rewritten> {
   const tried = (args.tried ?? []).filter((t) => t.text.trim() && t.text.trim() !== args.text.trim()).slice(0, 4);
+  const start = args.startFrameUrl ? await imageBlock(args.startFrameUrl).catch(() => null) : null;
   const content: Anthropic.Beta.BetaContentBlockParam[] = [
+    ...(start ? [{ type: 'text' as const, text: 'OUR START FRAME:' }, start] : []),
     ...(args.pictures ?? []),
     {
       type: 'text',
       text: [
         `WHAT IS WRONG IN THE CLIP (it came back after regenerating):\n${args.findings.map((f) => `- ${f}`).join('\n')}`,
+        args.must?.length ? `THIS SHOT MUST:\n${args.must.map((m) => `- ${m}`).join('\n')}` : '',
         args.measured ? `MEASURED AGAINST THE REFERENCE:\n${args.measured}` : '',
         tried.length ? `TEXTS ALREADY TRIED ON THIS SHOT (newest first) — each failed:\n${tried.map((t, k) => `${k + 1}. "${t.text}"\n   came back: ${t.outcome}`).join('\n')}` : '',
         `CURRENT MOTION TEXT (also failed, see above):\n${args.text}`,

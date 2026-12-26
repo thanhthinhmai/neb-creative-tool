@@ -7,8 +7,9 @@ import { z } from 'zod';
 import { db } from '../db';
 import { runs, segments } from '../db/schema';
 import { clipSecondsFor } from '../providers';
-import { postForNewTake } from '../queue/editorOps';
+import { promptWindow } from '../queue/editorOps';
 import { composeReplicaMotion } from './replica';
+import { CAMERA_LINE_RULE } from './motionText';
 import { run as ffmpeg } from '../render/ffmpeg';
 import { localPath } from '../storage';
 import { isMock, structured } from './analyze';
@@ -90,6 +91,7 @@ Writing "motion":
   - Mention an end frame ("ending in the end frame's pose") only when the shot
     has one; with no end frame, describe the final pose in words.
   - Never name a real person, team player or brand; never write "hand-held".
+  - ${CAMERA_LINE_RULE}
   - English, 1–3 sentences, no timing numbers.`;
 
 /** The reference shot at MOMENTS moments, one JPEG strip. */
@@ -213,14 +215,13 @@ export async function assessMotion(
 /** The full motion prompt sent to the video model for a copied shot with this subject (as lib/queue/editorOps.ts composeFor). */
 async function composedMotion(runId: string, seg: typeof segments.$inferSelect, subject: string): Promise<string> {
   const [run] = await db.select({ videoProvider: runs.videoProvider }).from(runs).where(eq(runs.id, runId));
-  const next = postForNewTake(seg, run?.videoProvider);
   return composeReplicaMotion({
     subject,
     genSeconds: clipSecondsFor(run?.videoProvider, seg.genLength),
     shotSeconds: seg.endS - seg.startS,
     cameraFixed: Boolean(seg.cameraFixed),
     hasPerson: seg.shotType === 'character',
-    used: next?.actionInWindow ? next : null,
+    used: promptWindow(seg, run?.videoProvider),
   });
 }
 

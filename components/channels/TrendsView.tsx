@@ -6,6 +6,9 @@ import { Badge, Button, Checkbox, Empty, IconButton, Input, Menu, Modal, Notice,
 import { ago, compact } from '@/lib/channels/format';
 import { TREND_PLATFORMS, TREND_PLATFORM_LABEL, type TrendPlatform } from '@/lib/trends/platforms';
 import type { SoundItem, TermItem, TrendItem } from '@/lib/trends/store';
+import { KEYWORD_PLATFORMS, type KeywordIdea, type ReadyPair } from '@/lib/sales/trends';
+import { PickBestSeller, type VideoToClone } from './PickBestSeller';
+import { ReadyPairs } from './ReadyPairs';
 import { MORE_ICON, send } from './shared';
 
 /**
@@ -21,7 +24,16 @@ interface Data {
   terms: TermItem[];
   sounds: SoundItem[];
   searchReady: boolean;
+  worthCopying: string[];
+  keywords: { ideas: KeywordIdea[]; stale: { id: string; term: string; orders: number }[] };
+  /** Videos each with the best seller it suits. */
+  pairs: ReadyPair[];
+  /** Sales are read: Clone asks which best seller it is for. */
+  selling: boolean;
 }
+/** Opens the choice of a best seller; undefined while no sales are read: Clone goes straight to Create. */
+type OnClone = ((v: VideoToClone) => void) | undefined;
+const createHref = (url: string) => `/create?link=${encodeURIComponent(url)}`;
 
 const PLATFORM_NAME: Record<string, string> = {
   tiktok: 'TikTok',
@@ -37,6 +49,10 @@ export function TrendsView() {
   const [days, setDays] = useState('7');
   const [min, setMin] = useState('3');
   const [data, setData] = useState<Data | null>(null);
+  const [only, setOnly] = useState<'all' | 'product'>('product');
+  const [filters, setFilters] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [cloning, setCloning] = useState<VideoToClone | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
   const [offering, setOffering] = useState<TrendItem | null>(null);
@@ -127,33 +143,45 @@ export function TrendsView() {
           value={view}
           onChange={setView}
         />
-        <div className="ml-auto flex flex-wrap items-center gap-2 text-[13.5px]">
-          <label htmlFor="trend-days" className="text-ink-3">
-            Posted in
-          </label>
-          <Select id="trend-days" controlSize="sm" value={days} onChange={(e) => setDays(e.target.value)} className="w-auto">
+        <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setFilters(!filters)} aria-expanded={filters} aria-label="Filters">
+          {[view !== 'sounds' && (only === 'product' ? 'Worth copying' : 'Every video'), days === '2' ? 'last 48 hours' : `last ${days} days`, view !== 'sounds' && `${min}× or more`].filter(Boolean).join(' · ')} {filters ? '▴' : '▾'}
+        </Button>
+      </div>
+
+      {filters && (
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {view !== 'sounds' && (
+            <Select controlSize="sm" value={only} onChange={(e) => setOnly(e.target.value as typeof only)} className="w-auto" aria-label="Show">
+              <option value="product">Worth copying</option>
+              <option value="all">Every video</option>
+            </Select>
+          )}
+          <Select controlSize="sm" value={days} onChange={(e) => setDays(e.target.value)} className="w-auto" aria-label="Posted in">
             <option value="2">Last 48 hours</option>
             <option value="7">Last 7 days</option>
             <option value="30">Last 30 days</option>
           </Select>
           {view !== 'sounds' && (
-            <>
-              <label htmlFor="trend-min" className="text-ink-3">
-                At least
-              </label>
-              <Select id="trend-min" controlSize="sm" value={min} onChange={(e) => setMin(e.target.value)} className="w-auto">
-                <option value="2">2× median</option>
-                <option value="3">3× median</option>
-                <option value="5">5× median</option>
-                <option value="10">10× median</option>
-              </Select>
-            </>
+            <Select controlSize="sm" value={min} onChange={(e) => setMin(e.target.value)} className="w-auto" aria-label="At least">
+              <option value="2">2× median or more</option>
+              <option value="3">3× median or more</option>
+              <option value="5">5× median or more</option>
+              <option value="10">10× median or more</option>
+            </Select>
           )}
         </div>
-      </div>
+      )}
 
       {view !== 'channels' && data && (
-        <Keywords terms={data.terms} ready={data.searchReady} lastSearch={lastSearch} searching={searching} onSearch={() => void searchNow()} onChange={() => void load()} />
+        <p className="flex min-w-0 items-center gap-2 text-[13.5px] text-ink-3">
+          {pending && <Spinner size={12} />}
+          <span className="min-w-0 truncate" title={data.terms.map((t) => t.term).join(', ')}>
+            {data.terms.length ? `Searching for: ${data.terms.map((t) => t.term).join(', ')}` : 'No keyword followed yet: only competitors’ videos show.'}
+          </span>
+          <button type="button" className="shrink-0 text-accent hover:underline" onClick={() => setEditing(true)}>
+            {data.terms.length ? 'Edit keywords' : 'Add keywords'}
+          </button>
+        </p>
       )}
 
       {error && <Notice tone="warn">{error}</Notice>}
@@ -163,8 +191,26 @@ export function TrendsView() {
         </p>
       )}
 
-      {data && view === 'sounds' && <Sounds sounds={data.sounds} onHide={(u) => void hide({ url: u })} />}
-      {data && view !== 'sounds' && <TrendTable items={data.items} view={view} days={days} min={min} onHide={(it) => void hide(it)} onWatch={(it) => void watch(it)} onOffer={setOffering} />}
+      {data && view !== 'sounds' && <ReadyPairs pairs={data.pairs} items={data.items} onOther={setCloning} onHide={(it) => void hide(it)} />}
+      {data && view === 'sounds' && <Sounds sounds={data.sounds} onHide={(u) => void hide({ url: u })} onClone={data.selling ? setCloning : undefined} />}
+      {data && view !== 'sounds' && (
+        <TrendTable
+          items={only === 'all' ? data.items : data.worthCopying.flatMap((id) => data.items.filter((it) => it.id === id))}
+          only={only}
+          view={view}
+          days={days}
+          min={min}
+          onHide={(it) => void hide(it)}
+          onWatch={(it) => void watch(it)}
+          onOffer={setOffering}
+          onClone={data.selling ? setCloning : undefined}
+        />
+      )}
+
+      {editing && data && (
+        <Keywords terms={data.terms} ideas={data.keywords.ideas} stale={data.keywords.stale} ready={data.searchReady} lastSearch={lastSearch} searching={searching} onSearch={() => void searchNow()} onChange={() => void load()} onClose={() => setEditing(false)} />
+      )}
+      {cloning && <PickBestSeller video={cloning} onClose={() => setCloning(null)} />}
 
       {offering && <OfferDialog item={offering} onClose={() => setOffering(null)} onDone={() => void load()} />}
     </div>
@@ -173,36 +219,45 @@ export function TrendsView() {
 
 function Keywords({
   terms,
+  ideas,
+  stale,
   ready,
   lastSearch,
   searching,
   onSearch,
   onChange,
+  onClose,
 }: {
   terms: TermItem[];
+  ideas: KeywordIdea[];
+  stale: { id: string; orders: number }[];
   ready: boolean;
   lastSearch?: string;
   searching: boolean;
   onSearch: () => void;
   onChange: () => void;
+  onClose: () => void;
 }) {
   const [text, setText] = useState('');
   const [plats, setPlats] = useState<TrendPlatform[]>([...TREND_PLATFORMS]);
   const [busy, setBusy] = useState(false);
 
-  async function add() {
-    if (!text.trim()) return;
+  async function follow(term: string, platforms: readonly TrendPlatform[]) {
     setBusy(true);
-    const { ok, j } = await send('/api/trends/terms', 'POST', {
-      term: text,
-      platforms: plats,
-    });
+    const { ok, j } = await send('/api/trends/terms', 'POST', { term, platforms });
     setBusy(false);
-    if (!ok) return toast.error(String(j.error ?? 'Could not add it.'));
-    setText('');
-    toast.success(`Following “${j.term}”: its first search has started.`);
+    if (!ok) {
+      toast.error(String(j.error ?? 'Could not add it.'));
+      return false;
+    }
+    toast.success(`Following “${j.term}”: its videos show in a few minutes.`);
     onChange();
+    return true;
   }
+  async function add() {
+    if (text.trim() && (await follow(text, plats))) setText('');
+  }
+  const unsold = new Set(stale.map((s) => s.id));
   async function remove(t: TermItem) {
     const { ok, j } = await send(`/api/trends/terms/${t.id}`, 'DELETE');
     if (!ok) return toast.error(String(j.error ?? 'Could not remove it.'));
@@ -210,14 +265,23 @@ function Keywords({
   }
 
   return (
-    <section className="rounded-card border border-line bg-surface p-4" aria-label="Keywords">
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        <h2 className="mr-auto text-subsection">Keywords &amp; hashtags</h2>
-        {lastSearch && <span className="text-caption text-ink-3">Last search {ago(lastSearch)}</span>}
-        <Button size="sm" variant="secondary" onClick={onSearch} disabled={!ready || !terms.length || searching}>
-          {searching ? 'Searching…' : 'Search now'}
-        </Button>
-      </div>
+    <Modal
+      open
+      onClose={onClose}
+      width={640}
+      title="Keywords & hashtags"
+      footer={
+        <>
+          {lastSearch && <span className="mr-auto text-caption text-ink-3">Last search {ago(lastSearch)}</span>}
+          <Button size="sm" variant="secondary" onClick={onSearch} disabled={!ready || !terms.length || searching}>
+            {searching ? 'Searching…' : 'Search now'}
+          </Button>
+          <Button size="sm" variant="primary" onClick={onClose}>
+            Done
+          </Button>
+        </>
+      }
+    >
       {terms.length > 0 && (
         <ul className="mb-3 flex flex-wrap gap-2">
           {terms.map((t) => (
@@ -227,6 +291,7 @@ function Keywords({
               title={[
                 t.platforms.map((p) => TREND_PLATFORM_LABEL[p]).join(', '),
                 t.lastScanAt ? `searched ${ago(t.lastScanAt)} · ${t.found} video${t.found === 1 ? '' : 's'} found` : 'searching…',
+                unsold.has(t.id) ? 'Little or nothing in your sales matches it: × stops paying for its searches' : '',
                 t.lastScanError ?? '',
               ]
                 .filter(Boolean)
@@ -235,12 +300,31 @@ function Keywords({
               {!t.lastScanAt && <Spinner size={12} />}
               {t.term}
               <span className="text-caption opacity-80">{t.lastScanAt ? t.found : ''}</span>
+              {unsold.has(t.id) && <span className="rounded-full bg-warn-soft px-1.5 text-caption text-warn">no sales</span>}
               <button type="button" aria-label={`Stop following ${t.term}`} onClick={() => void remove(t)} className="grid size-6 place-items-center rounded-full hover:bg-black/5">
                 ×
               </button>
             </li>
           ))}
         </ul>
+      )}
+      {ideas.length > 0 && (
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <span className="text-[13px] text-ink-3">Selling now:</span>
+          {ideas.map((k) => (
+            <button
+              key={k.term}
+              type="button"
+              disabled={!ready || busy}
+              onClick={() => void follow(k.term, KEYWORD_PLATFORMS)}
+              aria-label={`Follow ${k.term}`}
+              title={`${k.orders} orders in 7 days. Searches TikTok and Instagram now and once a day: 2 credits each time.`}
+              className="rounded-full border border-dashed border-line-strong px-3 py-1 text-[13px] text-ink-2 hover:border-ink-4 hover:text-ink disabled:opacity-50"
+            >
+              + {k.term} <span className="text-ink-3">{k.orders}</span>
+            </button>
+          ))}
+        </div>
       )}
       <form
         className="flex flex-wrap items-center gap-3"
@@ -280,7 +364,7 @@ function Keywords({
       <p className="mt-2 text-caption text-ink-3">
         Searched once a day, and on Search now: one ScrapeCreators credit per keyword per platform. Instagram&apos;s search gives no views, so its reels are scored by likes.
       </p>
-    </section>
+    </Modal>
   );
 }
 
@@ -299,35 +383,44 @@ function Thumb({ src }: { src: string | null }) {
 
 function TrendTable({
   items,
+  only,
   view,
   days,
   min,
   onHide,
   onWatch,
   onOffer,
+  onClone,
 }: {
   items: TrendItem[];
+  only: 'all' | 'product';
   view: View;
   days: string;
   min: string;
   onHide: (it: TrendItem) => void;
   onWatch: (it: TrendItem) => void;
   onOffer: (it: TrendItem) => void;
+  onClone: OnClone;
 }) {
+  if (!items.length && only !== 'all')
+    return (
+      <Empty title="None worth copying">
+        Open the filters to see every video or a longer time, or add a keyword of a product that sells.
+      </Empty>
+    );
   if (!items.length)
     return (
       <Empty title="Nothing rising yet">
         No video of {min}× its median or more posted in the last {days === '2' ? '48 hours' : `${days} days`}
-        {view === 'channels' ? ' on the competitors we watch' : view === 'keywords' ? ' in the keywords’ searches' : ''}. Lower “At least”, widen “Posted in”, add competitors or follow more keywords.
+        {view === 'channels' ? ' on the competitors we watch' : view === 'keywords' ? ' in the keywords’ searches' : ''}. Open the filters for a lower median or a longer time, add competitors or follow more keywords.
       </Empty>
     );
   return (
     <div className="overflow-x-auto rounded-card border border-line bg-surface">
-      <Table className="min-w-[860px]">
+      <Table className="min-w-[720px]">
         <thead>
           <tr>
             <Th>Video</Th>
-            <Th>Found by</Th>
             <Th numeric>Views</Th>
             <Th numeric>vs. median</Th>
             <Th>Posted</Th>
@@ -336,7 +429,7 @@ function TrendTable({
         </thead>
         <tbody>
           {items.map((it) => (
-            <TrendRow key={`${it.from}:${it.id}`} it={it} onHide={onHide} onWatch={onWatch} onOffer={onOffer} />
+            <TrendRow key={`${it.from}:${it.id}`} it={it} onHide={onHide} onWatch={onWatch} onOffer={onOffer} onClone={onClone} />
           ))}
         </tbody>
       </Table>
@@ -344,17 +437,16 @@ function TrendTable({
   );
 }
 
-function TrendRow({ it, onHide, onWatch, onOffer }: { it: TrendItem; onHide: (it: TrendItem) => void; onWatch: (it: TrendItem) => void; onOffer: (it: TrendItem) => void }) {
+function TrendRow({ it, onHide, onWatch, onOffer, onClone }: { it: TrendItem; onHide: (it: TrendItem) => void; onWatch: (it: TrendItem) => void; onOffer: (it: TrendItem) => void; onClone: OnClone }) {
   const likesOnly = it.platform === 'instagram' && it.from === 'term';
-  const meta = [it.handle, PLATFORM_NAME[it.platform] ?? it.platform, duration(it.durationS)].filter(Boolean).join(' · ');
-  const cloneHref = `/create?link=${encodeURIComponent(it.url)}`;
+  const meta = [it.handle, PLATFORM_NAME[it.platform] ?? it.platform, duration(it.durationS), it.look?.copy ? it.look.format : null].filter(Boolean).join(' · ');
   return (
     <tr className="align-middle hover:bg-subtle">
       <Td className="min-w-[280px] py-2">
         <div className="flex items-center gap-3">
           <Thumb src={it.thumbnailUrl} />
           <div className="min-w-0">
-            <a href={it.url} target="_blank" rel="noreferrer" className="line-clamp-2 break-words text-[14px] text-ink hover:underline" title={it.title || it.url}>
+            <a href={it.url} target="_blank" rel="noreferrer" className="line-clamp-1 break-all text-[14px] text-ink hover:underline" title={`${it.title || it.url}\nFound by: ${it.from === 'channel' ? 'competitor ' : ''}${it.sourceLabel}`}>
               {it.title || it.url}
             </a>
             <p className="text-caption text-ink-3">
@@ -369,15 +461,6 @@ function TrendRow({ it, onHide, onWatch, onOffer }: { it: TrendItem; onHide: (it
             {it.offered.length > 0 && <p className="text-caption text-ink-3">Offered to {it.offered.join(', ')}</p>}
           </div>
         </div>
-      </Td>
-      <Td>
-        {it.from === 'channel' ? (
-          <Link href={`/channels/${it.sourceId}`} className="hover:underline">
-            <Badge>Competitor</Badge>
-          </Link>
-        ) : (
-          <Badge>{it.sourceLabel}</Badge>
-        )}
       </Td>
       <Td numeric className="tabular-nums">
         {likesOnly ? '–' : compact(it.views)}
@@ -396,7 +479,7 @@ function TrendRow({ it, onHide, onWatch, onOffer }: { it: TrendItem; onHide: (it
               Cloned · open
             </Link>
           ) : (
-            <Button size="sm" variant="accent" href={cloneHref}>
+            <Button size="sm" variant="accent" {...(onClone ? { onClick: () => onClone(it) } : { href: createHref(it.url) })}>
               Clone
             </Button>
           )}
@@ -409,10 +492,9 @@ function TrendRow({ it, onHide, onWatch, onOffer }: { it: TrendItem; onHide: (it
               </IconButton>
             )}
             items={[
-              {
-                label: it.cloned ? 'Clone again' : 'Clone now',
-                href: cloneHref,
-              },
+              it.cloned ? { label: 'Clone again', ...(onClone ? { onSelect: () => onClone(it) } : { href: createHref(it.url) }) } : null,
+              onClone ? { label: 'Clone with options…', onSelect: () => onClone({ ...it, options: true }) } : null,
+              it.from === 'channel' ? { label: `See ${it.handle} in Channels`, href: `/channels/${it.sourceId}` } : null,
               {
                 label: 'Offer to a clone schedule…',
                 onSelect: () => onOffer(it),
@@ -437,7 +519,7 @@ function TrendRow({ it, onHide, onWatch, onOffer }: { it: TrendItem; onHide: (it
   );
 }
 
-function Sounds({ sounds, onHide }: { sounds: SoundItem[]; onHide: (url: string) => void }) {
+function Sounds({ sounds, onHide, onClone }: { sounds: SoundItem[]; onHide: (url: string) => void; onClone: OnClone }) {
   if (!sounds.length)
     return (
       <Empty title="No sound used twice yet">
@@ -490,7 +572,7 @@ function Sounds({ sounds, onHide }: { sounds: SoundItem[]; onHide: (url: string)
               </Td>
               <Td numeric className="whitespace-nowrap">
                 <span className="inline-flex items-center gap-1.5">
-                  <Button size="sm" variant="secondary" href={`/create?link=${encodeURIComponent(s.best.url)}`}>
+                  <Button size="sm" variant="secondary" {...(onClone ? { onClick: () => onClone(s.best) } : { href: createHref(s.best.url) })}>
                     Clone best
                   </Button>
                   {s.url && (

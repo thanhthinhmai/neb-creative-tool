@@ -1,11 +1,12 @@
 import { NextResponse } from 'next/server';
 import { requireUser } from '@/lib/auth/server';
 import { currentBrand } from '@/lib/db/brand';
-import { deleteProduct, ProductError, updateProduct } from '@/lib/products/store';
+import { deleteProduct, keepFacts, ProductError, updateProduct } from '@/lib/products/store';
 
 /**
  * One product of the library. Anyone signed in.
- *   PATCH   { productName?, link?, facts?, tags? }
+ *   PATCH   { productName?, link?, facts?, tags?, photos? }
+ *           with factsWere (the facts before the edit, on a video): only the lines changed since are changed here
  *   DELETE  remove it (schedules that picked it keep its name and link)
  */
 
@@ -20,7 +21,11 @@ async function handle(req: Request, ctx: { params: Promise<{ id: string }> }, wh
       await deleteProduct(brand.id, id);
       return NextResponse.json({ ok: true });
     }
-    return NextResponse.json({ product: await updateProduct(brand.id, id, (await req.json().catch(() => ({}))) ?? {}) });
+    const body = (await req.json().catch(() => ({}))) ?? {};
+    if (typeof body.factsWere === 'string' && typeof body.facts === 'string') {
+      return NextResponse.json({ product: await keepFacts(brand.id, id, body.factsWere, body.facts) });
+    }
+    return NextResponse.json({ product: await updateProduct(brand.id, id, body) });
   } catch (err) {
     if (err instanceof ProductError) return NextResponse.json({ error: err.message }, { status: err.status });
     throw err;

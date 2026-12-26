@@ -16,6 +16,27 @@ export interface VeoRisk {
   recipe: string;
 }
 
+/**
+ * The same failures, told to Claude while it plans (lib/social/analyze.ts PLAN_SYSTEM), whatever
+ * video model is picked later. Only what paid clips proved: a rule from a vendor's guide ("one
+ * continuous shot, no cuts") made a good shot worse when tried (NO_CUT_GUARD, 2026-12-07).
+ */
+export const PLAN_PITFALLS = `KNOWN FAILURES of the video models. Each one was paid for; plan around them:
+- A garment or other product hanging free that is asked to turn, swing or
+  settle spins edge-on, once or twice round, and its lettering garbles: 6 of 6
+  clips, whatever the words. A small sway or turn in the reference is left out:
+  framePrompt shows the product already in place, motionPrompt says it hangs
+  still, must agrees. When a full turn to the other side IS the shot's point,
+  keep it, set useEndFrame, and say in advice that the model often fails this
+  turn and that a hand turning the hanger half a turn is what has worked.
+- "Hand-held" is read as hands, and they are drawn in. Write "a slight, slow
+  drift" instead.
+- A camera that pulls out onto parts of the product the first frame does not
+  show: the model makes them up, 5 of 5 clips, every part named in the words or
+  not. Set useEndFrame, and let stateEnd name the whole product as the photos show it.
+- In a shot under about 1.2 seconds only ONE movement survives. Name the main
+  one and leave the rest out.`;
+
 interface ShotLike {
   frameSubject?: string | null;
   framePrompt?: string | null;

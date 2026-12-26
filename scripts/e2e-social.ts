@@ -22,7 +22,7 @@ import { renderRun } from '../lib/render/render';
 import { buildAss } from '../lib/render/captions';
 import { CAPTION_PRESETS, displayText, overlayParts } from '../lib/domain/captions';
 import { mockImageCalls } from '../lib/providers';
-import { freeLengthFor } from '../lib/social/pipeline';
+import { clipLengthFor } from '../lib/social/modelFit';
 import { FFMPEG } from '../lib/render/ffmpeg';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -163,7 +163,7 @@ async function main() {
     check('...at the measured line and letter height, in the social look', segs[0].overlayStyle?.y === 0.115 && segs[0].overlayStyle?.height === 0.021 && segs[0].overlayStyle?.look === 'social');
     const shot2 = segs.find((s) => s.sceneUrl === detected[2].firstFrameUrl)!;
     check('a still reference camera is held still at the model', segs[0].cameraFixed === true && shot2.cameraFixed === false, `${segs[0].cameraFixed} / ${shot2.cameraFixed}`);
-    check('the motion prompt carries the reference amount and the playback speed-up', /The movement is small and slow/.test(segs[0].animationPrompt) && /played 3\.3× faster/.test(segs[0].animationPrompt) && /camera does not move/.test(segs[0].animationPrompt), segs[0].animationPrompt.slice(0, 260));
+    check('the motion prompt carries the reference amount and the real-pace stretch', /The movement is small and slow/.test(segs[0].animationPrompt) && /Only seconds 0\.0–1\.5 of this clip are used/.test(segs[0].animationPrompt) && /camera does not move/.test(segs[0].animationPrompt), segs[0].animationPrompt.slice(0, 260));
     check('a moving reference camera is not told to stay still', !/camera does not move/.test(shot2.animationPrompt));
     check('on-screen text is stored per shot', segs.some((s) => s.overlayText));
     check('run waits for the worker as a plan approval', run.status === 'approved_plan');
@@ -260,9 +260,9 @@ async function main() {
     // Grok's free lengths, checked as a rule: Grok itself cannot run on mock frames (lib/providers/index.ts
     // refuses a real video model with the mock image model), and this test must never reach a paid one.
     process.env.VIDEO_PROVIDER = 'grok';
-    check('Grok is asked for the shot length, not 4s', freeLengthFor(1.2) === 2 && freeLengthFor(0.8) === 1 && freeLengthFor(15.7) === 15, `${freeLengthFor(1.2)}, ${freeLengthFor(0.8)}, ${freeLengthFor(15.7)}`);
+    check('Grok is asked for the shot length, not 4s', clipLengthFor(1.2, 'grok') === 2 && clipLengthFor(0.8, 'grok') === 1 && clipLengthFor(15.7, 'grok') === 15, `${clipLengthFor(1.2, 'grok')}, ${clipLengthFor(0.8, 'grok')}, ${clipLengthFor(15.7, 'grok')}`);
     process.env.VIDEO_PROVIDER = 'mock';
-    check('other video models keep their own lengths', freeLengthFor(1.2) === null);
+    check('other video models keep their own lengths', clipLengthFor(1.2, 'mock') >= 3);
     const [source] = await db.select().from(socialProjects).where(eq(socialProjects.id, project.id));
     const [twin] = await db
       .insert(socialProjects)

@@ -22,6 +22,8 @@ import { RunMetricsPanel } from './RunMetricsPanel';
 import { ScriptVoicePanel } from './ScriptVoicePanel';
 import { SaveTemplateButton } from './templates/SaveTemplateButton';
 import { ExportsButton } from './editor/ExportsPanel';
+import { CompareButton } from './social/CompareVideo';
+import type { CompareData } from '@/lib/social/compare';
 import { HookVariantsButton, VariantSwitch } from './social/HookVariants';
 import { Badge, Button, buttonClass, Card, Field, IconButton, Menu, Notice, PageHeader, SectionHeader, Spinner, Textarea, confirmDialog, toast } from '@/components/ui';
 
@@ -136,6 +138,8 @@ interface RunPayload {
   costs?: Record<string, ShotCost>;
   /** A Social clone or a script ad, and where "Back" goes. */
   home?: { kind: 'social' | 'vsl'; href: string };
+  /** Finished videos made from a reference: the two, to play side by side. */
+  compare?: CompareData | null;
 }
 
 export function RunProgress({ runId }: { runId: string }) {
@@ -471,6 +475,7 @@ export function RunProgress({ runId }: { runId: string }) {
                 ]}
               />
             )}
+            {data.compare && <CompareButton data={data.compare} editorHref={`/editor/${run.id}`} />}
             {/* The same video in other formats, every export kept. */}
             {ready && <ExportsButton runId={run.id} />}
             {/* A/B: other openings, every other shot reused. */}

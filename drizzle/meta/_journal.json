@@ -113,6 +113,55 @@
       "when": 1797512776220,
       "tag": "0015_trends",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797933040971,
+      "tag": "0016_sales",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798006244028,
+      "tag": "0017_trend_looks",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798011579004,
+      "tag": "0018_product_photos_sources",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798013663956,
+      "tag": "0019_trend_watch",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798015367128,
+      "tag": "0020_sales_images",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798017250477,
+      "tag": "0021_trend_files",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798213012897,
+      "tag": "0022_project_product",
+      "breakpoints": true
     }
   ]
 }

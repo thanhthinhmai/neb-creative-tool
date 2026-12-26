@@ -36,6 +36,8 @@ export interface Credits {
 export interface Blocked {
   message: string;
   at: number;
+  /** Something only the person can answer in the window: it stays on the screen until then (needsYou.ts). */
+  needsYou?: boolean;
 }
 
 interface Known {
@@ -44,6 +46,8 @@ interface Known {
   checkedAt: number;
   credits?: Credits | null;
   blocked?: Blocked | null;
+  /** The person opened the window (Accounts page): jobs leave it on the screen until then. */
+  openUntil?: number;
   /** The first account taken off the list (added ones are deleted instead). */
   removed?: boolean;
   /**
@@ -212,6 +216,24 @@ export async function rememberBlocked(account: BrowserAccount, message: string |
     ...prev,
     blocked: message ? { message, at: Date.now() } : null,
   }));
+}
+
+/** A check in the window waits for the person; null: answered (another reason it is blocked for stays). */
+export async function rememberNeedsYou(account: BrowserAccount, message: string | null): Promise<void> {
+  if (!message && !(await readAll())[account]?.blocked?.needsYou) return;
+  await update(account, (prev) => ({
+    signedIn: prev?.signedIn ?? true,
+    email: prev?.email ?? null,
+    checkedAt: prev?.checkedAt ?? Date.now(),
+    ...prev,
+    blocked: message ? { message, at: Date.now(), needsYou: true } : null,
+  }));
+}
+
+/** How long a window the person opened stays on the screen before a job may put it away. */
+const OPENED_FOR_MS = 10 * 60_000;
+export async function rememberOpened(account: BrowserAccount): Promise<void> {
+  await update(account, (prev) => ({ signedIn: prev?.signedIn ?? false, email: prev?.email ?? null, checkedAt: prev?.checkedAt ?? 0, ...prev, openUntil: Date.now() + OPENED_FOR_MS }));
 }
 
 /** What a Flow account's video settings offered for a model (see Known.videoLengths). Written only when it changed. */

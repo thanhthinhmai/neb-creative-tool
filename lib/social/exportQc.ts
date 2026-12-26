@@ -1,13 +1,17 @@
 import { probeDuration, probeFrames, run as ffmpeg } from '../render/ffmpeg';
 import { localPath } from '../storage';
-import { flashFramesOf, jumpsOf, motionTrack } from './clipMeasure';
+import { flashFramesOf, jumpShare, jumpsNear, jumpsOf, MEASURE_LIMITS, motionTrack } from './clipMeasure';
 import type { ExportQcIssue } from './clipQcTypes';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { overlayParts, overlayPlacement, type OverlayStyle } from '../domain/captions';
 
 /**
  * The autopilot's last check, on the exported video against the reference
  * (no AI, a few ffmpeg passes): the length, a cut at every shot boundary and
- * nowhere else, no stray single frame at a cut, no black or frozen stretch the reference does not have, and
- * sound when the reference has sound. Each clip passed its own check before
+ * nowhere else, no stray single frame at a cut, no black or frozen stretch the reference does not have,
+ * on-screen text that can be read, in one colour, and sound when the reference has sound. Each clip passed its own check before
  * this; what is left to catch here is what the render did to them.
  */
 
@@ -62,8 +66,58 @@ function onExportTimeline(list: Interval[], shots: { startS: number; endS: numbe
   return out;
 }
 
+/** On-screen text as the export draws it, for the legibility check. */
+export interface ExportCaption {
+  text: string;
+  startS: number;
+  endS: number;
+  y: number;
+  height: number;
+  /** The letters' fill, '#RRGGBB'. */
+  colour: string;
+}
+
+/**
+ * The captions with nothing behind them but the picture (no plate, outline or glow) in the export's own
+ * seconds. None when the Editor restyled the text: its look is then the user's choice.
+ */
+export function plainCaptions(segs: { startS: number; endS: number; overlayText: string | null; overlayStyle: OverlayStyle | null }[], speed: number, restyled: boolean): ExportCaption[] {
+  if (restyled) return [];
+  return segs.flatMap((s) => {
+    const st = s.overlayStyle;
+    if (!s.overlayText?.trim() || st?.look !== 'social' || st.plate || st.outline || st.glow || st.emphasis) return [];
+    const at = overlayPlacement(st);
+    return overlayParts(s.startS, s.endS, s.overlayText, st).map((p) => ({ text: p.text, startS: p.start / speed, endS: p.end / speed, ...at, colour: st.colour ?? '#FFFFFF' }));
+  });
+}
+
+/** Letters this close in luma (0–255) to the picture behind them cannot be read; under the second, only with effort. */
+const CAPTION_LOST = 45;
+const CAPTION_WEAK = 80;
+
+/** How far the letters stand out from the picture behind them: the middle luma of the caption's band (letters fill well under half of it) against their fill. */
+async function captionContrast(file: string, c: ExportCaption): Promise<number | null> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'caption-qc-'));
+  try {
+    const h = Math.min(0.3, c.height * 2.4);
+    const y = Math.min(1 - h, Math.max(0, c.y - h / 2));
+    await ffmpeg(['-ss', ((c.startS + c.endS) / 2).toFixed(3), '-i', file, '-frames:v', '1', '-vf', `crop=iw*0.6:ih*${h.toFixed(4)}:iw*0.2:ih*${y.toFixed(4)},format=gray`, '-f', 'rawvideo', 'b.raw'], { cwd: dir });
+    const band = [...(await readFile(path.join(dir, 'b.raw')))].sort((a, b) => a - b);
+    const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(c.colour);
+    if (!band.length || !m) return null;
+    const [r, g, b] = m.slice(1).map((v) => parseInt(v, 16));
+    return Math.abs(0.299 * r + 0.587 * g + 0.114 * b - band[Math.floor(band.length / 2)]);
+  } catch {
+    return null;
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 export async function checkExport(args: {
   exportUrl: string;
+  /** Text drawn straight on the picture (plainCaptions); left out = not checked. */
+  captions?: ExportCaption[];
   /**
    * Where each shot starts and ends in the finished video, seconds; and, for a
    * run not on the reference's timeline, where it starts in the reference
@@ -80,6 +134,12 @@ export async function checkExport(args: {
     const i = args.shots.findIndex((s) => t >= s.startS && t < s.endS);
     return i >= 0 ? i + 1 : null;
   };
+  /** The same moment in the reference: the export's own time, or the shot's own stretch of it. */
+  const refTime = (t: number): number | null => {
+    if (!args.shots.some((s) => s.refStartS != null)) return t;
+    const s = args.shots.find((x) => t >= x.startS && t < x.endS);
+    return s?.refStartS != null ? s.refStartS + (t - s.startS) : null;
+  };
   const expected = args.shots.length ? args.shots[args.shots.length - 1].endS : 0;
   const length = await probeDuration(file).catch(() => 0);
   if (!(length > 0)) return { verdict: 'fail', issues: [{ kind: 'length', severity: 'severe', shot: null, atS: null, note: 'the export holds no readable video' }] };
@@ -93,6 +153,12 @@ export async function checkExport(args: {
   if (track) {
     for (const j of jumpsOf(track)) {
       if (bounds.some((b) => Math.abs(b - j.atS) < 0.1)) continue;
+      // One area changing at once (scissors snapping shut) is the shot's action, looked at by the clip check.
+      const share = await jumpShare(file, j.atS);
+      if (share != null && share < MEASURE_LIMITS.jumpShare) continue;
+      // The reference changes all at once there too (a light switched on): that is the shot.
+      const refJumpAt = refTime(j.atS);
+      if (ref && refJumpAt != null && (await jumpsNear(ref, refJumpAt))) continue;
       issues.push({ kind: 'jump', severity: 'severe', shot: shotAt(j.atS), atS: j.atS, note: `the picture jumps at ${j.atS.toFixed(2)}s, inside a shot (${j.ratio}× the frames around it)` });
     }
     // A stray frame at a cut (A A X B B), which the jump check above lets through
@@ -134,7 +200,8 @@ export async function checkExport(args: {
   // Black and frozen stretches the reference does not have.
   const [black, refBlack, frozen, refFrozen] = await Promise.all([
     intervals(file, 'blackdetect=d=0.08:pix_th=0.08', 'black_start', 'black_end'),
-    ref ? intervals(ref, 'blackdetect=d=0.08:pix_th=0.08', 'black_start', 'black_end').then((l) => onExportTimeline(l, args.shots)) : Promise.resolve([]),
+    // Shorter ones count in the reference: its fade can reach black on the last frame only.
+    ref ? intervals(ref, 'blackdetect=d=0.03:pix_th=0.1', 'black_start', 'black_end').then((l) => onExportTimeline(l, args.shots)) : Promise.resolve([]),
     intervals(file, 'freezedetect=n=-50dB:d=0.4', 'lavfi.freezedetect.freeze_start', 'lavfi.freezedetect.freeze_end'),
     ref ? intervals(ref, 'freezedetect=n=-50dB:d=0.4', 'lavfi.freezedetect.freeze_start', 'lavfi.freezedetect.freeze_end').then((l) => onExportTimeline(l, args.shots)) : Promise.resolve([]),
   ]);
@@ -158,6 +225,15 @@ export async function checkExport(args: {
   if (ref && (await hasAudio(ref)) && !(await hasAudio(file))) {
     issues.push({ kind: 'sound', severity: 'severe', shot: null, atS: null, note: 'the export has no sound; the reference has' });
   }
+
+  const captions = args.captions ?? [];
+  for (const c of captions) {
+    const contrast = await captionContrast(file, c);
+    if (contrast == null || contrast >= CAPTION_WEAK) continue;
+    issues.push({ kind: 'caption', severity: contrast < CAPTION_LOST ? 'severe' : 'minor', shot: shotAt(c.startS + 0.01), atS: c.startS, note: `the text "${c.text.slice(0, 40)}" is hard to read: its colour ${c.colour} is close to the picture behind it` });
+  }
+  const colours = [...new Set(captions.map((c) => c.colour.toUpperCase()))];
+  if (colours.length > 1) issues.push({ kind: 'caption', severity: 'minor', shot: null, atS: null, note: `the on-screen text changes colour from shot to shot (${colours.join(', ')})` });
 
   const verdict = issues.some((i) => i.severity === 'severe') ? 'fail' : issues.length ? 'warn' : 'pass';
   return { verdict, issues };

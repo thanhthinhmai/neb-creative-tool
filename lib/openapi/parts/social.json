@@ -61,7 +61,7 @@
         ],
         "operationId": "Social_createProject",
         "summary": "Start a Video Ads project from a reference video",
-        "description": "Stores the reference video (an uploaded file, or a link downloaded later in the background) and the product photos, inserts a social_projects row, stamps the signed-in user as its creator and starts the analysis in the background (not awaited; the page polls GET /api/social/{id}). Either `video` (non-empty file) or `videoLink` is required; when both are sent the file wins and the link is ignored. A link must be http(s) and must not point to localhost, *.local or a private address (validateVideoLink); it is fetched with yt-dlp (max 200MB). The uploaded video is saved under public/ keyed by its SHA-256. Each photo is re-encoded to JPEG with ffmpeg (long edge capped at 1280px, transparency flattened onto white) and saved. Defaults: name = \"<productName> clone\", aspectRatio 9:16, styleId hyper-realism, adKind social (an unknown adKind also becomes social), textMode onscreen for adKind social and captions otherwise when not given or invalid. The project starts with status \"downloading\" (link) or \"analyzing\" (file). Background status flow: downloading → analyzing → planning → ready, or failed with error set. The analysis detects shots with ffmpeg, then makes several Claude model calls (lib/social/analyze.ts structured: through the Claude Code backend when it is signed in, else the Anthropic API) — these spend Claude plan usage or API money: the reference is read shot by shot (ReferenceAnalysis) and the clone is planned (ClonePlan). The voice is then prepared: the reference's speech is transcribed with ElevenLabs speech-to-text (Scribe, paid per audio minute) and our lines are rewritten by Claude. No frame or video is drawn and no credits are held at this stage. A web-process restart during the analysis leaves the project marked failed with \"Interrupted — …\" after 3 minutes. The same fields can be sent as JSON (Content-Type: application/json) by agents that send nothing else (ChatGPT Actions): file fields as http(s) URLs, a list of photos as an array of URLs, items / options as JSON values.",
+        "description": "Stores the reference video (an uploaded file, or a link downloaded later in the background) and the product photos, inserts a social_projects row, stamps the signed-in user as its creator and starts the analysis in the background (not awaited; the page polls GET /api/social/{id}). Either `video` (non-empty file) or `videoLink` is required; when both are sent the file wins and the link is ignored. A link must be http(s) and must not point to localhost, *.local or a private address (validateVideoLink); its site is asked for it first (a few seconds; 400 with the reason when it will not give the video), then it is fetched with yt-dlp (max 200MB); one that Trends keeps ready to clone is copied instead. The uploaded video is saved under public/ keyed by its SHA-256. Each photo is re-encoded to JPEG with ffmpeg (long edge capped at 1280px, transparency flattened onto white) and saved. Defaults: name = \"<productName> clone\", aspectRatio 9:16, styleId hyper-realism, adKind social (an unknown adKind also becomes social), textMode onscreen for adKind social and captions otherwise when not given or invalid. The project starts with status \"downloading\" (link) or \"analyzing\" (file). Background status flow: downloading → analyzing → planning → ready, or failed with error set. The analysis detects shots with ffmpeg, then makes several Claude model calls (lib/social/analyze.ts structured: through the Claude Code backend when it is signed in, else the Anthropic API) — these spend Claude plan usage or API money: the reference is read shot by shot (ReferenceAnalysis) and the clone is planned (ClonePlan). The voice is then prepared: the reference's speech is transcribed with ElevenLabs speech-to-text (Scribe, paid per audio minute) and our lines are rewritten by Claude. No frame or video is drawn and no credits are held at this stage. A web-process restart during the analysis leaves the project marked failed with \"Interrupted — …\" after 3 minutes. The same fields can be sent as JSON (Content-Type: application/json) by agents that send nothing else (ChatGPT Actions): file fields as http(s) URLs, a list of photos as an array of URLs, items / options as JSON values.",
         "requestBody": {
           "required": true,
           "content": {
@@ -187,6 +187,12 @@
                       "format": "uuid"
                     },
                     "description": "Our channels (channels.id, kind own) the video is meant for: tags on the project, carried to its run (video_targets). Repeat the field, or comma-separate. Others are ignored."
+                  },
+                  "productId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Library product it is for (/api/products); an unknown id is ignored.",
+                    "example": "7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
                   }
                 },
                 "required": [
@@ -2026,6 +2032,12 @@
                       "format": "uuid"
                     },
                     "description": "Our channels (channels.id, kind own) the video is meant for: tags on the project, carried to its run (video_targets). Repeat the field, or comma-separate. Others are ignored."
+                  },
+                  "productId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Library product it is for (/api/products); an unknown id is ignored.",
+                    "example": "7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
                   }
                 },
                 "required": [
@@ -2744,6 +2756,13 @@
           "description": "Last change.",
           "example": "2026-10-20T09:15:00.000Z",
           "format": "date-time"
+        },
+        "productId": {
+          "type": "string",
+          "format": "uuid",
+          "nullable": true,
+          "description": "Library product it was made for; null when none.",
+          "example": null
         }
       }
     },
@@ -2936,6 +2955,16 @@
             "medium",
             "large"
           ]
+        },
+        "stateStart": {
+          "type": "string",
+          "description": "Our product’s state or side in the first frame, for a shot it changes in; empty or absent otherwise.",
+          "example": "Its lights are off."
+        },
+        "stateEnd": {
+          "type": "string",
+          "description": "The same in the last frame.",
+          "example": "Its lights are on: every window glows warm amber."
         }
       }
     },
@@ -3177,6 +3206,12 @@
             "format": "uuid"
           },
           "description": "Our channels (channels.id, kind own) the video is meant for: tags on the project, carried to its run (video_targets). Repeat the field, or comma-separate. Others are ignored."
+        },
+        "productId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "Library product it is for (/api/products); an unknown id is ignored.",
+          "example": "7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
         }
       },
       "required": [
@@ -4291,6 +4326,12 @@
             "format": "uuid"
           },
           "description": "Our channels (channels.id, kind own) the video is meant for: tags on the project, carried to its run (video_targets). Repeat the field, or comma-separate. Others are ignored."
+        },
+        "productId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "Library product it is for (/api/products); an unknown id is ignored.",
+          "example": "7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f"
         }
       },
       "required": [

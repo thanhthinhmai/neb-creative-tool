@@ -2,6 +2,8 @@ import {
   CAP_HEIGHT_PER_EM,
   captionChunks,
   displayText,
+  GLOW_TITLE_TIGHTEN,
+  glowTitleScale,
   overlayPlacement,
   type CaptionStyle,
   type Headline,
@@ -69,6 +71,9 @@ export type Overlay = { start: number; end: number; text: string } & Partial<Ove
  */
 const SOCIAL_FONT = process.env.SOCIAL_OVERLAY_FONT ?? 'Segoe UI Semibold';
 
+/** A glowing title's heavy face (OverlayStyle.glow). */
+const HEAVY_FONT = 'Segoe UI Black';
+
 /**
  * Back-to-back shots with the same text and style become one event. In the
  * reference the caption stays up across the cut; as one event per shot it
@@ -85,6 +90,7 @@ export function mergeOverlays(list: Overlay[]): Overlay[] {
     a.colour === b.colour &&
     a.outline === b.outline &&
     a.plate === b.plate &&
+    a.glow === b.glow &&
     Math.abs(a.end - b.start) < 0.02;
   const out: Overlay[] = [];
   for (const o of [...list].sort((a, b) => a.start - b.start)) {
@@ -299,6 +305,20 @@ export function buildAss(args: {
             `Dialogue: 2,${times},SocialPlate,,0,0,0,,{\\q0\\fad(120,120)\\an5\\pos(${cx},${Math.round(at.y * height)})\\fs${fs}\\1c${hexToAss(o.colour) ?? '&H000000&'}\\3c${plate}\\bord${Math.max(4, Math.round(fs * 0.28))}}` +
             escapeText(displayText(o.text))
           );
+        }
+        const glow = hexToAss(o.glow);
+        if (glow) {
+          // Two copies: the glow (a wide blurred outline, no letters) under the outlined letters.
+          const title = displayText(o.text);
+          const tfs = Math.round(fs * glowTitleScale(title, fs / width));
+          const place = `\\q0\\fad(120,120)\\an5\\pos(${cx},${Math.round(at.y * height)})\\fn${HEAVY_FONT}\\fs${tfs}\\fsp${(-tfs * GLOW_TITLE_TIGHTEN).toFixed(1)}\\shad0`;
+          const words = escapeText(title);
+          // Narrower margins than the look's own, which wrapped a title that glowTitleScale had fitted.
+          const side = Math.round(width * 0.03);
+          return [
+            `Dialogue: 2,${times},Social,,${side},${side},0,,{${place}\\1a&HFF&\\3c${glow}\\3a&H20&\\bord${Math.round(tfs * 0.3)}\\blur${Math.round(tfs * 0.16)}}${words}`,
+            `Dialogue: 3,${times},Social,,${side},${side},0,,{${place}\\1c${hexToAss(o.colour) ?? '&HFFFFFF&'}\\3c${hexToAss(o.outline) ?? '&H000000&'}\\3a&H00&\\bord${Math.max(2, Math.round(tfs * 0.09))}\\blur0.6}${words}`,
+          ].join('\n');
         }
         return (
           `Dialogue: 2,${times},Social,,0,0,0,,{\\q0\\fad(120,120)${emphasis(o)}\\an5\\pos(${cx},${Math.round(at.y * height)})\\fs${fs}${tint(o)}}` +

@@ -9,7 +9,7 @@ import { socialProjects } from '../db/schema';
 import { localPath, save } from '../storage';
 import { run as ffmpeg } from '../render/ffmpeg';
 import { analyzeReference, planClone } from './analyze';
-import { detectShots, type DetectedShot } from './video';
+import { detectShots, settledStills, type DetectedShot } from './video';
 import { downloadReference } from './download';
 import { measureOnScreenText } from './onScreenText';
 import type { ReferenceAnalysis, SocialPhoto } from './schema';
@@ -68,6 +68,7 @@ async function plan(id: string) {
     photos,
     productName: p.productName,
     brief: p.brief,
+    facts: p.productFacts,
     aspectRatio: p.aspectRatio,
   });
   // The photo descriptions come back with the plan: keep them on the photos.
@@ -98,7 +99,7 @@ export async function analyzeProject(id: string): Promise<void> {
     let [p] = await db.select().from(socialProjects).where(eq(socialProjects.id, id));
     if (!p) throw new Error('Social project not found');
     if (!p.referenceVideoUrl && p.sourceUrl) {
-      const { url, title } = await downloadReference(p.sourceUrl);
+      const { url, title } = await downloadReference(p.sourceUrl, p.brandId);
       [p] = await db
         .update(socialProjects)
         .set({
@@ -113,8 +114,9 @@ export async function analyzeProject(id: string): Promise<void> {
     }
     const file = localPath(p.referenceVideoUrl);
     if (!file) throw new Error('The reference video is not on disk.');
-    const { durationS, shots } = await detectShots(file, p.referenceVideoUrl);
-    const read = await analyzeReference(shots);
+    const { durationS, shots: found } = await detectShots(file, p.referenceVideoUrl);
+    const read = await analyzeReference(found, file);
+    const shots = await settledStills(file, p.referenceVideoUrl, found, read.shots);
     // The overlay text measured by OCR: its exact line and size, and its boxes (lib/social/onScreenText.ts).
     const analysis = { ...read, shots: await measureOnScreenText(read.shots, shots, file) };
     await db

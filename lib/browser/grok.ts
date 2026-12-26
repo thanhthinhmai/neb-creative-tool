@@ -2,9 +2,10 @@ import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import type { Page } from 'playwright-core';
-import { accountInfo, attach, backgroundTab, BrowserBusy, busyHere, exclusive, revealWindows, type BrowserAccount } from './chrome';
+import { accountInfo, attach, backgroundTab, BrowserBusy, busyHere, exclusive, type BrowserAccount } from './chrome';
 import { knownAccounts, rememberAccount, rememberBlocked } from './known';
-import { clearNeedsLogin, markNeedsLogin, noteFailure, noteStart, noteStrike, noteSuccess, orderOrWait, restNow } from '../accounts/health';
+import { askPerson, isNeedsYou, lastingCheck, needsYouMessage, showTab } from './needsYou';
+import { clearNeedsLogin, markNeedsLogin, noteFailure, noteStart, noteStrike, noteSuccess, NEEDS_YOU_REASON, orderOrWait, restNow } from '../accounts/health';
 import { applyPriority } from '../accounts/priority';
 import { logSwitch } from '../accounts/events';
 import { parseResetAt } from './resetTime';
@@ -238,16 +239,17 @@ export async function grokVideo(args: GrokVideoArgs, signal?: AbortSignal): Prom
         if (signedOut) {
           await rememberAccount(account, false, null).catch(() => {});
           markNeedsLogin(id, `${accountInfo(account).name} is not signed in.`);
-          // Signed out: its window comes back on the screen for the sign-in.
-          await revealWindows(account);
         }
+        const needsYou = isNeedsYou(message);
+        // The person has to answer something in its window (shown by the job): the others work meanwhile.
+        if (needsYou) noteFailure(id, { kind: 'quota', reason: NEEDS_YOU_REASON });
         if (atLimit) {
           await rememberBlocked(account, `${accountInfo(account).name}: ${message.slice(0, 200)}`).catch(() => {});
           if (!restNow(id)) noteStrike(id, 'video limit');
           const resetAt = parseResetAt(message);
           noteFailure(id, resetAt ? { kind: 'rate', reason: 'video limit', resetAt } : { kind: 'quota', reason: 'video limit' });
         }
-        if (signal?.aborted || !(signedOut || atLimit)) throw err;
+        if (signal?.aborted || !(signedOut || atLimit || needsYou)) throw err;
         last = err;
         if (order.some((a) => !tried.has(a))) {
           console.warn(`[grok] ${accountInfo(account).name}: ${message.slice(0, 120)} — trying the next account`);
@@ -267,6 +269,9 @@ function videoOn(account: BrowserAccount, args: GrokVideoArgs, signal: AbortSign
       const { browser, context } = await attach(account);
       // A tab of its own, closed afterwards; the user's own tab is left as it was.
       const page = await backgroundTab(browser, context);
+      // Left open when it shows a sign-in or a check the person has to answer.
+      let keep = false;
+      let sent = false;
       try {
         await page.goto(HOME, { waitUntil: 'domcontentloaded', timeout: 45_000 });
         const composer = page.locator(COMPOSER).first();
@@ -305,6 +310,7 @@ function videoOn(account: BrowserAccount, args: GrokVideoArgs, signal: AbortSign
           throw new Error((await pageNotice(page)) ? `${GROK_AT_LIMIT}: ${await pageNotice(page)}` : 'Grok: the Submit button stayed disabled.');
         }
         await submit.click();
+        sent = true;
         noteStart(`browser:${account}`);
         const sentAt = Date.now();
 
@@ -338,8 +344,23 @@ function videoOn(account: BrowserAccount, args: GrokVideoArgs, signal: AbortSign
           return { ...vid, durationS: length };
         }
         throw new Error(`Grok: no video after ${Math.round(TIMEOUT_MS / 1000)}s${postId ? ` (post ${postId})` : ''}.`);
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        const signedOut = err instanceof Error && err.message.startsWith(GROK_NOT_SIGNED_IN);
+        const what = await lastingCheck(page);
+        if (what) {
+          const asked = needsYouMessage(account, what);
+          keep = await askPerson(account, page, asked);
+          // Already sent: the error stays what it was, so no other account makes it a second time.
+          if (!sent) throw new Error(asked);
+        } else if (signedOut) {
+          keep = true;
+          // Its window comes on the screen, on this tab, for the sign-in.
+          await showTab(account, page).catch(() => {});
+        }
+        throw err;
       } finally {
-        await page.close().catch(() => {});
+        if (!keep) await page.close().catch(() => {});
         await browser.close().catch(() => {});
       }
     },

@@ -12,9 +12,10 @@ import { FindByViews } from './FindByViews';
 import { VoiceLinesEditor, type EditableLine } from '../voice/VoiceLinesEditor';
 import { ModelPicker, useModelOptions } from '../ModelPicker';
 import { useDocPrefill } from '@/components/flo/useDocPrefill';
+import { readLibraryProduct } from './readLibraryProduct';
 import { useRemakePrefill } from '@/components/videos/useRemakePrefill';
 import { ChannelsField, ProjectChannelsField } from '@/components/channels/ChannelPicker';
-import { Badge, Button, Empty, Input, Notice, PageHeader, PageShell, Slider, Spinner, Textarea, buttonClass, confirmDialog, cx } from '@/components/ui';
+import { Badge, Button, Empty, Input, Notice, PageHeader, PageShell, Slider, Spinner, Textarea, buttonClass, confirmDialog, cx, toast } from '@/components/ui';
 
 /**
  * The one video creator: a Social reel, a UGC ad or a VSL, made from a proven
@@ -119,6 +120,8 @@ export function CreateWizard() {
   const scriptParam = params.get('script');
   // "Clone this" on a competitor's video (/channels): its link filled in as the reference.
   const linkParam = params.get('link');
+  // With it, the library product it is made for (Best sellers, Trends): its page read into step 2.
+  const productParam = params.get('product');
   const models = useModelOptions();
 
   // ── Before the project exists (steps 1–2) ──
@@ -129,6 +132,7 @@ export function CreateWizard() {
   const [aspect, setAspect] = useState('9:16');
   const [link, setLink] = useState(linkParam ?? '');
   const [videoFile, setVideoFile] = useState<File | null>(null);
+  const [reading, setReading] = useState<'busy' | string | null>(productParam && !projectId ? 'busy' : null);
   // Files picked here, or image links pasted (the server downloads those: lib/api/fetchUrl.ts formFiles).
   const [photos, setPhotos] = useState<(File | string)[]>([]);
   const [photoLink, setPhotoLink] = useState('');
@@ -137,6 +141,9 @@ export function CreateWizard() {
   const [noPreview, setNoPreview] = useState<Set<string>>(new Set());
   const [productName, setProductName] = useState('');
   const [facts, setFacts] = useState('');
+  // The library product's facts as they were read (null = not from the library), and whether what is changed here goes back to it.
+  const [factsWere, setFactsWere] = useState<string | null>(null);
+  const [keepFacts, setKeepFacts] = useState(true);
   const [brief, setBrief] = useState('');
   // A saved AI Copywriter document (?doc=) becomes the brief.
   useDocPrefill((body) => setBrief(body));
@@ -176,6 +183,26 @@ export function CreateWizard() {
         if (t?.adKind && ['social', 'ugc', 'vsl'].includes(t.adKind)) pickKind(t.adKind as AdKindId);
       });
     // Once, on opening: the list, and the kind of a template the page was opened with.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!productParam || projectId) return;
+    let alive = true;
+    void readLibraryProduct(productParam).then((p) => {
+      if (!alive) return;
+      if ('error' in p) return setReading(p.error);
+      // What was typed or picked while its page was read stays.
+      setProductName((cur) => cur || p.name);
+      setFacts((cur) => cur || p.facts);
+      setFactsWere(p.facts);
+      setPhotos((cur) => (cur.length ? cur : p.photos));
+      setReading(null);
+    });
+    return () => {
+      alive = false;
+    };
+    // Once, on opening.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -230,6 +257,18 @@ export function CreateWizard() {
   // "Remake for another product" from the library (?remake=<video id>).
   useRemakePrefill({ pickKind, setAspect, setLink, setVideoFile, setVoiceId, setTextMode, setTalent, setStep });
 
+  /** Facts changed here, kept on the library product; the video itself never waits on it. */
+  async function carryFacts() {
+    if (!productParam || factsWere === null || !keepFacts || facts.trim() === factsWere.trim()) return;
+    const res = await fetch(`/api/products/${productParam}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ facts, factsWere }),
+    }).catch(() => null);
+    if (res?.ok) setFactsWere(facts);
+    else toast.error(`The product's facts were not saved: ${(await res?.json().catch(() => null))?.error ?? 'the app did not answer.'}`);
+  }
+
   async function analyse() {
     setBusy('analyse');
     setError(null);
@@ -241,6 +280,7 @@ export function CreateWizard() {
     form.append('brief', brief);
     form.append('productFacts', facts);
     form.append('talent', talent);
+    if (productParam) form.append('productId', productParam);
     form.append('aspectRatio', aspect);
     form.append('adKind', kind);
     form.append('voiceId', voiceId);
@@ -253,6 +293,7 @@ export function CreateWizard() {
       setError(j.error ?? 'Could not start.');
       return;
     }
+    void carryFacts();
     router.replace(`/create?project=${j.project.id}`);
     setStep(3);
   }
@@ -265,6 +306,7 @@ export function CreateWizard() {
     for (const p of photos) form.append('photos', p);
     form.append('productName', productName.trim());
     form.append('notes', brief);
+    if (productParam) form.append('productId', productParam);
     form.append('productFacts', facts);
     form.append('talent', talent);
     form.append('adKind', kind);
@@ -280,6 +322,7 @@ export function CreateWizard() {
       setError(j.error ?? 'Could not start.');
       return;
     }
+    void carryFacts();
     // The project now reports its own progress (adapting → created / failed).
     setBusy(null);
     router.replace(`/create?project=${j.projectId}`);
@@ -649,6 +692,14 @@ export function CreateWizard() {
             {/* ── 2. Product ── */}
             {step === 2 && (
               <div className="space-y-5">
+                {reading === 'busy' && (
+                  <Notice tone="info">Reading the product&apos;s page: its name, facts and photos fill in here in a few seconds.</Notice>
+                )}
+                {reading && reading !== 'busy' && (
+                  <Notice tone="warn" title="The product's page could not be read">
+                    {reading} Fill it in here instead.
+                  </Notice>
+                )}
                 <Block title="Product name">
                   <Input value={productName} onChange={(e) => setProductName(e.target.value)} placeholder="Custom Hockey Jersey" />
                 </Block>
@@ -730,6 +781,12 @@ export function CreateWizard() {
                     onChange={(e) => setFacts(e.target.value)}
                     placeholder={'100% polyester, smooth matte knit\nOversized; hem at the hip, never to the knee\nNo pockets'}
                   />
+                  {factsWere !== null && facts.trim() !== factsWere.trim() && (
+                    <label className="mt-1.5 flex items-center gap-1.5 text-caption text-ink-2">
+                      <input type="checkbox" className="accent-[var(--color-accent)]" checked={keepFacts} onChange={(e) => setKeepFacts(e.target.checked)} />
+                      Also for this product&apos;s next videos
+                    </label>
+                  )}
                 </Block>
                 <div className="grid gap-4 md:grid-cols-2">
                   <Block title="Angle / brief">

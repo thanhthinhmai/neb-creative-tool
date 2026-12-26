@@ -75,3 +75,10 @@ The finished clip's answer only carries `https://lh3.googleusercontent.com/asb/<
 - Keys `macaron_cookie_i2v_{N}s`, end frame `macaron_cookie_i2v_fl_{N}s`. Real clips made with N = 4 (end frame) and 8 (both); the page itself only sent N = 10 (its length picker did not take in the click-through path).
 - 3 credits per second on Pro (12 / 24 / 30 for 4 / 8 / 10 s). Ultra not seen.
 - The app's default Flow video model since 2026-11-17 (Veo 3.1 Fast, Quality and Omni 1.1 leave on Dec 5). Compared on three real shots against Veo 3.1 Lite (and Fast on one): Omni 1.2 followed "in the first second" timing and reached the end frame; Lite lagged 1–2 s; Fast cut to a close-up and back mid-clip on the jersey shot.
+
+## Editing a video (sniffed and tried 2026-12-24, not used by the app)
+- **No "video as a reference"**: any video in the prompt box means "edit this video" (at least 3 s long, output as long as the input); a second one is marked unsupported.
+- Upload: resumable `POST /upload/v1/flow/upload/video/<projectId>`, then the bytes to the same address with `?upload_id=`. The new media id is read with `as29s`.
+- `jIps6` (captcha `VIDEO_GENERATION`): `[[[[null,"<videoId>",0,<lastFrame>,null,[],[<s>,<nanos>]],[null,null,[[["<prompt>"]]]],"macaron_cookie_edit",1,[null,null,null,null,"<uuid>","<uuid>"],null,null,null,[[null,"<imageId>"]]]],<clientContext>,["<uuid>",1]]`; last frame counted at 30 fps. Answer: credits `d[1]`, media id `d[3][0][0]`, polled like any clip. 9 credits for a 3 s clip.
+- `MZZa6b` (pictures as ingredients): `[[[[null,null,[[["<prompt>"]]]],[[null,"<imageId>"]],"macaron_cookie_r2v_8s",1,null,[null,null,null,null,"<uuid>","<uuid>"]]],<clientContext>,["<uuid>",1]]`. Seen, not sent.
+- The first video upload of an account shows "Rights to use this video": the account holder answers it, never the tool.

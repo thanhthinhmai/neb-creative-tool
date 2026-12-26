@@ -1,6 +1,9 @@
 import { and, desc, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm';
 import { db } from '../db';
 import { channels, channelVideos, scheduleProposals, scheduleRuns, schedules, socialProjects, socialTemplates, trendTerms, trendVideos } from '../db/schema';
+import { watchPairs } from '../sales/watch';
+import { lookAtNew } from '../trends/look';
+import { pairsNow } from '../sales/withTrends';
 import { scanAllTerms } from '../trends/store';
 import { listChannels, scanChannelNow } from '../channels/store';
 import { estimateBatch, startBatch, startImport } from '../social/batch';
@@ -28,6 +31,8 @@ type Outcome = {
   state?: Record<string, unknown>;
   /** The notice it is worth: none for "nothing to do". */
   notice?: AccountEventKind | null;
+  /** Where the notice leads; Schedules when not given. */
+  page?: string;
 };
 
 /** A schedule running right now in this process: never twice at once. */
@@ -45,14 +50,39 @@ export async function scanTargets(brandId: string, c: ScanConfig) {
     : all.filter((x) => (c.scope === 'all' || x.kind === c.scope) && (!c.platforms.length || c.platforms.includes(x.platform)));
 }
 
+/** After a search: the video and product pairs ready on Trends that were not told of before. */
+async function newPairs(s: Schedule): Promise<{ line: string; state: Record<string, unknown> } | null> {
+  const pairs = await pairsNow(s.brandId).catch(() => []);
+  const told = (Array.isArray(s.state.pairs) ? s.state.pairs : []).map(String);
+  const fresh = pairs.filter((p) => !told.includes(p.id));
+  if (!fresh.length) return null;
+  return {
+    line: `${fresh.length} new video${fresh.length === 1 ? '' : 's'} ready to clone on Trends, for ${fresh.map((p) => p.title.slice(0, 60)).join('; ')}.`,
+    state: { ...s.state, pairs: [...fresh.map((p) => p.id), ...told].slice(0, 200) },
+  };
+}
+
 async function runScan(s: Schedule): Promise<Outcome> {
+  const out = await scanAll(s);
+  // Told only after a good search: a problem has its own notice.
+  const ready = out.searched ? await newPairs(s) : null;
+  if (!ready) return out;
+  const good = out.notice === 'schedule-done';
+  return { ...out, message: (good ? `${ready.line}\n${out.message}` : `${out.message}\n${ready.line}`).slice(0, 2000), state: ready.state, ...(good ? { notice: 'schedule-pick' as const, page: '/channels?tab=trends' } : {}) };
+}
+
+async function scanAll(s: Schedule): Promise<Outcome & { searched?: boolean }> {
   const c = s.config as unknown as ScanConfig;
   const picked = await scanTargets(s.brandId, c);
   // Keywords (Trends) searched too when ticked.
   const kw = c.terms ? await scanAllTerms(s.brandId) : null;
+  if (kw?.scanned) {
+    await lookAtNew(s.brandId);
+    await watchPairs(s.brandId);
+  }
   const kwLine = kw ? `Searched ${kw.scanned} keyword${kw.scanned === 1 ? '' : 's'}${kw.failed.length ? `, ${kw.failed.length} failed` : ''}.` : null;
   if (!picked.length) {
-    if (kw?.scanned) return { status: kw.failed.length < kw.scanned ? 'ok' : 'failed', message: [kwLine!, ...kw.failed.slice(0, 5)].join('\n').slice(0, 2000), notice: kw.failed.length ? 'schedule-problem' : 'schedule-done' };
+    if (kw?.scanned) return { status: kw.failed.length < kw.scanned ? 'ok' : 'failed', message: [kwLine!, ...kw.failed.slice(0, 5)].join('\n').slice(0, 2000), notice: kw.failed.length ? 'schedule-problem' : 'schedule-done', searched: true };
     return { status: 'skipped', message: 'No channel matches this schedule.', notice: 'schedule-problem' };
   }
   const failed: string[] = [];
@@ -63,7 +93,7 @@ async function runScan(s: Schedule): Promise<Outcome> {
   const ok = picked.length - failed.length;
   const head = `Scanned ${picked.length} channel${picked.length === 1 ? '' : 's'}: ${ok} read${failed.length ? `, ${failed.length} failed` : ''}.`;
   const lines = [head, ...failed.slice(0, 5), ...(kwLine ? [kwLine, ...kw!.failed.slice(0, 5)] : [])];
-  return { status: ok ? 'ok' : 'failed', message: lines.join('\n').slice(0, 2000), notice: ok && !kw?.failed.length ? 'schedule-done' : 'schedule-problem' };
+  return { status: ok ? 'ok' : 'failed', message: lines.join('\n').slice(0, 2000), notice: ok && !kw?.failed.length ? 'schedule-done' : 'schedule-problem', searched: Boolean(kw?.scanned) };
 }
 
 async function runBatch(s: Schedule): Promise<Outcome> {
@@ -262,9 +292,8 @@ async function runClone(s: Schedule): Promise<Outcome> {
 }
 
 /** Tell the notice channels how a run went (Settings › Notifications › Schedules). Never throws. */
-export async function noticeRun(runId: string, name: string, kind: AccountEventKind, message: string): Promise<void> {
-  const base = process.env.APP_URL?.replace(/\/$/, '');
-  const link = base ? `${base}/schedules` : '/schedules';
+export async function noticeRun(runId: string, name: string, kind: AccountEventKind, message: string, page = '/schedules'): Promise<void> {
+  const link = `${process.env.APP_URL?.replace(/\/$/, '') ?? ''}${page}`;
   await notifyEvent({ at: Date.now(), account: `schedule:${runId}`, kind, text: `Schedule “${name}”: ${message.split('\n')[0].slice(0, 400)} ${link}` });
 }
 
@@ -298,7 +327,7 @@ export async function runSchedule(id: string, trigger: 'clock' | 'now' | 'missed
     } finally {
       busy.delete(id);
     }
-    if (out.notice) await noticeRun(r.id, s.name, out.notice, out.message);
+    if (out.notice) await noticeRun(r.id, s.name, out.notice, out.message, out.page);
   })();
   return r.id;
 }

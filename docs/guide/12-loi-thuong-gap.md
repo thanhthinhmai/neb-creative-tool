@@ -23,7 +23,8 @@ Chưa có Claude. Đăng nhập **Claude · plan** hoặc thêm khoá **Claude A
 
 | Thông báo | Làm gì |
 |---|---|
-| "Flow: waiting for you to confirm a notice in the Flow window" | Account → thẻ Flow → **Open window**, tự đọc và trả lời thông báo (ví dụ "Rights to use this image"), rồi **Retry** |
+| "Flow: waiting for you to confirm a notice in the Flow window" | Cửa sổ Flow tự bật lên: tự đọc và trả lời thông báo (ví dụ "Rights to use this image"), rồi **Retry**. Không thấy cửa sổ: Account → thẻ Flow → **Open window** |
+| "… is waiting for you in its Chrome window" | Cửa sổ Chrome của tài khoản đó tự bật lên: làm bước xác minh trong đó, rồi **Retry**. Không thấy cửa sổ: Account → thẻ tài khoản → **Open window** |
 | "Flow: out of credits" / "not enough credits left" | Hết credit. Đợi gói làm mới, thêm tài khoản Flow khác, hoặc chọn model khác |
 | "Google Flow is not signed in" | Đăng nhập lại trên thẻ Flow |
 | "Every … account is resting; the first is back in …" | Mọi tài khoản đang nghỉ vì bị giới hạn. Đợi vài phút, app tự chạy tiếp |

@@ -78,6 +78,17 @@ export const TRANSITION_LIMITS = {
   samePicture: 8,
   /** A whip: the frames around the cut move this many times the shot's usual motion. */
   whip: 2.5,
+  /**
+   * …and nearly the whole picture moves in the two frames each side of it: real whips
+   * measured 59–85% of the pixels, a jersey carried quickly into a still wardrobe 35%
+   * (49ers unboxing, 2026-12-23: read as a 0.63 s whip on a 0.73 s shot, it doubled the jersey in every take).
+   */
+  whipShare: 0.48,
+  /** A pixel moved when its summed RGB difference to the frame before is above this. */
+  whipPixel: 12,
+  /** The smear copied onto our clip lasts at most this long, and at most this share of its shot. */
+  whipMaxS: 0.3,
+  whipMaxShare: 0.25,
 } as const;
 
 const median = (a: number[]) => {
@@ -198,10 +209,10 @@ export const MIX_LIMITS = {
 } as const;
 
 /** The share of pixels that change between two frames. */
-export function changedShare(A: Buffer, B: Buffer): number {
+export function changedShare(A: Buffer, B: Buffer, pixel: number = MIX_LIMITS.changedPixel): number {
   let n = 0;
   for (let p = 0; p < A.length; p += 3) {
-    if (Math.abs(A[p] - B[p]) + Math.abs(A[p + 1] - B[p + 1]) + Math.abs(A[p + 2] - B[p + 2]) > MIX_LIMITS.changedPixel) n++;
+    if (Math.abs(A[p] - B[p]) + Math.abs(A[p + 1] - B[p + 1]) + Math.abs(A[p + 2] - B[p + 2]) > pixel) n++;
   }
   return n / (A.length / 3);
 }
@@ -321,7 +332,9 @@ export function describeCuts(tr: FrameTrack, cuts: number[]): CutTransition[] {
     let post = 0;
     while (f + 1 + post < next - 1 && post < 30 && tr.d[f + 1 + post] > e) post++;
     const busy = mean([...range(tr, f - pre, f - 1), ...range(tr, f + 1, f + post)].map((i) => tr.d[i]));
-    const whip = pre >= 2 && post >= 2 && busy >= L.whip * baseline;
+    const wide = mean([f - 2, f - 1, f + 1, f + 2].filter((i) => i > 0 && i < tr.n).map((i) => changedShare(tr.px(i - 1), tr.px(i), L.whipPixel)));
+    const whip = pre >= 2 && post >= 2 && busy >= L.whip * baseline && wide >= L.whipShare;
+    const smear = (frames: number, shotFrames: number) => clamp(Math.min(frames / FPS, L.whipMaxS, (L.whipMaxShare * shotFrames) / FPS), 0.05, 1);
 
     const before = mean(range(tr, Math.max(prev + 1, f - 12), Math.max(prev + 1, f - 6)).map((i) => tr.luma[i]));
     const after = mean(range(tr, Math.min(next - 1, f + 15), Math.min(next - 1, f + 21)).map((i) => tr.luma[i]));
@@ -341,8 +354,8 @@ export function describeCuts(tr: FrameTrack, cuts: number[]): CutTransition[] {
       if (f - kb >= 2) res.outOf.flashOutS = clamp((f - kb) / FPS, 0.05, 1);
     }
     if (whip) {
-      res.into.whipInS = clamp((post + 1) / FPS, 0.05, 1);
-      res.outOf.whipOutS = clamp(pre / FPS, 0.05, 1);
+      res.into.whipInS = smear(post + 1, next - f);
+      res.outOf.whipOutS = smear(pre, f - prev);
     }
     const dark = Math.min(...range(tr, f - 3, f + 1).map((i) => tr.luma[i]));
     res.kind = flash && whip ? 'flash+whip' : flash ? 'flash' : whip ? 'whip' : dark < 16 && before > 30 ? 'fade' : 'cut';

@@ -1,6 +1,6 @@
 import { and, desc, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm';
 import { db } from '../db';
-import { channels, channelVideos, scheduleProposals, schedules, socialProjects, trendHides, trendTerms, trendVideos } from '../db/schema';
+import { channels, channelVideos, scheduleProposals, schedules, socialProjects, trendHides, trendLooks, trendTerms, trendVideos } from '../db/schema';
 import { cleanVideoUrl } from '../channels/platform';
 import { searchOn, type FoundVideo } from './sources';
 import { cleanPlatforms, cleanTerm, dueTerms, MAX_TERMS, platformsOf, scoreTerm, TREND_PLATFORM_LABEL } from './terms';
@@ -335,6 +335,17 @@ export interface TrendItem {
   soundTitle: string | null;
   /** Its sound is used by several of the videos found lately (Sounds). */
   soundRising: boolean;
+  /** What Claude saw on its cover (lib/trends/look.ts); null: not looked at yet. */
+  look: {
+    copy: boolean;
+    product: string;
+    name: string;
+    format: string;
+    /** Moments of all of it seen (lib/sales/watch.ts): 'bad' would make our product look bad. null: not yet. */
+    watched: 'ok' | 'bad' | null;
+    /** Why it is bad. */
+    why: string;
+  } | null;
   /** A video of ours already clones it. */
   cloned: { projectId: string; name: string } | null;
   /** Clone schedules it is offered to, still waiting for a pick. */
@@ -395,6 +406,7 @@ export async function listTrends(
         publishedAt: (v.publishedAt ?? v.firstSeenAt).toISOString(),
         soundTitle: null,
         soundRising: false,
+        look: null,
         cloned: null,
         offered: [],
       });
@@ -439,6 +451,7 @@ export async function listTrends(
         publishedAt: v.publishedAt?.toISOString() ?? null,
         soundTitle: v.soundTitle,
         soundRising: Boolean(v.soundId && rising.has(v.soundId)),
+        look: null,
         cloned: null,
         offered: [],
       });
@@ -458,6 +471,13 @@ export async function listTrends(
     .slice(0, opts.limit ?? 100);
   const urls = kept.map((k) => k.url);
   if (urls.length) {
+    const looks = new Map((await db.select().from(trendLooks).where(and(eq(trendLooks.brandId, brandId), inArray(trendLooks.url, urls)))).map((l) => [l.url, l]));
+    for (const it of kept) {
+      const l = looks.get(it.url);
+      if (!l) continue;
+      it.look = { copy: l.verdict === 'copy', product: l.product, name: l.name, format: l.format, watched: l.watched === 'ok' || l.watched === 'bad' ? l.watched : null, why: l.why };
+      it.thumbnailUrl = l.cover ?? it.thumbnailUrl;
+    }
     const made = await db
       .select({
         u: socialProjects.sourceUrl,

@@ -18,6 +18,7 @@ import { WebhooksSection } from './Webhooks';
 import { LicensesSection } from './Licenses';
 import { MetaAppSection } from './MetaApp';
 import { ScrapeCreatorsSection } from './ScrapeCreators';
+import { SalesSection } from './Sales';
 import { SETTINGS_TABS, type SettingsTab } from './tabs';
 
 /**
@@ -68,6 +69,7 @@ export function SettingsPage({ initialTab, licenses = false }: { initialTab: Set
       {tab === 'webhooks' && <WebhooksSection />}
       {tab === 'meta' && <MetaAppSection />}
       {tab === 'scrapecreators' && <ScrapeCreatorsSection />}
+      {tab === 'sales' && <SalesSection />}
       {tab === 'backup' && <BackupSection />}
       {tab === 'licenses' && licenses && <LicensesSection />}
     </PageShell>

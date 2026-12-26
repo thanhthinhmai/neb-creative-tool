@@ -324,6 +324,16 @@ export function noteSuccess(id: string, model?: string | null): void {
   if (h.rest || (model && h.models?.[model])) logEvent({ account: id, kind: 'success', text: `A job got through${model ? ` (${model})` : ''}: back in line` });
 }
 
+/** Why an account rests while a check in its window waits for the person. */
+export const NEEDS_YOU_REASON = 'a check in its window waits for you';
+
+/** The person answered it: that rest ends (a limit's rest stays). */
+export function endNeedsYouRest(id: string): void {
+  if (health(id).rest?.reason !== NEEDS_YOU_REASON) return;
+  update(id, (h) => ({ ...h, rest: null }));
+  logEvent({ account: id, kind: 'success', text: 'You answered the check in its window: back in line' });
+}
+
 export function markNeedsLogin(id: string, reason: string): void {
   const had = Boolean(health(id).needsLogin);
   update(id, (h) => ({ ...h, needsLogin: { reason: reason.slice(0, 200), at: Date.now() } }));

@@ -1171,7 +1171,7 @@
     "EditorClipPostDto": {
       "type": "object",
       "nullable": true,
-      "description": "A clip edit cut from the vendor's raw clip. Values are clamped: fromS/toS to 0..raw length, pushIn 0..0.5, fadeOutS 0..3; zero values are dropped; the kept stretch must be at least 0.2s. Null = the whole clip.",
+      "description": "A clip edit cut from the vendor's raw clip. Values are clamped: fromS/toS to 0..raw length, pushIn 0..0.55, fadeOutS 0..3; zero values are dropped; the kept stretch must be at least 0.2s. Null = the whole clip.",
       "properties": {
         "fromS": {
           "type": "number",
@@ -1202,6 +1202,18 @@
           "type": "boolean",
           "description": "Not set from the form: the motion prompt asks for the whole action inside fromS-toS. Kept as it was.",
           "example": false
+        },
+        "pushPath": {
+          "type": "array",
+          "items": { "type": "array", "items": { "type": "number" }, "minItems": 5, "maxItems": 5 },
+          "description": "Not set from the form: the reference's measured path of the push, points of [share of the shot, zoom, shift x, shift y, roll in radians]. Kept while pushIn stays the same; another pushIn is an even push.",
+          "example": [[0, 1, 0, 0, 0], [0.5, 1.2, 0.01, 0.02, 0], [1, 1.29, 0.02, 0.03, 0]]
+        },
+        "cameraPlan": {
+          "type": "string",
+          "enum": ["edit-zoom", "whole-clip"],
+          "description": "Not set from the form: how the reference's measured camera move is made. edit-zoom: the clip is asked for a locked camera and pushIn adds the move; whole-clip: a fast push, the whole clip is played inside the shot.",
+          "example": "edit-zoom"
         },
         "handheld": {
           "type": "boolean",

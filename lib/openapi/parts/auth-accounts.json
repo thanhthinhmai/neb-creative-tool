@@ -591,8 +591,8 @@
     },
     "/api/accounts/{service}": {
       "post": {
-        "summary": "Connect, check, close, sign out, add or remove a browser account",
-        "description": "One action on one browser account. connect: opens its Chrome (launched if needed, through its proxy when it has one) on the sign-in page — Google sign-in for Flow, chatgpt.com/auth/login for ChatGPT — and brings it to the front. check: re-reads its status only. close: closes its Chrome (the login stays in the profile) and waits 0.8 s for the port to be freed. disconnect: clears every cookie of its Chrome profile, records it as signed out in accounts.json and flags it \"needs sign-in\" (\"Signed out on the Accounts page.\"). add: takes the first slot back when it was removed, else the next free slot (2–5) of the path's service; records it in accounts.json as not signed in, and opens it on the sign-in page; the status returned is the new account's. remove: takes the account off the list and deletes its health record and proxy assignment; its Chrome profile stays on disk. An added account is deleted from accounts.json; the first one is kept there marked removed, so the list leaves it out until the next add. Refused while its Chrome is open (close it first). Except for remove, the answer is the account's status after the action (same check as GET /api/accounts). Owner only.",
+        "summary": "Connect, show, check, close, sign out, add or remove a browser account",
+        "description": "One action on one browser account. connect: opens its Chrome (launched if needed, through its proxy when it has one) on the sign-in page — Google sign-in for Flow, chatgpt.com/auth/login for ChatGPT — and brings it to the front; an account already signed in is shown as it is, without loading the sign-in page. show: brings its Chrome window (normally kept off the screen) on the screen as it is, on the tab that waits for an answer when there is one; jobs leave it there for 10 minutes. check: re-reads its status only. close: closes its Chrome (the login stays in the profile) and waits 0.8 s for the port to be freed. disconnect: clears every cookie of its Chrome profile, records it as signed out in accounts.json and flags it \"needs sign-in\" (\"Signed out on the Accounts page.\"). add: takes the first slot back when it was removed, else the next free slot (2–5) of the path's service; records it in accounts.json as not signed in, and opens it on the sign-in page; the status returned is the new account's. remove: takes the account off the list and deletes its health record and proxy assignment; its Chrome profile stays on disk. An added account is deleted from accounts.json; the first one is kept there marked removed, so the list leaves it out until the next add. Refused while its Chrome is open (close it first). Except for remove, the answer is the account's status after the action (same check as GET /api/accounts). Owner only.",
         "operationId": "Accounts_action",
         "tags": [
           "Accounts"
@@ -2706,10 +2706,11 @@
       "properties": {
         "action": {
           "type": "string",
-          "description": "connect: open its Chrome on the service's sign-in page and bring it to the front; check: re-read whether it is signed in; close: close its Chrome (the login stays in the profile); disconnect: clear its cookies (signs it out) and flag it as needing sign-in; add: add the next free account of this service and open it to sign in; remove: take the account off the list (its profile stays on disk; refused while its Chrome is open)",
+          "description": "connect: open its Chrome on the service's sign-in page and bring it to the front; show: bring its window on the screen as it is, to answer a check or a notice; check: re-read whether it is signed in; close: close its Chrome (the login stays in the profile); disconnect: clear its cookies (signs it out) and flag it as needing sign-in; add: add the next free account of this service and open it to sign in; remove: take the account off the list (its profile stays on disk; refused while its Chrome is open)",
           "example": "check",
           "enum": [
             "connect",
+            "show",
             "check",
             "close",
             "disconnect",
@@ -4626,7 +4627,7 @@
         },
         "schedule-pick": {
           "type": "boolean",
-          "description": "Send \"schedule-pick\" notices: a clone schedule (/schedules) found competitors' outliers that wait for a person to pick a product and clone, or dismiss (default on)",
+          "description": "Send \"schedule-pick\" notices: a clone schedule (/schedules) found competitors' outliers that wait for a person to pick a product and clone, or dismiss; or a scan schedule's keyword search found videos ready to clone for best sellers on Trends (default on)",
           "example": true
         },
         "schedule-problem": {

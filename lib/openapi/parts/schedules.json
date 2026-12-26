@@ -832,6 +832,13 @@
           "type": "boolean",
           "description": "scan: also search the Trends keywords (ScrapeCreators credits). While an enabled scan schedule has it on, the built-in daily keyword search is off."
         },
+        "ready": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 12,
+          "default": 5,
+          "description": "scan with terms: videos kept ready to clone on Trends, each watched once by Claude before it is offered. 0 = off: none watched, none offered. With several enabled schedules the largest counts."
+        },
         "templateId": {
           "type": "string",
           "format": "uuid"

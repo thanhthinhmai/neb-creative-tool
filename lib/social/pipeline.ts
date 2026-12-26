@@ -19,14 +19,3 @@ export type SocialPipeline = 'prompt' | 'copy';
 export function socialPipeline(): SocialPipeline {
   return getSetting('SOCIAL_PIPELINE') === 'copy' ? 'copy' : 'prompt';
 }
-
-/**
- * The clip length to ask for. Grok takes any whole number of seconds from 1
- * to 15, so a 1.87s shot asks for 2 and plays at nearly its own speed; the
- * fixed lengths of the other models (4s at the least) made every short shot
- * play two or three times too fast.
- */
-export function freeLengthFor(seconds: number): number | null {
-  if (getSetting('VIDEO_PROVIDER') !== 'grok') return null;
-  return Math.min(15, Math.max(1, Math.ceil(seconds - 0.02)));
-}

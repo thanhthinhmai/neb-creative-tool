@@ -1,8 +1,8 @@
 import type { ClipPost } from './templateTypes';
 
 /**
- * How fast a stretch of the vendor's clip may play in its shot when the app or the
- * QC agent re-cuts it (the free fix, edit_clip): near real time only, never with
+ * How fast a stretch of the vendor's clip may play in its shot when the app re-cuts
+ * it (the free fix, off in the Standard; the QC agent never cuts): near real time only, never with
  * made-up frames. A 0.4 s stretch slowed into a 1.37 s shot (49ers shot 7,
  * 2026-12-18) and the re-timed Longhorns shots read as a jump or slow motion
  * inside the shot; the user banned those fixes. Outside this, the shot is made again.
@@ -175,6 +175,21 @@ export interface FrameQc {
   error?: string;
   /** This check is the auto-fix's second look at the frames (Settings › secondLook). */
   secondLook?: SecondLook;
+  /** The auto-fix stopped sending the end frame to the video model because it did not match the start: sent again once one does (endFrameAgain). */
+  endDropped?: boolean;
+}
+
+/** An end frame the clip could land on: nothing severe found on it or on the pair. */
+export const endFrameGood = (qc: FrameQc | null | undefined): boolean => Boolean(qc && !qc.error && !qc.issues.some((i) => i.severity === 'severe' && (i.frame === 'end' || i.kind === 'pair_mismatch')));
+
+/**
+ * After a new frame check: an end frame that was dropped for not matching goes back to the video model
+ * when the new one does match, else the mark is carried on. Left out for good, the book nook's lights only
+ * came on in part (2026-12-25). `before`: the shot's check until now.
+ */
+export function endFrameAgain(before: FrameQc | null | undefined, now: FrameQc | null, endFrameUrl: string | null): { frameQc: FrameQc | null; endFrameToVideo?: true } {
+  if (!before?.endDropped || !now) return { frameQc: now };
+  return endFrameUrl && endFrameGood(now) ? { frameQc: now, endFrameToVideo: true } : { frameQc: { ...now, endDropped: true } };
 }
 
 export interface QcMark {
@@ -422,7 +437,7 @@ export interface BestTake {
 
 export interface ExportQcIssue {
   /** flash: one stray frame at a cut (lib/social/clipMeasure.ts flashFramesOf). */
-  kind: 'length' | 'cut' | 'jump' | 'flash' | 'black' | 'frozen' | 'sound';
+  kind: 'length' | 'cut' | 'jump' | 'flash' | 'black' | 'frozen' | 'sound' | 'caption';
   severity: 'severe' | 'minor';
   /** The shot it falls in, 1-based, when it is in one. */
   shot: number | null;
@@ -484,7 +499,7 @@ export interface AutoFixAttempt {
   signal: string;
   /** Which try of this frame/clip this is (1 = the first generation). */
   attempt: number;
-  /** What was done differently: 'same', 'suggestion', 'drop_end_frame', 'redraw_frame', 'zoom_out', 'switch_provider'. */
+  /** What was done differently: 'same', 'suggestion', 'drop_end_frame', 'send_end_frame', 'redraw_frame', 'zoom_out', 'switch_provider'. */
   approach: string;
   /** The fault, in words. */
   reason: string;

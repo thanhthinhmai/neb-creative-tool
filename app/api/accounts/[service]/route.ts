@@ -3,11 +3,12 @@ import { parseAccount, type BrowserAccount } from '@/lib/browser/chrome';
 import { addAccount, removeAccount } from '@/lib/browser/known';
 import { forget } from '@/lib/accounts/health';
 import { assignProxy } from '@/lib/proxy/proxy';
-import { accountStatus, closeChrome, connectAccount, disconnectAccount } from '@/lib/browser/status';
+import { accountStatus, closeChrome, connectAccount, disconnectAccount, showAccount } from '@/lib/browser/status';
 
 /**
  * Actions on one account (body: { action }):
  *   connect     open its Chrome on the sign-in page, in front, to sign in by hand
+ *   show        bring its Chrome window on the screen as it is (a check or notice to answer there)
  *   check       re-read whether it is signed in
  *   close       close its Chrome (the login is kept)
  *   disconnect  sign out: clear its cookies
@@ -32,6 +33,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ service: strin
       assignProxy(`browser:${s}`, null);
       return NextResponse.json({ removed: s });
     } else if (body?.action === 'connect') await connectAccount(s);
+    else if (body?.action === 'show') await showAccount(s);
     else if (body?.action === 'close') await closeChrome(s);
     else if (body?.action === 'disconnect') await disconnectAccount(s);
     else if (body?.action !== 'check') return NextResponse.json({ error: 'unknown action' }, { status: 400 });

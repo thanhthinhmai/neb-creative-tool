@@ -918,7 +918,7 @@
         ],
         "summary": "Switch the run's video model",
         "operationId": "Runs_setVideoModel",
-        "description": "Stores another video model on the run. Clips made from now on (the videos after the frame review, a Regenerate, an auto-fix) use it; clips already made are kept. The model must be one /api/video-models offers and be ready, and a real video model needs the run to draw real frames. Not allowed on a failed or cancelled run (retry it first). A member (or a member API token) reaches only the videos they made or that are tagged to a channel they manage; any other answers 404 as if it were not there. The owner and the owner's tokens reach every video.",
+        "description": "Stores another video model on the run. Clips made from now on (the videos after the frame review, a Regenerate, an auto-fix) use it; clips already made are kept. Shots without a clip yet get their clip length and motion prompt worked out again for the new model. The model must be one /api/video-models offers and be ready, and a real video model needs the run to draw real frames. Not allowed on a failed or cancelled run (retry it first). A member (or a member API token) reaches only the videos they made or that are tagged to a channel they manage; any other answers 404 as if it were not there. The owner and the owner's tokens reach every video.",
         "parameters": [
           {
             "name": "id",
@@ -1513,7 +1513,7 @@
         ],
         "summary": "Edit the QC notes of a Social run",
         "operationId": "Runs_updateQcNotes",
-        "description": "Free; nothing is redrawn or checked again. productFacts is written on the clone (social_projects). templateNotes and shot notes are written on the template (social_templates), so every later clone of the template gets them. Fields that are not strings are ignored. The whole body is checked before anything is written, so a rejected request saves nothing. A body with none of productFacts, templateNotes or shot.notes as a string is 400 \"Nothing to change.\". A member (or a member API token) reaches only the videos they made or that are tagged to a channel they manage; any other answers 404 as if it were not there. The owner and the owner's tokens reach every video.",
+        "description": "Free; nothing is redrawn or checked again. productFacts is written on the clone (social_projects); with keepForProduct true, the lines changed are also changed on its library product (400 and nothing saved when its facts would pass 4000 characters). templateNotes and shot notes are written on the template (social_templates), so every later clone of the template gets them. Fields that are not strings are ignored. The whole body is checked before anything is written, so a rejected request saves nothing. A body with none of productFacts, templateNotes or shot.notes as a string is 400 \"Nothing to change.\". A member (or a member API token) reaches only the videos they made or that are tagged to a channel they manage; any other answers 404 as if it were not there. The owner and the owner's tokens reach every video.",
         "parameters": [
           {
             "name": "id",
@@ -4270,6 +4270,69 @@
             "kind",
             "href"
           ]
+        },
+        "compare": {
+          "type": "object",
+          "nullable": true,
+          "description": "The finished video and the reference video it was made from, to play side by side. Null while the run is not ready, or when it was not made from a reference.",
+          "properties": {
+            "referenceUrl": {
+              "type": "string",
+              "description": "The reference video",
+              "example": "/generated/3f1c9a2e7b4d.mp4"
+            },
+            "videoUrl": {
+              "type": "string",
+              "nullable": true,
+              "description": "The current export; null until the video is exported",
+              "example": "/generated/7f4eded7028e.mp4"
+            },
+            "speed": {
+              "type": "number",
+              "description": "How much faster than its timeline the file was exported",
+              "example": 1
+            },
+            "shots": {
+              "type": "array",
+              "description": "Every shot on our timeline, with its stretch of the reference",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "startS": {
+                    "type": "number",
+                    "example": 0
+                  },
+                  "endS": {
+                    "type": "number",
+                    "example": 1.9
+                  },
+                  "refStartS": {
+                    "type": "number",
+                    "nullable": true,
+                    "description": "Null for a scene the reference does not have",
+                    "example": 0
+                  },
+                  "refEndS": {
+                    "type": "number",
+                    "nullable": true,
+                    "example": 1.9
+                  }
+                },
+                "required": [
+                  "startS",
+                  "endS",
+                  "refStartS",
+                  "refEndS"
+                ]
+              }
+            }
+          },
+          "required": [
+            "referenceUrl",
+            "videoUrl",
+            "speed",
+            "shots"
+          ]
         }
       },
       "required": [
@@ -4277,7 +4340,8 @@
         "segments",
         "prices",
         "costs",
-        "home"
+        "home",
+        "compare"
       ]
     },
     "RunRetryResponseDto": {
@@ -4665,6 +4729,19 @@
             "",
             "Hand must not cover the label"
           ]
+        },
+        "productId": {
+          "type": "string",
+          "format": "uuid",
+          "nullable": true,
+          "description": "Library product it was made for; null when none",
+          "example": null
+        },
+        "libraryProduct": {
+          "type": "string",
+          "nullable": true,
+          "description": "That product’s name; null when none",
+          "example": "Lemon gummies"
         }
       },
       "required": [
@@ -4680,6 +4757,11 @@
           "description": "Product facts for this clone. Trimmed, cut to 4000 characters; empty clears it.",
           "example": "Sold in 60-count bottles. Lemon flavour.",
           "maxLength": 4000
+        },
+        "keepForProduct": {
+          "type": "boolean",
+          "description": "With productFacts: the lines changed are also changed on the library product the clone was made for (libraryProduct). Ignored when it has none.",
+          "example": true
         },
         "templateNotes": {
           "type": "string",

@@ -8,6 +8,7 @@ import { emitBatchDone } from '../webhooks/events';
 import { tagVideo } from '../channels/targets';
 import { visibleProjectIds } from '../channels/access';
 import { seesAll, type Viewer } from '../channels/rules';
+import { libraryMatch, withOwn } from '../products/store';
 
 /**
  * One template, many products (/create/batch). Each product becomes its own
@@ -18,7 +19,8 @@ import { seesAll, type Viewer } from '../channels/rules';
  * run's frames. No run is approved on the user's behalf.
  *
  * A product given as a link has its title and photos read from the page
- * (lib/static/sources.ts fetchProduct — Etsy, Shopify, plain pages).
+ * (lib/static/sources.ts fetchProduct — Etsy, Shopify, plain pages). A product of
+ * the library brings the photos added to it as well.
  */
 
 export const MAX_BATCH = 20;
@@ -143,13 +145,14 @@ export async function processBatch(batchId: string): Promise<void> {
         let photos = item.photos;
         let productName = item.productName;
         let facts = item.facts ?? null;
+        const { id: productId, photos: own } = await libraryMatch(batch.brandId, [item.link, ...photos.map((p) => p.url)]);
         if (!photos.length && item.link) {
-          const { fetchProduct } = await import('../static/sources');
-          const p = await fetchProduct(item.link);
-          photos = p.photos.slice(0, 10).map((url) => ({ url }));
+          const p = await readPage(item.link, Boolean(own.length && productName));
+          photos = p.photos.map((url) => ({ url }));
           productName = productName || p.title;
           facts = [facts, p.facts].filter(Boolean).join('\n').slice(0, 4000) || null;
         }
+        if (own.length) photos = withOwn(photos.map((p) => p.url), own).map((url) => ({ url }));
         await setItem(batchId, i, { status: 'preparing', photos, productName, facts });
         const o = batch.options;
         const started = await startFromTemplate({
@@ -167,6 +170,7 @@ export async function processBatch(batchId: string): Promise<void> {
           textMode: (['onscreen', 'captions', 'none'] as const).find((k) => k === o.textMode),
           talent: o.talent ?? null,
           productFacts: facts,
+          productId,
         });
         projectId = started.projectId;
         await db.update(socialProjects).set({ batchId, createdBy: batch.createdBy }).where(eq(socialProjects.id, projectId));
@@ -303,6 +307,38 @@ const FRAMES_TIMEOUT_MS = 90 * 60_000;
 /** Run states before the frame review: the next row waits while its run is in one of these. */
 const BEFORE_REVIEW = new Set(['draft', 'queued', 'running', 'approved_plan']);
 
+/** A product's page. `enough`: its name and photos are known without it, so a page that cannot be read stops nothing. */
+async function readPage(link: string, enough: boolean): Promise<{ title: string; facts: string; photos: string[] }> {
+  const { fetchProduct } = await import('../static/sources');
+  try {
+    const p = await fetchProduct(link);
+    return { title: p.title, facts: p.facts, photos: p.photos.slice(0, 10) };
+  } catch (err) {
+    if (!enough) throw err;
+    return { title: '', facts: '', photos: [] };
+  }
+}
+
+/** A row's product: its page gives a title, photos and facts when no photo links are given; `own` = its photos in the library. */
+export async function importProduct(item: Pick<BatchItem, 'productName' | 'link' | 'facts' | 'photoLinks'>, own: string[] = []): Promise<{ productName: string; facts: string | null; photos: { url: string }[] }> {
+  let productName = item.productName;
+  let facts = item.facts ?? null;
+  const links = item.photoLinks ?? [];
+  let photos: { url: string }[] = [];
+  if (item.link && (!links.length || !productName)) {
+    const p = await readPage(item.link, Boolean(own.length && productName));
+    // Stored here already: savePhotos downloads public links only, and would refuse them.
+    if (!links.length) photos = p.photos.map((url) => ({ url }));
+    productName = productName || p.title;
+    facts = [facts, p.facts].filter(Boolean).join('\n').slice(0, 4000) || null;
+  }
+  if (!productName) throw new Error('No product name, and the product page did not give one.');
+  if (links.length) photos = await savePhotos(links);
+  if (own.length) photos = withOwn(photos.map((p) => p.url), own).map((url) => ({ url }));
+  if (!photos.length) throw new Error('No product photo could be downloaded.');
+  return { productName, facts, photos };
+}
+
 async function importItem(batch: typeof videoBatches.$inferSelect, i: number, item: BatchItem): Promise<void> {
   const batchId = batch.id;
   const o = batch.options;
@@ -312,20 +348,8 @@ async function importItem(batch: typeof videoBatches.$inferSelect, i: number, it
       await setItem(batchId, i, { status: 'preparing', error: null });
       const { validateVideoLink } = await import('./download');
       const sourceUrl = validateVideoLink(item.videoLink ?? '');
-      // The product: its page gives a title, photos and facts when no photo links are given.
-      let productName = item.productName;
-      let facts = item.facts ?? null;
-      let photoLinks = item.photoLinks ?? [];
-      if (item.link && (!photoLinks.length || !productName)) {
-        const { fetchProduct } = await import('../static/sources');
-        const p = await fetchProduct(item.link);
-        if (!photoLinks.length) photoLinks = p.photos.slice(0, 10);
-        productName = productName || p.title;
-        facts = [facts, p.facts].filter(Boolean).join('\n').slice(0, 4000) || null;
-      }
-      if (!productName) throw new Error('No product name, and the product page did not give one.');
-      const photos = await savePhotos(photoLinks);
-      if (!photos.length) throw new Error('No product photo could be downloaded.');
+      const match = await libraryMatch(batch.brandId, [item.link, ...(item.photoLinks ?? [])]);
+      const { productName, facts, photos } = await importProduct(item, match.photos);
       const adKind = item.adKind ?? ((['social', 'ugc', 'vsl'] as const).find((k) => k === o.adKind) ?? 'social');
       const [project] = await db
         .insert(socialProjects)
@@ -338,6 +362,7 @@ async function importItem(batch: typeof videoBatches.$inferSelect, i: number, it
           styleId: 'hyper-realism',
           adKind,
           productFacts: facts,
+          productId: match.id,
           talent: o.talent ?? null,
           textMode: adKind === 'social' ? 'onscreen' : 'captions',
           referenceVideoUrl: '',

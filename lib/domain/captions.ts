@@ -263,6 +263,8 @@ export interface OverlayStyle {
   outline?: string;
   /** A box behind the text, '#RRGGBB' — the reference's caption plate (the TikTok white box). */
   plate?: string;
+  /** A soft glow of this colour behind the outlined letters, '#RRGGBB'; the letters are then heavy, as such titles are. */
+  glow?: string;
   /** When the text shows inside its shot, seconds from the shot's start (measured); the whole shot when absent. */
   inS?: number;
   outS?: number;
@@ -306,6 +308,22 @@ export function overlayPlacement(s: OverlayStyle): { y: number; height: number }
     y: ok(s.y, 0.02, 0.98) ? s.y : OVERLAY_POSITION_Y[s.position],
     height: ok(s.height, 0.005, 0.2) ? s.height : OVERLAY_SIZE_HEIGHT[s.size],
   };
+}
+
+/** A glowing title's letters sit this much closer, as a fraction of its font size: such titles are set tight. */
+export const GLOW_TITLE_TIGHTEN = 0.03;
+
+/**
+ * How much smaller to draw a glowing title so it stays on one line, as in the
+ * reference: our words are often a few letters longer than theirs. 1 when it
+ * fits, or when it would need to shrink so much that wrapping reads better.
+ * `fontToWidth`: the export's font size as a fraction of the frame's width.
+ */
+export function glowTitleScale(text: string, fontToWidth: number): number {
+  const chars = Math.max(...text.split('\n').map((l) => l.trim().length), 1);
+  // Measured on the heavy face: a letter takes about 0.385 of the font size.
+  const scale = 0.9 / (chars * fontToWidth * (0.385 - GLOW_TITLE_TIGHTEN));
+  return scale >= 1 || scale < 0.75 ? 1 : scale;
 }
 
 export interface Headline {

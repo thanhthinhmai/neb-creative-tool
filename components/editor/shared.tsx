@@ -1,7 +1,7 @@
 'use client';
 
 import type { CSSProperties } from 'react';
-import { CAP_HEIGHT_PER_EM, displayText, overlayPlacement, type CaptionStyle, type OverlayStyle } from '@/lib/domain/captions';
+import { CAP_HEIGHT_PER_EM, displayText, GLOW_TITLE_TIGHTEN, glowTitleScale, overlayPlacement, type CaptionStyle, type OverlayStyle } from '@/lib/domain/captions';
 import type { PriceSheet } from '@/lib/domain/pricing';
 import type { ClipQc, ClipVersion, FrameQc } from '@/lib/social/clipQcTypes';
 import type { ClipPost } from '@/lib/social/templateTypes';
@@ -244,6 +244,9 @@ export function Chip({ children, tone }: { children: React.ReactNode; tone?: str
  */
 export function SocialOverlay({ text, overlayStyle, captionStyle }: { text: string; overlayStyle: OverlayStyle; captionStyle?: CaptionStyle }) {
   const at = overlayPlacement(overlayStyle);
+  const fontSize = at.height / CAP_HEIGHT_PER_EM;
+  // The export's font size counts the whole line height, 1.33 em on this face. 9:16 is the tightest format we make.
+  const glowSize = (fontSize * glowTitleScale(displayText(text), fontSize * (16 / 9))) / 1.33;
   if (captionStyle) {
     return (
       <div className="pointer-events-none absolute inset-x-[6%] grid -translate-y-1/2 place-items-center text-center" style={{ top: `${at.y * 100}%` }}>
@@ -262,21 +265,22 @@ export function SocialOverlay({ text, overlayStyle, captionStyle }: { text: stri
   }
   return (
     <div
-      className="pointer-events-none absolute inset-x-[6%] grid -translate-y-1/2 place-items-center text-center"
+      className={`pointer-events-none absolute ${overlayStyle.glow ? 'inset-x-[3%]' : 'inset-x-[6%]'} grid -translate-y-1/2 place-items-center text-center`}
       style={{ top: `${at.y * 100}%` }}
     >
       <span
         style={{
-          fontFamily: '"Segoe UI", system-ui, sans-serif',
-          fontWeight: 600,
-          fontSize: `${(at.height / CAP_HEIGHT_PER_EM) * 100}cqh`,
-          lineHeight: 1.2,
+          fontFamily: overlayStyle.glow ? '"Segoe UI Black", "Segoe UI", system-ui, sans-serif' : '"Segoe UI", system-ui, sans-serif',
+          fontWeight: overlayStyle.glow ? 900 : 600,
+          fontSize: `${(overlayStyle.glow ? glowSize : fontSize) * 100}cqh`,
+          ...(overlayStyle.glow ? { letterSpacing: `${-GLOW_TITLE_TIGHTEN * 1.33}em` } : {}),
+          lineHeight: overlayStyle.glow ? 1.33 : 1.2,
           // The reference's measured look (lib/social/onScreenText.ts), as the export draws it.
           color: overlayStyle.colour ?? (overlayStyle.plate ? '#000' : '#fff'),
           ...(overlayStyle.plate
             ? { background: overlayStyle.plate, padding: '0.2em 0.35em', boxDecorationBreak: 'clone', WebkitBoxDecorationBreak: 'clone' }
             : overlayStyle.outline
-              ? { WebkitTextStroke: `0.12em ${overlayStyle.outline}`, paintOrder: 'stroke fill' }
+              ? { WebkitTextStroke: `0.12em ${overlayStyle.outline}`, paintOrder: 'stroke fill', ...(overlayStyle.glow ? { WebkitTextStroke: `0.18em ${overlayStyle.outline}`, filter: `drop-shadow(0 0 0.15em ${overlayStyle.glow}) drop-shadow(0 0 0.2em ${overlayStyle.glow})` } : {}) }
               : { textShadow: '0 0.15cqh 0.5cqh rgba(0,0,0,0.6)' }),
           whiteSpace: 'pre-line',
           ...captionAnimation('fade'),

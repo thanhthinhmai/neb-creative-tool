@@ -69,6 +69,10 @@ const APPROACH: Record<string, string> = {
   same: 'made again',
   suggestion: 'with the QC’s rewritten prompt',
   drop_end_frame: 'without the end frame',
+  send_end_frame: 'with the end frame',
+  rewrite: 'new picture words',
+  rewrite_frame: 'new picture words',
+  rewrite_motion: 'new motion words',
   redraw_frame: 'new start frame + clip',
   zoom_out: 'zoomed out',
 };

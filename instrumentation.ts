@@ -18,5 +18,8 @@ export async function register() {
     // Schedules (/schedules): scans, batches and clones at set times (lib/schedules/engine.ts).
     const { startScheduleEngine } = await import('./lib/schedules/engine');
     startScheduleEngine();
+    // Sales (/products?tab=sales): the connected Shopify store is read twice a day (lib/sales/schedule.ts).
+    const { startSalesSchedule } = await import('./lib/sales/schedule');
+    startSalesSchedule();
   }
 }

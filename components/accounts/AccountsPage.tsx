@@ -33,7 +33,7 @@ interface Account {
   /** Flow: the plan's credits and the AI credits used after them, at the last read. */
   credits?: { plan: number | null; extra: number | null; resets?: string | null; at: number } | null;
   /** What the service waits on from the account holder. */
-  blocked?: { message: string; at: number } | null;
+  blocked?: { message: string; at: number; needsYou?: boolean } | null;
   /** A job is using the browser now; the rest is from the last check. */
   busy?: boolean;
   /** Signed in to the same account as another slot of the service. */
@@ -176,7 +176,7 @@ export function AccountsPage({ initialTab = 'plans' }: { initialTab?: AccountsTa
     setAccounts((list) => (list ?? []).filter((x) => x.service !== a.service));
   }
 
-  async function act(service: string, action: 'connect' | 'check' | 'close' | 'disconnect') {
+  async function act(service: string, action: 'connect' | 'show' | 'check' | 'close' | 'disconnect') {
     setError(null);
     setBusy((b) => ({ ...b, [service]: action }));
     const res = await fetch(`/api/accounts/${service}`, {
@@ -379,6 +379,10 @@ export function AccountsPage({ initialTab = 'plans' }: { initialTab?: AccountsTa
             <Button size="sm" disabled={Boolean(doing)} onClick={() => void act(a.service, 'connect')} title="Open this account's Chrome window (it stays signed in)">
               {doing === 'connect' ? 'Opening…' : 'Open window'}
             </Button>
+          ) : a.running && a.blocked?.needsYou ? (
+            <Button size="sm" variant="primary" disabled={Boolean(doing)} onClick={() => void act(a.service, 'show')} title="Its Chrome window waits for your answer">
+              {doing === 'show' ? 'Opening…' : 'Open window'}
+            </Button>
           ) : !a.signedIn ? (
             <Button size="sm" variant="primary" disabled={Boolean(doing)} onClick={() => void act(a.service, 'connect')}>
               {doing === 'connect' ? 'Opening…' : 'Connect'}
@@ -391,6 +395,7 @@ export function AccountsPage({ initialTab = 'plans' }: { initialTab?: AccountsTa
         }
         menu={[
           !a.signedIn && { label: doing === 'check' ? 'Checking…' : 'Check now', disabled: Boolean(doing), onSelect: () => void act(a.service, 'check') },
+          a.running && a.signedIn && !a.blocked?.needsYou && { label: doing === 'show' ? 'Opening…' : 'Open window', disabled: Boolean(doing), onSelect: () => void act(a.service, 'show') },
           a.running && { label: doing === 'close' ? 'Closing…' : 'Close browser', disabled: Boolean(doing), onSelect: () => void act(a.service, 'close') },
           // Signed in with the window closed ("Window closed") can sign out too: the window opens for it and closes again.
           'divider',

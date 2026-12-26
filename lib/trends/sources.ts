@@ -1,5 +1,6 @@
 import { scRequest } from '../channels/scrapecreators';
 import { ytdlp } from '../social/discover';
+import { restMessage, youTubeRest } from '../social/youTubeRest';
 import { isHashtag, type TrendPlatform } from './terms';
 
 /**
@@ -258,6 +259,9 @@ async function fillYouTube(list: FoundVideo[]): Promise<FoundVideo[]> {
 }
 
 async function searchYouTube(term: string): Promise<FoundVideo[]> {
+  // Its Shorts come without views, read from YouTube itself: no credit is spent while it refuses us.
+  const until = youTubeRest();
+  if (until) throw new Error(restMessage(until));
   let found: FoundVideo[];
   if (isHashtag(term)) {
     const j = await scRequest<{ videos?: YtItem[] }>('/v1/youtube/search/hashtag', { hashtag: term.slice(1), type: 'shorts' });

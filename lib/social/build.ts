@@ -7,14 +7,15 @@ import { db } from '../db';
 import { characters, runs, segments, socialProjects, socialTemplates } from '../db/schema';
 import * as credits from '../db/credits';
 import { composeAnimationPrompt, composeFramePrompt } from '../domain/compose';
-import { actionWindow, composeReplicaMotion } from './replica';
+import { actionWindow, composeReplicaMotion, endFrameLeads, shotWindow } from './replica';
 import { clipSecondsFor } from '../providers';
 import { framingOfFrames } from './analyze';
-import { freeLengthFor, socialPipeline } from './pipeline';
+import { socialPipeline } from './pipeline';
+import { clipLengthFor } from './modelFit';
 import type { OverlayStyle } from '../domain/captions';
 import { currentPriceSheet, type ModelChoices } from '../domain/priceSheet';
 import { COPIED_END_FRAME_CALLS } from '../domain/pricing';
-import { usableGenLengths, RUN_STAGES, type GenLength } from '../domain/types';
+import { RUN_STAGES, type GenLength } from '../domain/types';
 import { run as ffmpeg, frameSize } from '../render/ffmpeg';
 import { localPath, save } from '../storage';
 import { transcribeRunSound } from '../providers/transcribe';
@@ -25,10 +26,11 @@ import type { PlacedLine, VoiceLine } from '../voice/lines';
 import type { ClonePlan, ReferenceAnalysis, ShotSpecT, SocialPhoto } from './schema';
 import type { ShotMust } from './clipQcTypes';
 import { modelChoiceProblem, normalizeImageChoice, normalizeVideoChoice } from '../providers/catalog';
-import { templateFrameInstruction } from './templateFrame';
+import { templateFrameInstruction, withState } from './templateFrame';
 import type { DetectedShot } from './video';
 import type { ClipPost } from './templateTypes';
 import type { CleanFrames, TextLook, TextTimes } from './onScreenText';
+import { STROKE } from './onScreenText';
 import { readAutoFixSettings } from '../settings/autoFix';
 import { EXTRA_SCENE_SECONDS, referenceTrackArgs, retimeLines, spansFor, type Span } from './timeline';
 export { referenceTrackArgs } from './timeline';
@@ -84,8 +86,10 @@ function measuredLook(info?: unknown): Partial<OverlayStyle> {
   const m = (info ?? {}) as TextLook & TextTimes;
   return {
     ...(m.textColour ? { colour: m.textColour } : {}),
-    ...(m.textOutline ? { outline: m.textOutline } : {}),
+    // White letters in a black outline are the bold look, not the social one with a blurred edge.
+    ...(m.textOutline === STROKE ? { emphasis: 'strong' as const } : m.textOutline ? { outline: m.textOutline } : {}),
     ...(m.textPlate ? { plate: m.textPlate } : {}),
+    ...(m.textGlow ? { glow: m.textGlow } : {}),
     ...(m.textIn != null ? { inS: m.textIn } : {}),
     ...(m.textOut != null ? { outS: m.textOut } : {}),
     ...(m.textSplits?.length ? { splits: m.textSplits } : {}),
@@ -106,14 +110,9 @@ export function overlayStyleFor(spec: Spec, info?: ReferenceAnalysis['shots'][nu
   };
 }
 
-function genLengthFor(seconds: number, method: Spec['method']): number {
-  if (generated(method)) {
-    const free = freeLengthFor(seconds);
-    if (free !== null) return free;
-  }
-  if (!generated(method)) return Math.max(1, Math.ceil(seconds));
-  for (const l of usableGenLengths()) if (seconds <= l) return l;
-  return usableGenLengths()[usableGenLengths().length - 1];
+/** `videoChoice`: the run's own video model (its lengths decide, lib/social/modelFit.ts). */
+function genLengthFor(seconds: number, method: Spec['method'], videoChoice?: string | null): number {
+  return generated(method) ? clipLengthFor(seconds, videoChoice) : Math.max(1, Math.ceil(seconds));
 }
 
 async function hasAudio(file: string): Promise<boolean> {
@@ -203,8 +202,8 @@ async function runSound(
 /**
  * Off (owner's rule, 2026-12-04, back to how it worked before 2026-12-01): an end frame is
  * drawn only where the analysis asks for one (useEndFrame: the product turns, a hand enters
- * or leaves; never for a camera move alone), and a drawn end frame always goes to the video
- * model. Template shots likewise get one only where the template saved one.
+ * or leaves; for a camera move alone only when it pulls out onto what the first frame does not
+ * show, cameraPath.ts pullsOut), and a drawn end frame goes to the video model where the shot must land on it. Template shots likewise get one only where the template saved one.
  * Drawing a pair on every shot (true) is kept as a switch, not used.
  */
 export function startEndFrames(): boolean {
@@ -252,7 +251,7 @@ export function estimateClone(plan: StoredPlan, detected: DetectedShot[], models
   const list = clonePieces(plan, detected);
   const prices = currentPriceSheet(models);
   const aiShots = list.filter((s) => generated(s.spec.method));
-  const aiSeconds = aiShots.reduce((n, s) => n + genLengthFor(s.seconds, s.spec.method), 0);
+  const aiSeconds = aiShots.reduce((n, s) => n + genLengthFor(s.seconds, s.spec.method, normalizeVideoChoice(models.videoProvider)), 0);
   const copying = socialPipeline() === 'copy';
   const frameCount = aiShots.reduce((n, s) => n + (copying && s.spec.method === 'replicate' && s.spec.useEndFrame ? 1 + COPIED_END_FRAME_CALLS : 1), 0);
   const characterKey = plan.character && list.some((s) => s.spec.method === 'ai' && s.spec.hasPerson);
@@ -415,7 +414,7 @@ export async function createSocialRun(
     const startS = +t.toFixed(3);
     const endS = +(t + seconds).toFixed(3);
     t += seconds;
-    const genLength = genLengthFor(seconds, spec.method) as GenLength;
+    const genLength = genLengthFor(seconds, spec.method, videoProvider) as GenLength;
     const base = {
       runId: run.id,
       index,
@@ -443,7 +442,12 @@ export async function createSocialRun(
     const nextRef = index + 1 < list.length ? list[index + 1].refIndex : null;
     const into = ref?.cutIn && refIndex !== null && prevRef === refIndex - 1 ? ref.cutIn.into : {};
     const nextDet = refIndex !== null && nextRef === refIndex + 1 ? detected0.find((d) => d.index === nextRef) : undefined;
-    const edges: ClipPost = { ...into, ...(nextDet?.cutIn?.outOf ?? {}) };
+    const edges: ClipPost = {
+      ...into,
+      ...(nextDet?.cutIn?.outOf ?? {}),
+      // The reference's fade to black, when its last shot ends our video too.
+      ...(ref?.fadeOutS && index === list.length - 1 ? { fadeOutS: ref.fadeOutS } : {}),
+    };
     // A still picture in the reference (lib/social/stillShot.ts), when Settings › QC & auto-fix › Still shots is on:
     // made from our frame with its measured zoom and pan, no video model.
     const still = stillShots && ref?.still ? ref.still : null;
@@ -459,12 +463,13 @@ export async function createSocialRun(
       const m = ref?.camera;
       if (!m || m.kind === 'static' || info?.cameraStill) return '';
       const p = (spec.motionPrompt || '').toLowerCase().replace(/static camera/g, '');
-      return /push|pull|dolly|zoom|pan|tilt|drift|track|truck|crane|orbit/.test(p) ? '' : `Camera: ${m.description.replace(/ (measured)$/, '')}.`;
+      return /push|pull|dolly|zoom|pan|tilt|drift|track|truck|crane|orbit/.test(p) ? '' : `Camera: ${m.description.replace(/ \(measured\)$/, '')}.`;
     };
     const motionOf = () =>
       [
         info?.motionAmount === 'still' ? 'Almost nothing moves.' : info?.motionAmount === 'subtle' ? 'The movement is small and slow.' : '',
-        spec.motionPrompt || 'A very small natural movement.',
+        // The measured move is said instead of the plan's "static camera", not after it.
+        (measuredCamera() ? spec.motionPrompt?.replace(/\s*Camera:\s*static camera\.?\s*$/i, '') : spec.motionPrompt) || 'A very small natural movement.',
         measuredCamera(),
       ]
         .filter(Boolean)
@@ -497,8 +502,11 @@ export async function createSocialRun(
       });
     } else if (spec.method === 'replicate' && ref?.firstFrameUrl) {
       const framing = framings.find((x) => x.index === index);
-      const instruction = templateFrameInstruction(spec.swap, framing?.framing || null);
-      const endInstruction = spec.useEndFrame && ref.lastFrameUrl ? templateFrameInstruction(spec.swap, framing?.endFraming || framing?.framing || null) : null;
+      const instruction = templateFrameInstruction(withState(spec.swap, spec.stateStart), framing?.framing || null);
+      const clipSeconds = clipSecondsFor(videoProvider, genLength);
+      const leads = endToVideo && endFrameLeads({ clipSeconds, shotSeconds: seconds, motion: spec.motionPrompt ?? '', hasPerson: spec.hasPerson, camera: info?.cameraStill ? null : ref.camera, productChanges: spec.productChanges });
+      const window = shotWindow({ clipSeconds, shotSeconds: seconds, hasPerson: spec.hasPerson, endFrame: leads, camera: info?.cameraStill ? null : ref.camera, motion: spec.motionPrompt ?? '' });
+      const endInstruction = spec.useEndFrame && ref.lastFrameUrl ? templateFrameInstruction(withState(spec.swap, spec.stateEnd), framing?.endFraming || framing?.framing || null) : null;
       // The reference's own amount of motion goes into the subject, so a redo
       // from the editor (which recomposes from the subject) keeps it.
       const motion = motionOf();
@@ -516,22 +524,22 @@ export async function createSocialRun(
         sceneUrl: clean?.first ?? ref.firstFrameUrl,
         sceneEndUrl: spec.useEndFrame ? (clean?.last ?? ref.lastFrameUrl ?? null) : null,
         needsEndFrame: Boolean(spec.useEndFrame && ref.lastFrameUrl),
-        // Drawn for every copied shot; sent to the video model only where the analysis asked.
-        endFrameToVideo: endToVideo,
+        // Sent to the video model only where the shot must land on it (replica.ts endFrameLeads).
+        endFrameToVideo: leads,
         endFramePrompt: endInstruction,
         frameSubject: instruction,
         animationSubject: motion,
         framePrompt: instruction,
         cameraFixed,
         // A very short shot keeps only the first seconds of the clip, its action asked for inside them.
-        post: withEdges(actionWindow(clipSecondsFor(videoProvider, genLength), seconds, spec.hasPerson)),
+        post: withEdges(window),
         animationPrompt: composeReplicaMotion({
           subject: motion,
           genSeconds: clipSecondsFor(videoProvider, genLength),
           shotSeconds: seconds,
           cameraFixed,
           hasPerson: spec.hasPerson,
-          used: actionWindow(clipSecondsFor(videoProvider, genLength), seconds, spec.hasPerson),
+          used: window?.actionInWindow ? window : null,
         }),
         state: 'planned',
       });
@@ -727,6 +735,7 @@ export async function createRunFromTemplate(
     const endAt = shot.sceneEndAt ?? (pairs ? Math.max(shot.sceneAt + 0.05, shot.endS - 0.06) : null);
     const sceneEndUrl = shot.sceneEndUrl || (endAt != null ? await referenceFrame(template.referenceVideoUrl, endAt) : null);
     const overlayText = 'overlayText' in a ? a.overlayText : shot.overlayText;
+    const endToVideo = Boolean(shot.sceneEndUrl || shot.sceneEndAt != null) && shot.endFrameToVideo !== false;
     await db.insert(segments).values({
       runId: run.id,
       index: i,
@@ -749,15 +758,16 @@ export async function createRunFromTemplate(
       sceneUrl,
       sceneEndUrl,
       needsEndFrame: Boolean(sceneEndUrl),
-      endFrameToVideo: Boolean(shot.sceneEndUrl || shot.sceneEndAt != null),
+      // As the run the template was saved from: an end frame it only drew for checking is not sent here either.
+      endFrameToVideo: endToVideo,
       must: (a as { must?: ShotMust[] }).must?.length ? (a as { must?: ShotMust[] }).must! : null,
       endFramePrompt: sceneEndUrl ? templateFrameInstruction(a.endView ?? shot.endView ?? a.view, adaptedFraming(a, 'endFraming') ?? shot.endFraming ?? adaptedFraming(a, 'framing') ?? shot.framing, opts.sets?.[shot.index]) : null,
       frameSubject: templateFrameInstruction(a.view, adaptedFraming(a, 'framing') ?? shot.framing, opts.sets?.[shot.index]),
       framePrompt: templateFrameInstruction(a.view, adaptedFraming(a, 'framing') ?? shot.framing, opts.sets?.[shot.index]),
       animationSubject: a.motion,
-      animationPrompt: composeReplicaMotion({ subject: a.motion, genSeconds: clipSecondsFor(videoProvider, shot.genLength), shotSeconds: seconds, cameraFixed: shot.cameraFixed, hasPerson: shot.hasPerson, used: shot.post?.actionInWindow ? shot.post : shot.post ? null : actionWindow(clipSecondsFor(videoProvider, shot.genLength), seconds, shot.hasPerson) }),
+      animationPrompt: composeReplicaMotion({ subject: a.motion, genSeconds: clipSecondsFor(videoProvider, shot.genLength), shotSeconds: seconds, cameraFixed: shot.cameraFixed, hasPerson: shot.hasPerson, used: shot.post?.actionInWindow ? shot.post : shot.post ? null : actionWindow(clipSecondsFor(videoProvider, shot.genLength), seconds, shot.hasPerson, endToVideo, a.motion) }),
       cameraFixed: shot.cameraFixed,
-      post: shot.post ?? actionWindow(clipSecondsFor(videoProvider, shot.genLength), seconds, shot.hasPerson),
+      post: shot.post ?? actionWindow(clipSecondsFor(videoProvider, shot.genLength), seconds, shot.hasPerson, endToVideo, a.motion),
       state: 'planned',
     });
   }

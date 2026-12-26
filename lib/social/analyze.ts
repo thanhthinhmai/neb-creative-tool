@@ -15,6 +15,13 @@ import {
   type SocialPhoto,
 } from './schema';
 import type { DetectedShot } from './video';
+import { planSheets, shotSheets } from './shotSheets';
+import { PLAN_PITFALLS } from './veoRisks';
+import { PARTS_TO_NAME } from './productParts';
+import { joinMotion } from './motionText';
+import { pullsOut } from './cameraPath';
+import { measuredFor } from './measured';
+import { factsBlock } from '../products/facts';
 import { claudeCodeStructured, viaClaudeCode } from '../claudeCode/structured';
 import { countImages, logClaudeCall } from '../claudeCode/callLog';
 import { anthropicClient, claudeModel, refusalFallback } from '../anthropic';
@@ -229,7 +236,9 @@ const EFFORT: Record<string, Effort> = {
   'template-fit': 'medium',
   'scene-check': 'medium',
   'still-check': 'low',
+  'pull-out-start': 'low',
   talent: 'low',
+  'trend-look': 'low',
   variants: 'low',
   headlines: 'low',
   copy: 'low',
@@ -307,13 +316,30 @@ export async function structured<T>(args: {
 const ANALYZE_SYSTEM = `
 You break short-form social video ads down shot by shot, so that each shot can
 be reproduced exactly with a different product. You receive the first and last
-frame of every shot, with its timing.
+frame of every shot, with its timing, then the shot itself as small frames in
+order: THROUGH THE SHOT, and for a shot with a fast move also FAST PART, for one
+that starts with a move also OPENING.
+
+BEATS. Read each shot's movement from those small frames, tile by tile, before
+you write action and beats: what starts and stops inside the shot does not show
+in the first and last frame (a hand that goes up to a cap and down again, a
+garment that turns away and comes back, a thumb that strokes a patch and
+returns, a hand that lets go and leaves). For every beat: what moves, from
+where, which way (sides as the viewer sees them), over what, to where, and
+when. Count turns and strokes; say when it holds still. Write only what the
+tiles show: motion blur and tile size are not movement, and a steady single
+move is one beat. OPENING shows the first half second closely: compare its first
+tile with its last. A product that comes in turned, tilted, swinging or off its
+place and then settles is its own first beat, even when it takes a third of a
+second, and settledS says when it is in place: from then on it only holds (a
+fade, a flash, a hand-held shake or a person's gesture has no settledS). The large first and last frames stay the source for detail,
+lettering and framing.
 
 For each shot describe what is actually in the frames — framing, subject, set,
-hands, props — and what changes between the first and the last frame (the
+hands, props — and what moves through the shot (the
 product turning, a hand moving in, the camera drifting). Judge the AMOUNT of
-motion soberly: compare the two frames; when they are nearly the same, the shot
-is still or subtle, and its action says so. Each shot may come with a
+motion soberly, over the whole shot: when all its frames are nearly the same,
+the shot is still or subtle, and its action says so. Each shot may come with a
 MEASURED camera line, read from every frame of the shot (no AI): a slow push-in
 or a small pan barely changes the first and last frames but is a real camera
 move the clip must copy. Treat it as strong evidence, not a verdict: when it
@@ -333,24 +359,34 @@ fractions of the frame height. Return exactly one entry per shot, using the
 indexes given.
 `.trim();
 
-export async function analyzeReference(shots: DetectedShot[]): Promise<ReferenceAnalysis> {
+/** `file` is the reference video: each shot's inside is read from it (lib/social/shotSheets.ts). */
+export async function analyzeReference(shots: DetectedShot[], file: string): Promise<ReferenceAnalysis> {
   if (isMock()) return mockAnalysis(shots);
   const content: Anthropic.Beta.BetaContentBlockParam[] = [];
-  for (const s of shots) {
+  const looks = await planSheets(file, shots);
+  for (const [i, s] of shots.entries()) {
     content.push({
       type: 'text',
       text: `Shot ${s.index}: ${s.startS.toFixed(2)}s–${s.endS.toFixed(2)}s (${(s.endS - s.startS).toFixed(2)}s)${s.camera ? `
 MEASURED camera: ${s.camera.description}` : ''}${s.framingIn && s.framingIn.kind !== 'new' ? `
 MEASURED cut from shot ${s.index - 1}: ${s.framingIn.description}` : ''}`,
     });
-    content.push(...(await shotFrames(s)));
+    content.push(...(await shotFrames(s)), ...(await shotSheets(file, s, looks[i])));
   }
   content.push({ type: 'text', text: 'Analyse the video shot by shot.' });
   const result = await structured<ReferenceAnalysis>({ task: 'analyze', system: ANALYZE_SYSTEM, content, format: ReferenceAnalysis });
   // The measured camera is a hint in the prompt only; the analysis decides. An automatic
   // override was tried: on 7 real videos 2 of its 3 overrides were wrong (a big moving hand,
   // an animated logo end card), 2026-12-01.
-  return { ...result, shots: shots.map((s) => result.shots.find((r) => r.index === s.index) ?? mockShot(s.index)) };
+  // settledS only where the measurement saw a move at the start: a whip into the shot was read as one.
+  const opens = (i: number) => Boolean(looks[i]?.opening || looks[i]?.fast?.fromS === 0);
+  return {
+    ...result,
+    shots: shots.map((s, i) => {
+      const read = result.shots.find((r) => r.index === s.index) ?? mockShot(s.index);
+      return opens(i) ? read : { ...read, settledS: null };
+    }),
+  };
 }
 
 // ── 2. The same video, for our product ───────────────────────────────────────
@@ -370,14 +406,16 @@ const MUST_GUIDE = `   - must: 3-6 statements a checker can verify by looking at
                 the talent portrait, not the reference's" — our person is
                 chosen after this plan, so never describe hair, face, age or
                 looks (written from the reference, they were wrong every time)
-       motion   the moves in the reference's order and amount ("one quick
-                turn front to back, no second turn"), the camera, the hands
+       motion   the moves in the reference's order and amount, from the beats
+                when given ("one quick turn front to back, no second turn"; "the
+                hand goes up to the cap, then down"), the camera, the hands
                 ("no hand enters")
        ending   where it lands ("holds on the back for the last second")
      Concrete, one fact each, nothing the reference does not do. product is
      the product alone: the set, backdrop and the person's other clothes are
      not items (product and talent items that fail are remade). Empty for
-     text cards.`;
+     text cards.
+${PARTS_TO_NAME}`;
 
 const PLAN_SYSTEM = `
 You turn a reference social video ad into the SAME video for a different
@@ -403,6 +441,12 @@ video model then animates that frame from your motionPrompt, for about the
 shot's own length. (A second route redraws the reference frame itself with
 our photos, following swap; write swap too.)
 
+PRODUCT FACTS, when given, are the user's own word on our product: they win over
+what you would guess from the photos, and hold in product, swap, framePrompt,
+motionPrompt and must. Use in a shot only the facts that show in it (how it is
+made, what it does not have, how it opens or moves, what it must not do);
+prices, delivery and selling points never go into a prompt.
+
 1. photos: say which view each of our photos is and describe its distinctive
    details precisely (colours, lettering, numbers, patches, trims, logos).
 2. product: one paragraph describing our product precisely — every prompt uses it.
@@ -423,6 +467,14 @@ our photos, following swap; write swap too.)
      becomes our ... patch"). Only what changes — everything else is kept
      automatically. You may name the reference brand as the thing to replace;
      nothing of it may remain.
+     A patch or lettering is replaced by what OUR product has AT THAT PLACE,
+     never by the one that seems its counterpart or that no shot shows yet.
+     Find the place first: which side of the collar opening it is on, and
+     where the sleeve and the number are in the picture (collar at the upper
+     left and sleeve at the right = the viewer's right chest). Then read what
+     our photo shows on that same side. Two shots of two reference patches may
+     both become the same patch of ours, or change sides. swap, framePrompt,
+     motionPrompt and must all name that one patch, and its lettering only.
    - framePrompt: the picture prompt for the shot's FIRST frame, complete on its
      own, 90-160 words: the shot type and lens feel, the camera angle and how
      the product is framed and cropped (where it sits in the frame, how much
@@ -437,17 +489,46 @@ our photos, following swap; write swap too.)
    - useEndFrame: true when the last frame shows something the first does not
      (the product turns to another side, a hand enters or leaves, the scene
      changes); false when it barely moves AND when only the camera moves
-     (a push-in, zoom or pan on the same view: say that move in motionPrompt —
+     (a push-in, zoom or pan on the same view: say that move in cameraPrompt —
      a separately drawn end frame there makes the video model jump-cut to it).
+     One camera move is true: a pull-out that ends on parts of the product or
+     set the first frame does not show — unseen, the video model makes them up.
+     Its stateEnd then names the whole product as our photos show it.
    - motionPrompt: for the video model, which starts from that first frame and
-     already sees it: describe ONLY what moves, in order and in time across
+     already sees it: describe ONLY what moves in the scene, in order and in time across
      the shot ("over the first second… then…"), exactly as in the reference
      and NO MORE: match its motionAmount — for a still or subtle shot, say
      that almost nothing moves and name the one small movement. Say where the
      movement ends (e.g. the jersey settles showing its back: cream 'ALTUVE'
      over '27'), so a view the first frame does not show is drawn right.
-     Never add a camera move the reference does not have; when its camera is
-     still, say "static camera". Two to four sentences. Nobody talks.
+     Nothing about the camera here. When only the camera moves, or nothing
+     does, write exactly "Nothing moves.". At most five sentences. Nobody talks.
+     Leave out a zoom-blur, whip or flash at the shot's first or last moment,
+     and a fade to black at the end of the video: the edit adds the reference's
+     transition at the cut, and its fade. End the motion on
+     the clear picture of the last frame.
+     The shot's beats, when the analysis has them, are what happens inside it,
+     read from every part of the shot: follow all of them, in order, with where
+     each move starts, which way it goes and where it stops — the first and last
+     frame alone hide a move that comes back. One is left out: where settledS is
+     set, the first frame you see is taken after the product settled, so our
+     shot starts in place — framePrompt, motionPrompt and must describe it from
+     there, and never ask it to swing, turn or settle (a video model asked for
+     a small turn of a hanging garment spins it edge-on, whatever the words). Give time as parts of the shot
+     ("in the first third", "then", "for the last quarter"), since the video
+     model's clip is longer than the shot. Where a hand or product could easily
+     take another way, add ONE short sentence that rules it out ("one stroke
+     only, never back down"); none for a camera move or a still shot, and never
+     one about lettering.
+   - cameraPrompt: the camera move alone, with its amount and timing. Never a move the
+     reference does not have; when its camera is still, "Static camera.". The app may make
+     this move itself in the edit, so no hand or product in it.
+   - productChanges: whether the product itself ends the shot turned, flipped, opened,
+     unwrapped, assembled, filled or switched on, whoever does it. The end frame is shown to the video
+     model for these shots, so it knows the side or state it has to land on.
+   - stateStart, stateEnd: for those shots, our product's state or side in the first frame
+     and in the last, one sentence each. swap is used to draw BOTH frames: it never says a
+     state that holds in one of them only ("unlit at first" in it drew the last frame unlit too).
    - sameSetAs: when this shot is filmed in the same place as an EARLIER shot
      (same background, surface, props and light — closer or from another
      angle counts), that shot's refIndex; null when it is the first shot in
@@ -462,13 +543,23 @@ our photos, following swap; write swap too.)
    - overlayText: the reference's on-screen text rewritten for our product with
      the same structure and length ("Dodgers Día de los Muertos Jersey" ->
      "<our team> Día de los Muertos Jersey"), keeping every accent and the
-     spelling of words carried over; empty when the shot has none. No emoji
+     spelling of words carried over; empty when the shot has none. Text that
+     changes within the shot ("A → B") keeps its "→" at the same change, as many
+     parts as the reference has. No emoji
      (they cannot be rendered). overlayPosition and overlaySize as in the
      reference.
    - advice: empty, unless the shot cannot be copied as it is with our photos
      or product; then say what to do about it (which photo to take, or what
      stands in for a part our product does not have).
 ${MUST_GUIDE}
+
+MEASURED, when a shot has it, is read by code from every frame of the reference:
+how far the camera moves, when the product is in place, a fade at the end. Use
+its amounts and times in cameraPrompt and motionPrompt instead of guessing from two frames, and
+never write a bigger or smaller move than it gives. Where the analysis says the
+camera is still (cameraStill), it is: a big moving subject can fool the numbers.
+
+${PLAN_PITFALLS}
 `.trim();
 
 export async function planClone(args: {
@@ -477,6 +568,8 @@ export async function planClone(args: {
   photos: SocialPhoto[];
   productName: string;
   brief?: string | null;
+  /** What the user stated about the product (social_projects.product_facts). */
+  facts?: string | null;
   /** Our video's format: the frames are drawn in it (a 1:1 or 16:9 clone told "vertical" got conflicting framing). */
   aspectRatio?: string;
 }): Promise<ClonePlan> {
@@ -485,7 +578,7 @@ export async function planClone(args: {
   const content: Anthropic.Beta.BetaContentBlockParam[] = [
     {
       type: 'text',
-      text: `PRODUCT: ${args.productName}\n${args.brief ? `BRIEF: ${args.brief}\n` : ''}FORMAT: ${format} — every framePrompt describes a ${format} frame.\n`,
+      text: `PRODUCT: ${args.productName}\n${args.brief ? `BRIEF: ${args.brief}\n` : ''}FORMAT: ${format} — every framePrompt describes a ${format} frame.\n${factsBlock(args.facts)}`,
     },
     { type: 'text', text: 'OUR PRODUCT PHOTOS:' },
   ];
@@ -502,7 +595,7 @@ export async function planClone(args: {
     content.push({
       type: 'text',
       text: `Shot ${s.index} (${(s.endS - s.startS).toFixed(2)}s): ${JSON.stringify(a ?? {})}${s.framingIn && s.framingIn.kind !== 'new' ? `
-MEASURED cut from shot ${s.index - 1}: ${s.framingIn.description}` : ''}`,
+MEASURED cut from shot ${s.index - 1}: ${s.framingIn.description}` : ''}${measuredFor(s, a)}`,
     });
     content.push(...(await shotFrames(s)));
   }
@@ -513,7 +606,7 @@ MEASURED cut from shot ${s.index - 1}: ${s.framingIn.description}` : ''}`,
 
 /** Structured output guarantees shape, not sense: fix what the pipeline relies on. */
 export function normalisePlan(
-  plan: Omit<ClonePlanModel, 'shots'> & { shots: (Omit<ClonePlanModel['shots'][number], 'sameSetAs'> & { sameSetAs?: number | null })[] },
+  plan: Omit<ClonePlanModel, 'shots'> & { shots: (Omit<ClonePlanModel['shots'][number], 'sameSetAs' | 'cameraPrompt' | 'productChanges' | 'stateStart' | 'stateEnd'> & { sameSetAs?: number | null; cameraPrompt?: string; productChanges?: boolean; stateStart?: string; stateEnd?: string })[] },
   shots: DetectedShot[],
   photoCount: number,
 ): ClonePlan {
@@ -524,7 +617,7 @@ export function normalisePlan(
     extraScenes: [],
     checklist: plan.checklist.map((c) => ({ ...c, photoIndex: validPhoto(c.photoIndex) })),
     shots: shots.map((ref) => {
-      const s = byRef.get(ref.index) ?? {
+      const { cameraPrompt, ...s }: (typeof plan.shots)[number] = byRef.get(ref.index) ?? {
         ...mockSpec(ref.index, photoCount),
         refIndex: ref.index,
         note: 'Not planned by the model; defaulted.',
@@ -540,8 +633,11 @@ export function normalisePlan(
       return {
         ...s,
         suggestions: [],
+        motionPrompt: joinMotion(s.motionPrompt, cameraPrompt),
         refIndex: ref.index,
         method,
+        // Known from the measurement, not left to the words (cameraPath.ts pullsOut).
+        useEndFrame: s.useEndFrame || (method === 'replicate' && Boolean(ref.lastFrameUrl) && pullsOut(ref.camera)),
         photoIndex,
         detailPhotoIndex: detailPhotoIndex === photoIndex ? null : detailPhotoIndex,
         // Only an earlier shot can lend its set: its frame must exist first.
@@ -563,6 +659,7 @@ function mockShot(index: number): ReferenceAnalysis['shots'][number] {
     framing: kind === 'product_detail' ? 'close-up' : 'medium',
     cameraMove: 'push-in',
     action: 'A hand smooths the fabric.',
+    beats: [],
     motionAmount: index === 2 ? 'moderate' : 'subtle',
     cameraStill: index !== 2,
     productDetails: kind === 'text_card' ? [] : ['front, full garment'],
@@ -706,8 +803,8 @@ Rewrite ONLY what describes the product: name, team or brand, colours, fabric,
 numbers, names, lettering and how it is made (stitched twill vs heat-pressed),
 patches and on which side or part they sit, trims, buttons or none, collar,
 logos. Describe the NEW product exactly as its photos show it, and remove any
-detail of the example product the new one does not have. Stated attributes and
-the brief win over what you would guess from the photos.
+detail of the example product the new one does not have. Stated attributes, the
+brief and PRODUCT FACTS win over what you would guess from the photos.
 
 Names and numbers: say each one's font as the zoomed photos show it — plain
 block, script, or an ornate special-edition font (decorative cut lines, inner
@@ -724,7 +821,7 @@ it. Nothing about camera, framing, set or hands.
 
 motion: keep EVERYTHING word for word — camera moves and amounts, timing,
 speed, what the hands do and where, what must not happen — swapping only
-product words.
+product words. A "Camera:" part stays last, as it is.
 Never write a person's name in motion — not the player's name on a jersey
 ("VALENZUELA"), not a team legend: the video model refuses prompts that name
 prominent people. Say "the name and number on the back" instead.
@@ -776,6 +873,8 @@ export async function adaptTemplate(args: {
   productName: string;
   brief?: string | null;
   attributes?: string | null;
+  /** What the user stated about the product (social_projects.product_facts). */
+  facts?: string | null;
   photos: string[];
 }): Promise<AdaptedTemplateT> {
   // Without a usable answer, the first two photos, as before photos were picked per shot.
@@ -801,6 +900,7 @@ export async function adaptTemplate(args: {
         `NEW PRODUCT: ${args.productName}\n` +
         (args.attributes ? `STATED ATTRIBUTES: ${args.attributes}\n` : '') +
         (args.brief ? `BRIEF: ${args.brief}\n` : '') +
+        (args.facts?.trim() ? `${factsBlock(args.facts)}\n` : '') +
         'NEW PRODUCT PHOTOS:',
     },
   ];

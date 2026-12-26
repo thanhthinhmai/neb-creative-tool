@@ -1,13 +1,14 @@
 import { NextResponse } from 'next/server';
 import { eq } from 'drizzle-orm';
 import { db } from '@/lib/db';
-import { socialProjects, socialTemplates } from '@/lib/db/schema';
+import { products, socialProjects, socialTemplates } from '@/lib/db/schema';
 import { notFound, runInBrand } from '@/lib/api/guard';
+import { keepFacts, ProductError } from '@/lib/products/store';
 
 /**
  * What the frame and clip checks are told about a Social run beyond the
  * pictures (lib/social/clipQc.ts qcNotesFor):
- *   productFacts   confirmed by the user, kept on the clone
+ *   productFacts   confirmed by the user, kept on the clone (and, with keepForProduct, on its library product)
  *   templateNotes  for the whole template, and shotNotes for each of its shots
  *                  — kept on the template, so every later clone gets them
  */
@@ -15,7 +16,8 @@ async function load(runId: string) {
   const [project] = await db.select().from(socialProjects).where(eq(socialProjects.runId, runId));
   if (!project) return null;
   const [template] = project.templateId ? await db.select().from(socialTemplates).where(eq(socialTemplates.id, project.templateId)) : [];
-  return { project, template: template ?? null };
+  const [product] = project.productId ? await db.select({ id: products.id, name: products.productName }).from(products).where(eq(products.id, project.productId)) : [];
+  return { project, template: template ?? null, product: product ?? null };
 }
 
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
@@ -23,11 +25,13 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
   if (!(await runInBrand(id))) return notFound('not found');
   const found = await load(id);
   if (!found) return NextResponse.json({ social: false });
-  const { project, template } = found;
+  const { project, template, product } = found;
   return NextResponse.json({
     social: true,
     projectId: project.id,
     productFacts: project.productFacts ?? '',
+    productId: product?.id ?? null,
+    libraryProduct: product ? product.name || project.productName : null,
     templateId: template?.id ?? null,
     templateName: template?.name ?? null,
     templateNotes: template?.qcNotes ?? '',
@@ -35,14 +39,14 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
   });
 }
 
-/** { productFacts } | { templateNotes } | { shot: { index, notes } } — free, nothing is redrawn. */
+/** { productFacts, keepForProduct? } | { templateNotes } | { shot: { index, notes } } — free, nothing is redrawn. */
 export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
   const body = await req.json().catch(() => null);
   if (!(await runInBrand(id))) return notFound('not a Social run');
   const found = await load(id);
   if (!found) return NextResponse.json({ error: 'not a Social run' }, { status: 404 });
-  const { project, template } = found;
+  const { project, template, product } = found;
 
   // Everything is checked first, then written: no half-saved change.
   const facts = typeof body?.productFacts === 'string' ? (body.productFacts as string) : null;
@@ -63,6 +67,15 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     }
   }
 
+  // Its library product first: when that cannot be saved, nothing is.
+  if (facts !== null && body?.keepForProduct === true && product) {
+    try {
+      await keepFacts(project.brandId, product.id, project.productFacts ?? '', facts);
+    } catch (err) {
+      if (err instanceof ProductError) return NextResponse.json({ error: err.message }, { status: err.status });
+      throw err;
+    }
+  }
   if (facts !== null) {
     await db
       .update(socialProjects)

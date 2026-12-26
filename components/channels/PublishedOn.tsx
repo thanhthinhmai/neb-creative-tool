@@ -7,6 +7,7 @@ import { channelName, compact } from '@/lib/channels/format';
 import { PLATFORM_LABEL, type Platform } from '@/lib/channels/platform';
 import type { TargetStatus } from '@/lib/channels/rules';
 import { TargetsDialog } from './ChannelPicker';
+import { ProductLinks } from './ProductLinks';
 import { PublishDialog } from './PublishDialog';
 
 interface Target {
@@ -44,7 +45,7 @@ const RANK: Record<TargetStatus, number> = { planned: 0, published: 1, skipped: 
  * The run page's channels: each of our channels the video is meant for, with
  * its state — to post (and when), posted (and its views), skipped — and the
  * posts filed before tags existed. "Channels…" is the same dialog as Videos ⋯ ›
- * Channels…; a finished video also has Mark as published….
+ * Channels…; a finished video also has Mark as published… and its product link (ProductLinks).
  */
 export function RunChannels({ runId, name, ready }: { runId: string; name: string; ready: boolean }) {
   const [lines, setLines] = useState<Line[] | null>(null);
@@ -118,6 +119,7 @@ export function RunChannels({ runId, name, ready }: { runId: string; name: strin
           Mark as published…
         </Button>
       )}
+      {ready && <ProductLinks runId={runId} />}
       {editing && <TargetsDialog runId={runId} name={name} onClose={() => setEditing(false)} onSaved={reload} />}
       {publishing && (
         <PublishDialog

@@ -8,13 +8,14 @@ import type { GenLength } from '../domain/types';
 import { notifyEvent } from '../notify';
 import { fallbackFor, readAutoFixSettings, type AutoFixSettings } from '../settings/autoFix';
 import { bestWindows } from '../social/autoWindow';
-import { measureClip, measureIssues } from '../social/clipMeasure';
-import { checkClip, clipStrips, exportReference, markSuggestionsTaken, qcFlags, recheckFrames, runReference, shotReferenceFor, shotWindow } from '../social/clipQc';
-import { SECOND_LOOK_CLIP_KINDS, SECOND_LOOK_FRAME_KINDS, type AutoFixAttempt, type AutoFixState, type BestTake, type ClipQc, type FrameQc, type QcRounds, type SecondLook } from '../social/clipQcTypes';
+import { GOES_TOO_FAR, measureClip, measureIssues } from '../social/clipMeasure';
+import { appTransition, checkClip, clipStrips, exportReference, markSuggestionsTaken, qcFlags, recheckFrames, runReference, settledOf, shotReferenceFor, shotWindow } from '../social/clipQc';
+import { endFrameGood, SECOND_LOOK_CLIP_KINDS, SECOND_LOOK_FRAME_KINDS, type AutoFixAttempt, type AutoFixState, type BestTake, type ClipQc, type FrameQc, type QcRounds, type SecondLook } from '../social/clipQcTypes';
 import { repeatedClipProblem } from './shotCosts';
-import { checkExport } from '../social/exportQc';
+import { checkExport, plainCaptions } from '../social/exportQc';
 import { rewriteFrameText, rewriteMotionText, type TriedMotion } from '../social/fixRewrite';
 import { withoutWarp, type ClipPost } from '../social/templateTypes';
+import { probeDuration } from '../render/ffmpeg';
 import { localPath } from '../storage';
 import { networkFailed } from '../netError';
 import { reviewBlocks } from '../social/reviewLive';
@@ -302,10 +303,10 @@ function clipFaults(segs: Seg[], strict: boolean, holdDisputed: boolean): Fault[
 }
 
 /** Faults fixed on the run's own video model even with fallbackOnFault (approachFor). */
-const ON_MAIN_MODEL = new Set(['speed', 'motion', 'unchecked']);
+const ON_MAIN_MODEL = new Set(['speed', 'motion', 'unchecked', 'camera_mismatch', 'timing_mismatch', 'motion_mismatch']);
 
 /** The approach for this try, or null when every approach was tried for this fault. */
-function approachFor(fault: Fault, history: AutoFixAttempt[], s: AutoFixSettings, provider: string | null, fallbackDead = false): string | null {
+export function approachFor(fault: Fault, history: AutoFixAttempt[], s: AutoFixSettings, provider: string | null, fallbackDead = false): string | null {
   const same = history.filter((h) => h.signal === fault.signal);
   const limit = fault.signal === 'refused' ? s.refusals : s.sameFault;
   const used = new Set(same.map((h) => h.approach));
@@ -317,7 +318,11 @@ function approachFor(fault: Fault, history: AutoFixAttempt[], s: AutoFixSettings
     // Start and end are not one shot (the clip would jump-cut to the end): drawn again once, the
     // end from the start (replica.ts endFromStart); still apart, the clip is made from the start alone.
     if (fault.signal === 'pair_mismatch') {
+      // The words the check wrote for the end first: drawn from the same words it came back unlit both times (2026-12-25).
+      const sug = seg.frameQc?.suggestion;
+      if ((sug?.endPicture || sug?.picture) && !sug.appliedAt && !used.has('suggestion')) return 'suggestion';
       if (!same.length) return 'same';
+      if (same.length < 2 && !used.has('rewrite')) return 'rewrite';
       return canDrop && !used.has('drop_end_frame') ? 'drop_end_frame' : null;
     }
     // Zoom out needs the reference frame and the drawn one (editorOps); a shot drawn from words
@@ -325,7 +330,7 @@ function approachFor(fault: Fault, history: AutoFixAttempt[], s: AutoFixSettings
     // Navy batch (2e44536b shot 4, 2026-11-22) until redrawn from the check's own rewrite.
     const zoomable = Boolean(seg.sceneUrl && (fault.frame === 'end' ? seg.endFrameUrl : seg.frameUrl));
     if (fault.tooClose && zoomable && !used.has('zoom_out')) return 'zoom_out';
-    const picture = seg.frameQc?.suggestion?.picture && !seg.frameQc.suggestion.appliedAt ? 'suggestion' : null;
+    const picture = (seg.frameQc?.suggestion?.picture || seg.frameQc?.suggestion?.endPicture || seg.frameQc?.suggestion?.motion) && !seg.frameQc.suggestion.appliedAt ? 'suggestion' : null;
     // First try: the check's own rewrite, else the same words (a one-off glitch often goes away).
     if (!same.length) return picture ?? 'same';
     // The same fault came back: new words written from the findings, each time from the latest
@@ -356,6 +361,10 @@ function approachFor(fault: Fault, history: AutoFixAttempt[], s: AutoFixSettings
   // A picture jump inside the shot is almost always the video model hard-cutting to a separately
   // drawn end frame (Texas Longhorns, 2026-12-02/03): the end frame goes first, before new words.
   if (fault.signal === 'frame_jump' && canDrop && !used.has('drop_end_frame')) return 'drop_end_frame';
+  // The push is made by the edit and the model already told to hold still (replica.ts edit-zoom): camera
+  // words never reach it, so a rewrite would pay for the same prompt again. One more take, then the best one.
+  const pushedAnyway = seg.post?.cameraPlan === 'edit-zoom' && fault.signal === 'camera_mismatch' && fault.reason.split('; ').every((r) => r.endsWith(GOES_TOO_FAR));
+  if (pushedAnyway) return history.some((h) => h.approach === 'same') ? null : 'same';
   const motion = seg.qc?.suggestion?.motion && !seg.qc.suggestion.appliedAt ? 'suggestion' : null;
   // The same words once at most per shot: the fault's name changes from take to take
   // (drift, then a jump, then a wrong number), and counting per name gave the Rays
@@ -364,7 +373,15 @@ function approachFor(fault: Fault, history: AutoFixAttempt[], s: AutoFixSettings
   const blind = history.filter((h) => h.approach === 'same').length;
   const rewritesAll = history.filter((h) => h.approach === 'rewrite_motion').length;
   const fresh = blind < 1 ? 'same' : rewritesAll < 3 ? 'rewrite_motion' : 'same';
-  if (!same.length) return motion ?? fresh;
+  // A clip that moves too much or at the wrong moments needs other motion words, not the same ones again.
+  const pace = fault.signal === 'camera_mismatch' || fault.signal === 'timing_mismatch' || fault.signal === 'motion_mismatch';
+  if (!same.length) return motion ?? (pace && rewritesAll < 3 ? 'rewrite_motion' : fresh);
+  // The product came out wrong twice: words do not teach the model a part it has not seen (another building in
+  // four clips running, 48 Flow credits, 2026-12-25). Show it the end frame, then other frames; then the best take stays.
+  if (fault.signal === 'product_changed') {
+    if (seg.endFrameUrl && !seg.endFrameToVideo && endFrameGood(seg.frameQc) && !used.has('send_end_frame')) return 'send_end_frame';
+    if (same.length >= 2) return used.has('redraw_frame') ? null : 'redraw_frame';
+  }
   if (motion && !used.has('suggestion')) return 'suggestion';
   if (same.length + 1 < limit) return rewrites < 2 ? 'rewrite_motion' : fresh;
   const ladder = [rewrites < 2 ? 'rewrite_motion' : null, canDrop ? 'drop_end_frame' : null, 'redraw_frame'].filter(Boolean) as string[];
@@ -463,6 +480,11 @@ async function rewriteMotion(seg: Seg, refusal?: string): Promise<void> {
   if (!issues.length || !text) return;
   const m = seg.qc?.measure;
   const measured = m ? `motion amount ×${m.amount ?? '?'} of the reference, timing off ${m.timingS ?? '?'} s, drift ${m.drift ?? '?'}, ${m.jumps.length} jumps${m.tailRef != null ? `, still moving at the end: ours ${m.tailOurs} vs reference ${m.tailRef}` : ''}` : null;
+  // The vendor's clip plays faster to fit the shot: whatever moves in it moves that much faster on screen.
+  const raw = seg.rawVideoUrl ? localPath(seg.rawVideoUrl) : null;
+  const rawS = raw && !seg.post?.fromS && !seg.post?.toS ? await probeDuration(raw).catch(() => 0) : 0;
+  const speedup = rawS / Math.max(0.1, seg.endS - seg.startS);
+  const pace = speedup > 1.3 ? `the ${rawS.toFixed(0)} s clip is played ${speedup.toFixed(1)}× faster to fill this ${(seg.endS - seg.startS).toFixed(1)} s shot, so every movement must be asked for that much slower and smaller` : null;
   // What the check saw, not only its words: the frame rewrite looks at the pictures and fixed
   // the sleeveless shot first time; the motion rewrite read words only. And the texts that
   // already failed on this shot, so a rewrite changes approach instead of rewording.
@@ -475,7 +497,7 @@ async function rewriteMotion(seg: Seg, refusal?: string): Promise<void> {
       const bad = (v.qc?.issues ?? []).filter((i) => i.severity === 'severe').map((i) => i.note);
       return { text: v.motion!, outcome: bad.length ? bad.join('; ').slice(0, 300) : `${v.qc?.verdict ?? 'not checked'}` };
     });
-  const r = await rewriteMotionText({ text, findings: issues.map((i) => i.note), measured, pictures, tried });
+  const r = await rewriteMotionText({ text, findings: issues.map((i) => i.note), measured: [measured, pace, seg.post?.cameraPlan === 'edit-zoom' ? "the camera is locked in this clip and its push is added in the edit: only what moves in the scene can be changed by words" : null].filter(Boolean).join('; ') || null, pictures, tried, startFrameUrl: seg.frameUrl, must: (seg.must ?? []).filter((x) => x.kind === 'motion' || x.kind === 'ending').map((x) => x.text) });
   await db.update(segments).set({ animationSubject: r.text }).where(eq(segments.id, seg.id));
   console.log(`[auto-fix] shot ${seg.index + 1}: motion rewritten — ${r.changed}`);
 }
@@ -484,6 +506,11 @@ async function queueFix(fault: Fault, approach: string, attempt: number, provide
   const seg = fault.seg;
   const autoFix: AutoFixAttempt = { signal: fault.signal, attempt, approach, reason: fault.reason.slice(0, 500), stage: fault.stage };
   const note = `auto-fix try ${attempt}: ${approach} — ${fault.reason.slice(0, 200)}`;
+  // The frame check's new motion words go in with every frame fix: a frame redrawn with the right
+  // patch kept a motion that stroked the old one, and the clips grew the old one's lettering
+  // (49ers unboxing shot 3, 2026-12-23).
+  const frameMotion = fault.stage === 'frame' && !seg.frameQc?.suggestion?.appliedAt ? seg.frameQc?.suggestion?.motion?.trim() : null;
+  if (frameMotion) await db.update(segments).set({ animationSubject: frameMotion }).where(eq(segments.id, seg.id));
   // A rewritten text only takes effect from the segment's own fields: a
   // "video only" regeneration ignores prompts sent with the job.
   if (approach === 'suggestion') {
@@ -502,6 +529,7 @@ async function queueFix(fault: Fault, approach: string, attempt: number, provide
     // The clip is made from the start frame only; the end frame stays drawn so the shot can still be checked against it.
     await db.update(segments).set({ endFrameToVideo: false }).where(eq(segments.id, seg.id));
   }
+  if (approach === 'send_end_frame') await db.update(segments).set({ endFrameToVideo: true }).where(eq(segments.id, seg.id));
   if (approach === 'rewrite' || approach === 'rewrite_frame') await rewriteFrames(seg).catch((err) => console.error(`[auto-fix] shot ${seg.index + 1}: rewrite failed, redrawing as is:`, err instanceof Error ? err.message : err));
   if (approach === 'rewrite_motion') await rewriteMotion(seg, fault.signal === 'refused' ? fault.reason : undefined).catch((err) => console.error(`[auto-fix] shot ${seg.index + 1}: motion rewrite failed, regenerating as is:`, err instanceof Error ? err.message : err));
   const videoProvider = approach === 'switch_provider' ? fallback : provider;
@@ -565,6 +593,7 @@ async function tryWindow(seg: Seg, reference: { url: string; startS: number }, s
       photos: seg.refUrls ?? [],
       motion: seg.animationSubject || seg.animationPrompt,
       cameraFixed: Boolean(seg.cameraFixed),
+      post,
       person: seg.shotType === 'character',
       referenceUrl,
       referenceStartS: reference.startS,
@@ -583,7 +612,7 @@ async function measuredRed(videoUrl: string, seg: Seg, reference: { url: string;
   const file = localPath(videoUrl);
   const refFile = localPath(reference.url);
   if (!file || !refFile) return false;
-  const m = await measureClip(file, seg.endS - seg.startS, { file: refFile, startS: reference.startS }, { person: seg.shotType === 'character' }).catch(() => null);
+  const m = await measureClip(file, seg.endS - seg.startS, { file: refFile, startS: reference.startS }, { person: seg.shotType === 'character', transition: appTransition(seg.post), plannedStill: Boolean(seg.cameraFixed), settledS: await settledOf(seg.runId, reference.startS, seg.endS - seg.startS).catch(() => null) }).catch(() => null);
   return Boolean(m && measureIssues(m).some((i) => i.severity === 'severe' && i.kind !== 'other'));
 }
 
@@ -594,6 +623,19 @@ const MEASURED_KINDS = new Set(['timing_mismatch', 'camera_mismatch', 'motion_mi
 function takeScore(issues: { severity: string; kind: string }[] | null, strictKinds: Set<string>): number {
   if (!issues) return 1000;
   return issues.reduce((n, i) => n + (i.severity === 'severe' ? 10 : strictKinds.has(i.kind) ? 3 : 1), 0);
+}
+
+/**
+ * A clip take's score: its faults, plus how far its amount of motion is from the reference's
+ * (6 per doubling beyond "follows closely", 0.7–1.45×). Without it three takes at 6×, 7× and
+ * 9.6× all counted as "one severe fault" and the shot kept the 9.6× one (b7489480 shot 4).
+ */
+function clipScore(qc: ClipQc | null | undefined): number {
+  const faults = takeScore(qc?.issues ?? null, STRICT_CLIP_KINDS);
+  const m = qc?.measure;
+  if (!m || m.stillReference || !m.amount || m.amount <= 0) return faults;
+  const over = m.amount > 1.45 ? Math.log2(m.amount / 1.45) : m.amount < 0.7 ? Math.log2(0.7 / m.amount) : 0;
+  return faults + 6 * over;
 }
 
 /** Takes after which a shot that has not improved stops (and keeps its best take). */
@@ -607,7 +649,7 @@ const PLATEAU = 3;
  */
 function improving(seg: Seg): boolean {
   // Newest first (lib/social/clipHistory.ts).
-  const scores = [seg.qc, ...(seg.videoHistory ?? []).map((h) => h.qc)].filter((q) => q && !q.error).map((q) => takeScore(q!.issues, STRICT_CLIP_KINDS));
+  const scores = [seg.qc, ...(seg.videoHistory ?? []).map((h) => h.qc)].filter((q) => q && !q.error).map((q) => clipScore(q));
   if (scores.length < PLATEAU + 1) return true;
   return Math.min(...scores.slice(0, PLATEAU)) < Math.min(...scores.slice(PLATEAU));
 }
@@ -638,7 +680,7 @@ async function keepBestTake(fault: Fault): Promise<Omit<BestTake, 'at'> | null> 
     ...(seg.videoHistory ?? []).map((h, index) => ({ index, qc: h.qc, ok: playable(h.videoUrl) })),
   ].filter((t) => t.ok);
   if (!takes.length) return null;
-  const best = takes.reduce((a, b) => (takeScore(b.qc?.issues ?? null, STRICT_CLIP_KINDS) < takeScore(a.qc?.issues ?? null, STRICT_CLIP_KINDS) ? b : a));
+  const best = takes.reduce((a, b) => (clipScore(b.qc) < clipScore(a.qc) ? b : a));
   if (best.index >= 0) await restoreClip(seg.id, best.index);
   return { shot: seg.index + 1, segmentId: seg.id, of: takes.length, note: (best.qc?.issues ?? []).map((i) => i.note).join('; ') || 'no finding left' };
 }
@@ -808,7 +850,7 @@ async function deliver(runId: string, segs: Seg[], rounds: QcRounds | null, spen
       return;
     }
     const [project] = await db
-      .select({ exportUrl: projects.exportUrl, speed: projects.speed, exportSpeed: projects.exportSpeed })
+      .select({ exportUrl: projects.exportUrl, speed: projects.speed, exportSpeed: projects.exportSpeed, captionStyle: projects.captionStyle })
       .from(projects)
       .where(eq(projects.runId, runId));
     const exportUrl = project?.exportUrl ?? null;
@@ -824,7 +866,7 @@ async function deliver(runId: string, segs: Seg[], rounds: QcRounds | null, spen
     const speed = played > 0 ? played : 1;
     // Each shot against its own stretch of the reference (a clone that skipped shots is on its own timeline).
     const { shots, referenceUrl } = await exportReference(runId, segs, speed);
-    const res = await checkExport({ exportUrl, shots, referenceUrl }).catch((err) => ({ verdict: 'warn' as const, issues: [], error: err instanceof Error ? err.message : String(err) }));
+    const res = await checkExport({ exportUrl, shots, referenceUrl, captions: plainCaptions(segs, speed, project?.captionStyle?.overlayLook === 'caption') }).catch((err) => ({ verdict: 'warn' as const, issues: [], error: err instanceof Error ? err.message : String(err) }));
     const next = await saveRounds(runId, { export: { key, exportUrl, state: 'checked', jobId: ex.jobId, verdict: res.verdict, issues: res.issues, checkedAt: new Date().toISOString() } });
     if (res.verdict === 'fail') {
       const why = res.issues.filter((i) => i.severity === 'severe').map((i) => i.note).join('; ');
@@ -1129,7 +1171,7 @@ async function sweep(runId: string, dry: boolean, depth = 0): Promise<{ stage: S
       continue;
     }
     if (fault.stage === 'frame' && approach === 'drop_end_frame') {
-      await db.update(segments).set({ endFrameToVideo: false }).where(eq(segments.id, fault.seg.id));
+      await db.update(segments).set({ endFrameToVideo: false, ...(fault.seg.frameQc ? { frameQc: { ...fault.seg.frameQc, endDropped: true } } : {}) }).where(eq(segments.id, fault.seg.id));
       console.log(`[auto-fix] ${shot}: start and end frames do not match after a redraw — the clip will be made from the start frame only`);
       row.credits = 0;
       row.flowCredits = 0;
