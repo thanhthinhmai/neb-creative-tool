@@ -33,7 +33,7 @@ let refunded = false;
 const line = (id: number, q: number, cur = q, price = '10.0') => ({ quantity: q, currentQuantity: cur, sku: `SKU-${id}`, title: `P${id}`, product: id ? { id: `gid://shopify/Product/${id}` } : null, discountedUnitPriceAfterAllDiscountsSet: { shopMoney: { amount: price } } });
 const none = { hasNextPage: false, endCursor: null };
 const ago = (days: number, hour = 12) => {
-  const d = new Date();
+  const d = new Date(Date.now() - 5 * 3_600_000); // The test shop is in New York: its day, not the one in UTC.
   d.setUTCHours(hour, 0, 0, 0);
   return new Date(d.getTime() - days * 86_400_000).toISOString();
 };
