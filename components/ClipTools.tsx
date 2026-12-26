@@ -156,7 +156,7 @@ export function ClipTools(props: {
                   onChange={(raw) => setForm({ ...form, toS: inFrames ? fromFrame(raw) : raw })}
                   disabled={disabled}
                 />
-                <Num label="Push in (%)" value={form.pushIn} max={50} step={1} onChange={(v) => setForm({ ...form, pushIn: v })} disabled={disabled} />
+                <Num label="Push in (%)" value={form.pushIn} max={55} step={1} onChange={(v) => setForm({ ...form, pushIn: v })} disabled={disabled} />
                 <Num label="Fade out (s)" value={form.fadeOutS} max={3} step={0.1} onChange={(v) => setForm({ ...form, fadeOutS: v })} disabled={disabled} />
               </div>
               {/* Exactly how many frames: what the shot shows, and what of the model's clip it takes. */}

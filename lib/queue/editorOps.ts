@@ -18,7 +18,8 @@ import { rewritePrompts } from '../planner/rewrite';
 import { EXPORT_RATIOS, renderRun } from '../render/render';
 import { persistRemote, save, localPath } from '../storage';
 import { makeKenBurnsClip, KENBURNS_VERSION } from '../render/kenburns';
-import { actionWindow, composeReplicaMotion, cropFrameToReference, drawReplicaFrames, fitClipToShot, framingOf, zoomOutFrame } from '../social/replica';
+import { actionWindow, APP_ZOOM, composeReplicaMotion, cropFrameToReference, drawReplicaFrames, fitClipToShot, framingOf, zoomOutFrame, zoomWindow } from '../social/replica';
+import { pullOutScale } from '../social/pullOut';
 import { setFramesFor } from '../social/setFrames';
 import { frameFixText } from '../social/qcMisses';
 import { stillShotClip } from '../social/stillClip';
@@ -26,7 +27,7 @@ import { adRefsFor, avoidNamesFor, checkAdShotFrames, checkClip, checkFrames, ch
 import { withClipHistory } from '../social/clipHistory';
 import { assertArenaGen } from '../social/arena';
 import type { ClipPost } from '../social/templateTypes';
-import type { AutoFixAttempt, FrameQc, FrameQcIssue, FrameVersion } from '../social/clipQcTypes';
+import { endFrameAgain, type AutoFixAttempt, type FrameQc, type FrameQcIssue, type FrameVersion } from '../social/clipQcTypes';
 import { removeLetterbox } from '../render/letterbox';
 import { lastShownFrame } from '../render/chain';
 import { upscaleAvailable } from '../render/upscale';
@@ -372,7 +373,9 @@ function cleanPost(post: ClipPost | null | undefined, rawSeconds: number, keep: 
   const out: ClipPost = {
     fromS: num(post.fromS, 0, rawSeconds),
     toS: num(post.toS, 0, rawSeconds),
-    pushIn: num(post.pushIn, 0, 0.5),
+    pushIn: num(post.pushIn, 0, APP_ZOOM),
+    // The reference's own path belongs to its amount (the form shows whole percents): another amount is an even push.
+    pushPath: keep?.pushPath && keep.pushIn && post.pushIn && Math.abs(post.pushIn - keep.pushIn) < 0.01 ? keep.pushPath : undefined,
     fadeOutS: num(post.fadeOutS, 0, 3),
     flashInS: num(post.flashInS, 0, 1.5),
     flashOutS: num(post.flashOutS, 0, 1),
@@ -382,6 +385,8 @@ function cleanPost(post: ClipPost | null | undefined, rawSeconds: number, keep: 
     handheld: post.handheld ? true : undefined,
     // Not on the form: how the motion prompt was written, kept as it was.
     actionInWindow: keep?.actionInWindow,
+    // The app's planned zoom goes with its amount: taken off by hand, the next take is planned without it.
+    cameraPlan: keep?.cameraPlan === 'edit-zoom' && !post.pushIn ? undefined : keep?.cameraPlan,
     // Not on the form either: the auto-fix's re-timing (autoWindow.ts). A hand edit sends none, which drops it.
     warp: cleanWarp(post.warp, rawSeconds),
   };
@@ -521,6 +526,7 @@ export async function recheckClip(segmentId: string): Promise<void> {
     photos: copied ? (seg.refUrls ?? []) : (await adRefsFor(seg).catch(() => [])).filter((r) => r.role === 'product').map((r) => r.url),
     motion: seg.animationSubject || seg.animationPrompt,
     cameraFixed: Boolean(seg.cameraFixed),
+    post: seg.post,
     person: seg.shotType === 'character',
     ...(copied ? await clipReference(seg) : { referenceUrl: null }),
     ad: copied ? null : { styleId: seg.styleId },
@@ -798,10 +804,16 @@ type Segment = typeof segments.$inferSelect;
  * into the middle of the new clip and cut its start off — four takes of a
  * gua sha shot missed their opening beat that way.
  */
-export function postForNewTake(seg: Pick<Segment, 'post' | 'genLength' | 'startS' | 'endS' | 'shotType'>, videoProvider: string | null | undefined): ClipPost | null {
-  const window = actionWindow(clipSecondsFor(videoProvider ?? undefined, seg.genLength), seg.endS - seg.startS, seg.shotType === 'character');
+export function postForNewTake(seg: Pick<Segment, 'post' | 'genLength' | 'startS' | 'endS' | 'shotType' | 'endFrameToVideo' | 'needsEndFrame' | 'animationSubject'>, videoProvider: string | null | undefined): ClipPost | null {
+  const clip = clipSecondsFor(videoProvider ?? undefined, seg.genLength);
+  const window = seg.post?.cameraPlan === 'edit-zoom' ? zoomWindow(clip, seg.endS - seg.startS) : actionWindow(clip, seg.endS - seg.startS, seg.shotType === 'character', (seg.needsEndFrame && seg.endFrameToVideo) || seg.post?.cameraPlan === 'whole-clip', seg.animationSubject);
   const out: ClipPost = { ...(window ?? {}) };
-  if (seg.post?.pushIn) out.pushIn = seg.post.pushIn;
+  // The plan's own camera; an app-made zoom only with the real-pace window it was planned for (not on another model).
+  if (seg.post?.cameraPlan === 'whole-clip' || (seg.post?.cameraPlan === 'edit-zoom' && window)) out.cameraPlan = seg.post.cameraPlan;
+  if (seg.post?.pushIn && !(seg.post.cameraPlan === 'edit-zoom' && !window)) {
+    out.pushIn = seg.post.pushIn;
+    if (seg.post.pushPath) out.pushPath = seg.post.pushPath;
+  }
   if (seg.post?.fadeOutS) out.fadeOutS = seg.post.fadeOutS;
   if (seg.post?.flashInS) out.flashInS = seg.post.flashInS;
   if (seg.post?.flashOutS) out.flashOutS = seg.post.flashOutS;
@@ -815,6 +827,17 @@ export function postForNewTake(seg: Pick<Segment, 'post' | 'genLength' | 'startS
 }
 
 /**
+ * The action window a motion prompt written now must speak of: the one the clip will be cut
+ * with. The first clip is cut with the shot's stored edit (orchestrator.ts), a later take
+ * with postForNewTake — told of one and cut with the other, a slowed prompt is played at
+ * real pace (lifeless), or a real-pace one is squeezed.
+ */
+export function promptWindow(seg: Parameters<typeof postForNewTake>[0] & Pick<Segment, 'videoUrl'>, videoProvider: string | null | undefined): ClipPost | null {
+  const post = seg.videoUrl ? postForNewTake(seg, videoProvider) : seg.post;
+  return post?.actionInWindow ? post : null;
+}
+
+/**
  * Subject text -> the full prompts sent to the vendor. Only the subject is ever
  * edited; the style fragment and the character's fixed description are
  * re-attached here, so no edit — human or AI — can drift the look of a shot.
@@ -825,6 +848,8 @@ async function composeFor(
   animationSubject: string,
   /** The video model this take is made with, when it is not the run's. */
   videoProvider?: string | null,
+  /** The prompt is for a take being made now (cut with postForNewTake), not text saved for later. */
+  newTake = false,
 ): Promise<{ framePrompt: string; animationPrompt: string }> {
   // A copied reference shot carries its whole instruction as its subject, and
   // no style: the reference frame is the look. No empty-scene guard either —
@@ -842,7 +867,8 @@ async function composeFor(
         hasPerson: seg.shotType === 'character',
         // The window of the NEXT take, not a stretch cut by hand from the last one.
         used: (() => {
-          const next = postForNewTake(seg, run?.videoProvider);
+          if (!newTake) return promptWindow(seg, run?.videoProvider);
+          const next = postForNewTake({ ...seg, animationSubject }, run?.videoProvider);
           return next?.actionInWindow ? next : null;
         })(),
       }),
@@ -898,6 +924,32 @@ export async function updateSegmentPrompts(args: {
     .where(eq(segments.id, seg.id))
     .returning();
   return updated;
+}
+
+/**
+ * The run's video model was switched: its copied shots without a clip yet were planned for the
+ * old one's clip length ("played 2× faster", 8 s of Veo). Their length, window and motion
+ * prompt are worked out again for the new one. Free; the words of the shot stay as they are.
+ */
+export async function refitForModel(runId: string, before: string | null, after: string | null): Promise<number> {
+  const { clipLengthFor, makesAnyLength } = await import('../social/modelFit');
+  const rows = await db.select().from(segments).where(eq(segments.runId, runId));
+  let changed = 0;
+  for (const seg of rows) {
+    if (!(seg.sceneUrl || seg.fitToShot) || seg.videoUrl || seg.post?.still || ['queued', 'video_working'].includes(seg.state)) continue;
+    const seconds = seg.endS - seg.startS;
+    const genLength = (makesAnyLength(before) || makesAnyLength(after) ? clipLengthFor(seconds, after) : seg.genLength) as GenLength;
+    const next = { ...seg, genLength };
+    // A window that fits the new clip is right for any model; one cut by hand stays.
+    const p = seg.post;
+    const keep = p?.toS != null ? p.toS <= clipSecondsFor(after, genLength) + 0.05 : Boolean(p?.fromS);
+    if (!keep) next.post = postForNewTake(next, after);
+    const { animationPrompt } = await composeFor(next, seg.frameSubject || seg.framePrompt, seg.animationSubject || seg.animationPrompt, after);
+    if (animationPrompt === seg.animationPrompt && genLength === seg.genLength && JSON.stringify(next.post) === JSON.stringify(seg.post)) continue;
+    await db.update(segments).set({ genLength, post: next.post, animationPrompt, updatedAt: new Date() }).where(eq(segments.id, seg.id));
+    changed++;
+  }
+  return changed;
 }
 
 /**
@@ -1005,7 +1057,7 @@ async function executeRegenerate(job: Job): Promise<void> {
     animationSubject = rewritten.animationPrompt;
   }
 
-  const { framePrompt, animationPrompt } = await composeFor(seg, frameSubject, animationSubject, run.videoProvider);
+  const { framePrompt, animationPrompt } = await composeFor(seg, frameSubject, animationSubject, run.videoProvider, true);
 
   await db
     .update(segments)
@@ -1060,6 +1112,7 @@ async function executeRegenerate(job: Job): Promise<void> {
           endFramePrompt: seg.endFramePrompt ? withFix(seg.endFramePrompt) : null,
           talentUrl,
           setUrls,
+          pullOut: await pullOutScale(seg).catch(() => null),
         },
         image: replicaImageProviderFor(run.imageProvider),
         aspectRatio: run.aspectRatio,
@@ -1078,12 +1131,14 @@ async function executeRegenerate(job: Job): Promise<void> {
         talentUrl,
         setUrls,
       });
+      const again = endFrameAgain(seg.frameQc, frameQc, endFrameUrl);
+      if (again.endFrameToVideo) seg.endFrameToVideo = true;
       await db
         .update(segments)
         .set({
           frameUrl,
           endFrameUrl,
-          frameQc,
+          ...again,
           frameHistory: withHistory(seg, 'redraw'),
           state: frameOnly ? 'frame_ready' : 'video_working',
           ...(frameOnly ? { attempts: seg.attempts + 1, qualityFlags: [], error: null } : {}),
@@ -1226,6 +1281,7 @@ async function executeRegenerate(job: Job): Promise<void> {
       photos: copied ? (seg.refUrls ?? []) : (await adRefsFor(seg).catch(() => [])).filter((r) => r.role === 'product').map((r) => r.url),
       motion: seg.animationSubject || animationPrompt,
       cameraFixed: Boolean(seg.cameraFixed),
+      post: seg.post,
       person: seg.shotType === 'character',
       ...(copied ? await clipReference(seg) : { referenceUrl: null }),
       ad: copied ? null : { styleId: seg.styleId },

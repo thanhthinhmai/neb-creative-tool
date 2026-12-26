@@ -19,7 +19,7 @@ Khi thấy **"Frames ready for your review"**, xem từng shot trong mục **Sho
 
 Cần soi kỹ:
 
-- Sản phẩm đúng hình dáng, màu, chữ và logo không méo.
+- Sản phẩm đúng hình dáng, màu, chữ và logo không méo. App soi theo loại sản phẩm: giày xem đế và dây, mỹ phẩm xem nhãn và nắp, túi xem khoá và quai…
 - Người, bối cảnh, góc máy giống video mẫu.
 - App tự kiểm tra và ghi chú các shot có vấn đề. Đọc ghi chú này trước.
 
@@ -42,6 +42,8 @@ Khi thấy **"Clone ready"** / **"VSL ready"**, mỗi clip có kết quả kiể
 - **✓ Clip checked: no problems found**: ổn.
 - **⚠ Clip check: worth a look**: nên xem lại.
 - **✕ Clip check: serious problem found**: nên làm lại.
+
+Dòng "the picture trembles more than the reference" nghĩa là clip rung hơn video mẫu. App chỉ báo, không tự làm lại: xem clip rồi quyết định.
 
 Clip hỏng (sản phẩm biến dạng, tay lỗi, nhân vật nhảy hình): **↻ Regenerate clip**. Nếu kiểm tra bỏ sót lỗi, bấm "Report a problem the check missed" để ghi lỗi rồi làm lại. Shot chưa có clip: **↻ Make clip**.
 
@@ -79,6 +81,16 @@ Bấm **Open in Editor** (nút sáng lên khi đã có clip).
 - App tự lưu ("Saved").
 
 Xuất video: **⤓ Export MP4 (1x)**. App render rồi tải về. **Formats & versions** cho phép làm thêm bản 4:5, 1:1, 16:9 miễn phí và tải lại các bản xuất cũ. Nếu thấy "Changed since export" thì bản tải về chưa có thay đổi mới nhất, cần xuất lại.
+
+## So với video mẫu
+
+Video làm từ một video mẫu và đã xuất: ở trang của video, bấm **Compare with reference**. Hai video chạy cùng lúc, video mẫu bên trái, video của bạn bên phải.
+
+- **Shot 1, 2, 3…**: nhảy tới đúng shot đó ở cả hai video.
+- **Speed**: **0.5x**, **0.25x** để soi chỗ giật, rung hoặc chữ bị méo.
+- **Sound**: nghe tiếng của bạn (**Yours**), của video mẫu (**Reference**) hoặc tắt (**Off**).
+
+Nếu đã đổi độ dài hoặc thứ tự clip trong Editor thì không còn nút chọn shot: hai video chỉ chạy cùng nhau từ đầu.
 
 ## Gửi cho người khác duyệt
 

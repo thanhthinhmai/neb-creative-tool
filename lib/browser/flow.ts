@@ -4,8 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Locator, Page } from 'playwright-core';
 import { accountInfo, attach, backgroundTab, BrowserBusy, busyHere, closeChromeNow, exclusive, profileDir, revealWindows, shared, slotsHere, type BrowserAccount } from './chrome';
+import { askPerson, lastingCheck, needsYouMessage, isNeedsYou, showTab } from './needsYou';
 import { clearFlags, knownAccounts, knownAllSync, rememberAccount, rememberBlocked, rememberCredits, rememberFlag, rememberVideoLengths } from './known';
-import { AllAccountsResting, blockedReason, WAIT_FOR_PACE_MS, WAIT_FOR_REST_MS, clearNeedsLogin, health, restNow, markNeedsLogin, noteFailure, noteStart, noteSuccess, orderOrWait } from '../accounts/health';
+import { AllAccountsResting, blockedReason, WAIT_FOR_PACE_MS, WAIT_FOR_REST_MS, clearNeedsLogin, health, restNow, markNeedsLogin, noteFailure, noteStart, noteSuccess, NEEDS_YOU_REASON, orderOrWait } from '../accounts/health';
 
 /**
  * How long an account Flow flagged for unusual activity ("We noticed some
@@ -182,6 +183,18 @@ async function staysOffFlow(page: Page): Promise<boolean> {
 }
 
 /** Open the tool's project, creating it the first time (or when it was deleted). */
+/** openProject; when it fails because the page asks for a person (a captcha, a notice), the error says that instead. */
+async function openProjectOrAsk(page: Page, account: BrowserAccount): Promise<void> {
+  try {
+    await openProject(page, account);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : '';
+    if (message.startsWith(FLOW_NEEDS_CONSENT) || message.startsWith(FLOW_NOT_SIGNED_IN)) throw err;
+    const what = await lastingCheck(page);
+    throw what ? new Error(needsYouMessage(account, what)) : err;
+  }
+}
+
 async function openProject(page: Page, account: BrowserAccount): Promise<void> {
   const saved = await savedProjectUrl(account);
   if (saved) {
@@ -852,7 +865,7 @@ export async function flowOrder(): Promise<BrowserAccount[]> {
 
 /** Errors about the account, not the prompt: another account can do the job. */
 const OTHER_ACCOUNT = (message: string) =>
-  message.startsWith(FLOW_OUT_OF_CREDITS) || message.startsWith(FLOW_LOW_CREDITS) || message.startsWith(FLOW_NEEDS_CONSENT) || message.startsWith(FLOW_NOT_SIGNED_IN);
+  message.startsWith(FLOW_OUT_OF_CREDITS) || message.startsWith(FLOW_LOW_CREDITS) || message.startsWith(FLOW_NEEDS_CONSENT) || isNeedsYou(message) || message.startsWith(FLOW_NOT_SIGNED_IN);
 
 /**
  * A job on one of the Flow accounts: first a free one (not used by this
@@ -920,7 +933,7 @@ const full = (account: BrowserAccount) => (apiMode() ? slotsHere(account) >= flo
 const preparing = new Map<BrowserAccount, Promise<unknown>>();
 function prepared(account: BrowserAccount, page: Page): Promise<void> {
   const prev = preparing.get(account) ?? Promise.resolve();
-  const next = prev.catch(() => undefined).then(() => openProject(page, account));
+  const next = prev.catch(() => undefined).then(() => openProjectOrAsk(page, account));
   preparing.set(account, next.catch(() => undefined));
   return next;
 }
@@ -948,7 +961,7 @@ async function runOn<T>(account: BrowserAccount, signal: AbortSignal | undefined
           clearNeedsLogin(`browser:${account}`);
           return out;
         }
-        await openProject(page, account);
+        await openProjectOrAsk(page, account);
         // A notice left open by an earlier job blocks every click.
         if (
           await page
@@ -974,10 +987,10 @@ async function runOn<T>(account: BrowserAccount, signal: AbortSignal | undefined
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         const id = `browser:${account}`;
-        if (message.startsWith(FLOW_NEEDS_CONSENT)) {
-          await rememberBlocked(account, message).catch(() => {});
-          // It needs the account holder: jobs go to the other accounts meanwhile.
-          noteFailure(id, { kind: 'quota', reason: 'a notice in the Flow window waits for you' });
+        if (message.startsWith(FLOW_NEEDS_CONSENT) || isNeedsYou(message)) {
+          // It needs the account holder: the window comes on the screen, jobs go to the other accounts meanwhile.
+          await askPerson(account, page, message);
+          noteFailure(id, { kind: 'quota', reason: NEEDS_YOU_REASON });
         }
         // Google flagged the account ("We noticed some unusual activity"): more jobs now
         // would look worse. Rest it 5, 10, then 30 minutes (flags in a row), and start its
@@ -1000,8 +1013,8 @@ async function runOn<T>(account: BrowserAccount, signal: AbortSignal | undefined
         if (message.startsWith(FLOW_NOT_SIGNED_IN)) {
           await rememberAccount(account, false, null).catch(() => {});
           markNeedsLogin(id, `${accountInfo(account).name} is not signed in.`);
-          // Signed out: its window comes back on the screen for the sign-in.
-          await revealWindows(account);
+          // Signed out: its window comes on the screen, on this tab, for the sign-in.
+          await showTab(account, page).catch(() => revealWindows(account));
         }
         if (/Start button is disabled/.test(message)) {
           const credits = await noteCredits(page, account, true).catch(() => null);

@@ -18,9 +18,11 @@ import { run as ffmpeg } from '../render/ffmpeg';
 import { envFile, resourcesDir } from '../paths';
 import { localPath } from '../storage';
 import { arenaOf, gensUsed, markArena } from './arena';
-import { exportReference, recheckFrames } from './clipQc';
+import { factsBlock } from '../products/facts';
+import { exportReference, qcNotesFor, recheckFrames } from './clipQc';
 import { type ClipQc, type FrameQc, type ShotVerdict } from './clipQcTypes';
-import { checkExport } from './exportQc';
+import { CAMERA_LINE_RULE } from './motionText';
+import { checkExport, plainCaptions } from './exportQc';
 
 const exec = promisify(execFile);
 
@@ -119,7 +121,9 @@ async function status(runId: string): Promise<string> {
     `Run "${run.name}" — status ${run.status} (awaiting_frame_review = frames drawn, no clips yet; approved/video stage = clips being made; ready = clips made).`,
     `Video ${fmt(run.audioSeconds)} s, ${segs.length} shots. Export: ${proj?.exportUrl ? `${proj.exportUrl} (rendered ${proj.exportedAt?.toISOString() ?? '?'})` : 'none yet'}.`,
     busyJobs.length ? `In progress: ${busyJobs.map((j) => `${j.kind}${j.segmentId ? ` shot ${segs.findIndex((s) => s.id === j.segmentId) + 1}` : ''} (${j.status})`).join(', ')}.` : 'Nothing in progress.',
-  ];
+    // The same facts the app's own checks are told.
+    factsBlock((await qcNotesFor({ runId, index: 0 })).product),
+  ].filter(Boolean);
   for (const s of segs) {
     const used = await gensUsed(s.id);
     lines.push(
@@ -237,7 +241,7 @@ How to work:
 4. Clip stage (status ready): for each clip compare to the reference's clip: the camera move and the product's motion (direction, amount, timing), the ending, hands (none added, none lost, no deformed fingers), the product staying the product through the whole clip (lettering not morphing, patches not sliding, colours holding, fabric not melting), glitches of 1–3 frames, sudden jumps. Check the dense sheets for short glitches.
 5. Fix in the cheapest way that works:
    - free: restore_take — put back an earlier take that was better; fade_out — only where the reference fades. A clip is never cut, stretched or zoomed to hide a fault: it is made again;
-   - one generation: regenerate_clip (optionally with new motion words; video_model "fallback" — the owner's fallback model — when the run's model refuses or keeps failing the shot), redraw_frame (at the clip stage this also makes a new clip from the new frame).
+   - one generation: regenerate_clip (optionally with new motion words; video_model "fallback" — the owner's fallback model — only when the run's model refuses the shot; never for too much motion or wrong timing: its clips are longer and get squeezed more, so they jerk), redraw_frame (at the clip stage this also makes a new clip from the new frame).
    After a generation, wait, then look again: a new take can fix one thing and break another. Compare takes and keep the best.
 6. Generations are limited per shot (status shows used/limit). Spend them where the defect is visible to a viewer (the product and talent faults under Judging always count as visible); do not burn them on what the viewer cannot see. When a shot is out of generations, keep its best take.
 7. When every clip is as good as you can get it: export, look_export (the whole video at 10 frames a second and the measured export check), fix anything new (cuts, black or frozen frames, length), then finish with every shot's verdict.
@@ -405,10 +409,10 @@ export function qcAgentKit(runId: string, opts: { autoFix?: boolean; review?: { 
     },
 
     regenerate_clip: {
-      description: "Make the shot's clip again from its current frame(s) — one generation. Optionally new motion words (replace the current motion text), or the fallback video model ('fallback', set by the owner) when the run's model refuses or keeps failing the shot.",
+      description: "Make the shot's clip again from its current frame(s) — one generation. Optionally new motion words (replace the current motion text), or the fallback video model ('fallback', set by the owner), only when the run's model refuses the shot.",
       shape: {
         shot: z.number().int(),
-        motion: z.string().optional().describe('The new motion text, complete.'),
+        motion: z.string().optional().describe(`The new motion text, complete. ${CAMERA_LINE_RULE}`),
         video_model: z.enum(['fallback']).optional().describe("'fallback' = the owner's fallback video model (Settings › QC & auto-fix); refused when none is set or it is the run's own model."),
         drop_end_frame: z.boolean().optional().describe('Make it from the start frame only (no end frame to land on). The first fix for a picture jump inside the shot when the shot has an end frame: the jump is almost always the video model cutting to it.'),
       },
@@ -535,7 +539,7 @@ export function qcAgentKit(runId: string, opts: { autoFix?: boolean; review?: { 
         const stale = segs.some((s) => proj.exportedAt && s.updatedAt > proj.exportedAt);
         const speed = run.speed && run.speed > 0 ? run.speed : 1;
         // Each shot against its own stretch of the reference (a clone that skipped shots is on its own timeline).
-        const res = await checkExport({ exportUrl: proj.exportUrl, ...(await exportReference(runId, segs, speed)) });
+        const res = await checkExport({ exportUrl: proj.exportUrl, ...(await exportReference(runId, segs, speed)), captions: plainCaptions(segs, speed, proj.captionStyle?.overlayLook === 'caption') });
         const dir = await mkdtemp(path.join(os.tmpdir(), 'qca-exp-'));
         try {
           const out = path.join(dir, 'e.jpg');

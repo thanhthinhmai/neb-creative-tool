@@ -12,8 +12,9 @@ import { localPath } from '../storage';
 import { namesFrom } from '../providers/promptSafety';
 import { imageBlock, isMock, photoQuarters, qcModel, quartersAddDetail, structured } from './analyze';
 import { referenceFrame } from './build';
-import { disputeIssues, localChanges, measureClip, measureIssues } from './clipMeasure';
-import { FRAME_QC_KINDS, QC_KINDS, type Box, type ClipQc, type FrameQc, type FrameQcIssue, type MustKind, type PromptSuggestion, type QcIssue, type QcKind, type QcMark, type ShotMust } from './clipQcTypes';
+import { disputeIssues, localChanges, measureClip, measureIssues, type AppTransition } from './clipMeasure';
+import type { ClipPost } from './templateTypes';
+import { endFrameAgain, FRAME_QC_KINDS, QC_KINDS, type Box, type ClipQc, type FrameQc, type FrameQcIssue, type MustKind, type PromptSuggestion, type QcIssue, type QcKind, type QcMark, type ShotMust } from './clipQcTypes';
 import { clipFaceIssues, faceCheckOn, frameFaceIssues } from './faceMeasure';
 import { clipGradeIssues, gradeCheckOn } from './gradeMeasure';
 import { missesText, placeOf, regionMisses } from './qcMisses';
@@ -21,6 +22,9 @@ import { arenaOf } from './arena';
 import { setFramesFor } from './setFrames';
 import { edgeDifference } from './sameImage';
 import { forkCacheOn } from '../claudeCode/forkCache';
+import { PARTS_TO_CHECK } from './productParts';
+import { settledStart } from './video';
+import { CAMERA_LINE_RULE } from './motionText';
 
 /**
  * The automatic checks of a Social shot — the in-app half of the social-qc
@@ -56,7 +60,7 @@ const QcModel = z.object({
   ),
   suggestion: z
     .object({
-      motion: z.string().describe('The whole new text of the MOTION field.'),
+      motion: z.string().describe(`The whole new text of the MOTION field. ${CAMERA_LINE_RULE}`),
       why: z.string().describe('Which words caused the defect and what changed, in one sentence.'),
     })
     .nullable()
@@ -175,6 +179,8 @@ same and only the reach, speed, timing or the hand's pose differ a little.
 Where the reference is missing, or our product differs so the reference's
 place does not exist on it, judge the path MOTION asks for.
 
+${PARTS_TO_CHECK}
+
 PROPS. A tool or prop in use (a lint roller, a steamer, a hanger, a box) must
 stay the one in the START FRAME: its handle, shape, material and colour. When
 in OUR CLIP it is plainly another design (a short wooden handle becomes a
@@ -185,7 +191,11 @@ a prop that only differs from the reference's.
 Camera: the clip has been edited — sped up to fit the shot and sometimes with
 a slow push-in added — so a steady zoom across moments is a push, not a jump.
 Call a jump only when two consecutive moments are clearly a different
-composition (a cut). A camera move unlike the reference is minor.
+composition (a cut). A camera move unlike the reference is minor — but not
+when it goes too far and cuts what the shot is there to show: a name, number,
+patch or logo that the REFERENCE keeps whole in the picture at that moment and
+OUR CLIP cuts at the edge or loses is camera_mismatch, severe. Compare the
+same mark at the same moment; a mark the reference cuts too is no fault.
 
 Not defects: the small "Veo" watermark in a corner; hands that the reference
 also has at that moment; motion blur and compression softness; the product
@@ -566,6 +576,74 @@ export async function shotReferenceFor(seg: ShotPlace & { runId: string }): Prom
   return r && w ? { url: r.url, ...w } : null;
 }
 
+/** When a clone's shot starts with its product in place, which the reference reaches a moment in (video.ts settledStart); null otherwise. */
+export async function settledOf(runId: string, refStartS: number, seconds: number): Promise<number | null> {
+  const [p] = await db.select({ analysis: socialProjects.analysis }).from(socialProjects).where(eq(socialProjects.runId, runId));
+  const a = p?.analysis as { detected?: { index: number; startS: number }[]; shots?: { index: number; settledS?: number | null }[] } | null | undefined;
+  const at = a?.detected?.find((d) => Math.abs(d.startS - refStartS) < 0.05);
+  return at ? settledStart(a?.shots?.find((s) => s.index === at.index)?.settledS, seconds) : null;
+}
+
+/** The seconds at each edge of a fitted clip that carry the app's own whip or flash (lib/social/transitions.ts). */
+export function appTransition(post: ClipPost | null | undefined): AppTransition | null {
+  const inS = Math.max(post?.whipInS ?? 0, post?.flashInS ?? 0);
+  const outS = Math.max(post?.whipOutS ?? 0, post?.flashOutS ?? 0);
+  return inS > 0 || outS > 0 ? { inS, outS } : null;
+}
+
+/** A stretch's fade to black at its end: how long before the end it is half dark, and how long it is black. Null = no fade. */
+export interface EndFade {
+  halfS: number;
+  blackS: number;
+}
+
+/** Read from the mean luma of the stretch's last 1.2 s against its middle. */
+export async function endFade(file: string, startS: number, seconds: number): Promise<EndFade | null> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'clip-dark-'));
+  try {
+    const fps = 30;
+    const span = Math.max(0.3, seconds - 0.03);
+    await ffmpeg(['-ss', Math.max(0, startS).toFixed(3), '-t', span.toFixed(3), '-i', file, '-an', '-vf', `fps=${fps},scale=16:28:flags=area,format=gray`, '-f', 'rawvideo', 'l.raw'], { cwd: dir });
+    const raw = await readFile(path.join(dir, 'l.raw'));
+    const size = 16 * 28;
+    const luma = Array.from({ length: Math.floor(raw.length / size) }, (_, k) => raw.subarray(k * size, (k + 1) * size).reduce((n, v) => n + v, 0) / size);
+    if (luma.length < 6) return null;
+    const lit = Math.max(...luma.slice(Math.floor(luma.length * 0.2), Math.ceil(luma.length * 0.6)));
+    if (lit < 20) return null;
+    const tail = (limit: number) => {
+      let n = 0;
+      while (n < luma.length && luma[luma.length - 1 - n] < limit) n++;
+      return Math.round((n / fps) * 100) / 100;
+    };
+    const halfS = tail(lit * 0.5);
+    return halfS > 0 ? { halfS, blackS: tail(Math.max(3, lit * 0.06)) } : null;
+  } catch {
+    return null;
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/**
+ * Both fade out, ours to black clearly sooner: the picture is cut short (Longhorns shot 6: black for
+ * 0.17 s where the reference is still fading). A note, not a remake: the fix is the app's own fade.
+ */
+export function fadeIssue(ours: EndFade | null, ref: EndFade | null): QcIssue | null {
+  if (!ours || !ref || ours.blackS - ref.blackS < 0.1) return null;
+  return { kind: 'ending_wrong', severity: 'minor', note: `the fade is over too soon: ours is black for its last ${ours.blackS.toFixed(2)}s, the reference for ${ref.blackS.toFixed(2)}s`, atS: null };
+}
+
+/** What the picture check must not take for a fault of the clip at its edges. */
+function edgeNotes(t: AppTransition | null, seconds: number, dark: boolean): string[] {
+  const out: string[] = [];
+  if (t) {
+    const where = [t.inS > 0 ? `the first ${t.inS.toFixed(2)}s` : null, t.outS > 0 ? `the last ${t.outS.toFixed(2)}s (from ${(seconds - t.outS).toFixed(2)}s)` : null].filter(Boolean).join(' and ');
+    out.push(`TRANSITION: the app itself adds the reference's transition to OUR CLIP in ${where}: blur, a doubled or ghosted picture, a brighter picture and a quick zoom or tilt there are intended. Do not report them.`);
+  }
+  if (dark) out.push('ENDING: the REFERENCE itself fades to black at the end of this shot. A dark or black end of OUR CLIP is right; do not report it.');
+  return out;
+}
+
 export async function checkClip(args: {
   clipUrl: string;
   /** The shot's place in the run; its length is what the clip must fill. */
@@ -585,6 +663,8 @@ export async function checkClip(args: {
   shot?: { runId: string; index: number } | null;
   /** The lettering marks to crop; read from the shot's saved frame check when not given (the QC eval passes them). */
   marks?: QcMark[] | null;
+  /** The shot's clip edit: its whip and flash at the edges are the app's own, not faults of the clip. */
+  post?: ClipPost | null;
   /** A script ad's shot (no reference video): checked against its own frame and motion, in its style. */
   ad?: { styleId: string | null } | null;
 }): Promise<ClipQc> {
@@ -605,11 +685,15 @@ export async function checkClip(args: {
     issues.push({ kind: 'short_clip', severity: 'minor', note: `${length.toFixed(2)}s for a ${seconds.toFixed(2)}s shot`, atS: null });
   }
 
+  const transition = appTransition(args.post);
   // Measured against the reference (lib/social/clipMeasure.ts): timing, amount,
   // the settled end, jumps, drift. Free, no AI; runs even when the picture check is off.
   const refFile = args.referenceUrl ? localPath(args.referenceUrl) : null;
-  const measure = refFile ? await measureClip(file, Math.min(seconds, length), { file: refFile, startS: refStartS }, { person: args.person }).catch(() => null) : null;
+  const measure = refFile ? await measureClip(file, Math.min(seconds, length), { file: refFile, startS: refStartS }, { person: args.person, transition, plannedStill: args.cameraFixed, settledS: args.shot ? await settledOf(args.shot.runId, refStartS, seconds).catch(() => null) : null }).catch(() => null) : null;
   if (measure) issues.push(...measureIssues(measure));
+  const refFade = refFile ? await endFade(refFile, refStartS, seconds) : null;
+  const fade = refFade ? fadeIssue(await endFade(file, 0, Math.min(seconds, length)), refFade) : null;
+  if (fade) issues.push(fade);
   // The person framed as in the reference (face size and place), measured: notes only (lib/social/faceMeasure.ts).
   if (refFile && args.person && faceCheckOn()) issues.push(...(await clipFaceIssues(file, refFile, refStartS, Math.min(seconds, length)).catch(() => [])));
   // The colours held from the start frame (no darkening, washing out or tint by the video model), measured: notes only (lib/social/gradeMeasure.ts).
@@ -643,6 +727,7 @@ export async function checkClip(args: {
         { type: 'text', text: `Asked of the clip: ${args.motion}\nCamera fixed: ${args.cameraFixed ? 'yes' : 'no'}` },
         ...(args.ad ? await adNotes(args.shot?.runId ?? '', args.ad.styleId, args.shot?.index ?? null) : await qcNotesFor(args.shot, 'clip').then((n) => notesText(n)).then((t) => (t ? [{ type: 'text' as const, text: t }] : []))),
         ...(must.length ? [{ type: 'text' as const, text: mustText(must) }] : []),
+        ...edgeNotes(transition, seconds, refFade != null).map((text) => ({ type: 'text' as const, text })),
         ...closeUps,
         ...(last
           ? [
@@ -775,6 +860,8 @@ Severe = a viewer would notice it, or the video made from it would be wrong:
 any wrong side, wrong number or name, a missing or misplaced patch, clearly
 wrong framing or proportions, added text, an illustration. Minor = small
 differences worth a look.
+
+${PARTS_TO_CHECK}
 
 BUYER TEST. Before calling a hands_or_set or other finding severe, ask: would a
 shopper who sees this ad and then gets the product feel misled about it, or
@@ -1179,7 +1266,7 @@ export async function recheckFrames(segmentId: string): Promise<FrameQc | null> 
   // check and its findings are kept, and the caller is told (UI test 2026-12-01: a failed recheck
   // wiped three findings and the form said "Saved — checked again").
   if (frameQc?.error && !frameQc.issues.length) throw new Error(`The check did not finish: ${frameQc.error}`);
-  if (frameQc) await db.update(segments).set({ frameQc }).where(eq(segments.id, segmentId));
+  if (frameQc) await db.update(segments).set(endFrameAgain(seg.frameQc, frameQc, seg.endFrameUrl)).where(eq(segments.id, segmentId));
   return frameQc;
 }
 

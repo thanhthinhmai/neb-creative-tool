@@ -357,7 +357,7 @@ async function store() {
     const { postLink, videoTag } = await import('../lib/sales/sources');
     const [p1] = await db.select().from(sch.socialProjects).where(eq(sch.socialProjects.name, 'v1'));
     const jersey = (await rowOf('Team Jersey (Home)')).productId!;
-    const { updateProduct, listProducts: lib, ownPhotos } = await import('../lib/products/store');
+    const { updateProduct, listProducts: lib, libraryMatch } = await import('../lib/products/store');
     await updateProduct(brand, jersey, { productName: 'Product 1' });
     t('db: a system without links offers none for a video', (await St.videoSales(brand, p1.runId!)).links.length === 0 && (await rowOf('Product 1')).sources.length === 0);
     const url = postLink('https://example.com/products/home-jersey', 'tiktok', p1.runId!);
@@ -396,7 +396,7 @@ async function store() {
     // Photos of our own on a library product.
     const pics = ['/generated/a1.jpg', '/generated/b2.jpg'];
     await updateProduct(brand, jersey, { photos: pics });
-    t('db: own photos found by its page however written', JSON.stringify(await ownPhotos(brand, ['https://www.example.com/products/home-jersey?variant=1'])) === JSON.stringify(pics) && (await ownPhotos(brand, [null, 'https://example.com/products/another'])).length === 0);
+    t('db: own photos found by its page however written', JSON.stringify((await libraryMatch(brand, ['https://www.example.com/products/home-jersey?variant=1'])).photos) === JSON.stringify(pics) && (await libraryMatch(brand, [null, 'https://example.com/products/another'])).photos.length === 0);
     t('db: only photos stored here, 8 at most', (await fails(() => updateProduct(brand, jersey, { photos: ['https://x.test/a.jpg'] }), /Upload/)) === true && (await fails(() => updateProduct(brand, jersey, { photos: [...Array(9)].map((_, i) => `/generated/${i}.jpg`) }), /At most 8/)) === true);
     await updateProduct(brand, jersey, { facts: 'x' });
     t('db: changing something else keeps the photos', (await lib(brand)).find((p) => p.id === jersey)?.photos.length === 2);

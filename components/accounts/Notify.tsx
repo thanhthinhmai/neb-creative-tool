@@ -14,7 +14,7 @@ interface Settings {
 }
 
 const KINDS: { kind: Kind; label: string }[] = [
-  { kind: 'needs-login', label: 'An account needs signing in again' },
+  { kind: 'needs-login', label: 'An account needs you (sign in again, answer a check)' },
   { kind: 'all-resting', label: 'Every account of a kind is resting' },
   { kind: 'proxy-down', label: 'A proxy in use stops working' },
   { kind: 'ip-change', label: 'A proxy in use changes its IP' },

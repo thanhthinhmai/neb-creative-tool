@@ -53,7 +53,11 @@ export const ReferenceShot = z.object({
         what: z.string().describe('What moves, where it starts, which way it goes, what it passes over, where it stops. A hold is a beat too ("holds still").'),
       }),
     )
-    .describe('The movement in order, from THROUGH THE SHOT and FAST PART: 1–5 beats covering the whole shot. One beat for one steady move or a still shot.'),
+    .describe('The movement in order, from THROUGH THE SHOT, OPENING and FAST PART: 1–5 beats covering the whole shot. One beat for one steady move or a still shot.'),
+  settledS: z
+    .number()
+    .nullish()
+    .describe('Only for a shot with OPENING tiles where the PRODUCT itself swings, turns or drops into place and then holds: seconds into the shot when it is in place. Null otherwise.'),
   motionAmount: z
     .enum(MOTION_AMOUNTS)
     .describe('still = almost nothing moves; subtle = small slow movement; moderate = a clear action; large = the subject or camera travels far.'),
@@ -63,7 +67,7 @@ export const ReferenceShot = z.object({
   productDetails: z
     .array(z.string())
     .describe('Each part of the product this shot shows, e.g. "front, full garment", "left sleeve patch, close", "cuff trim".'),
-  onScreenText: z.string().describe('Any text overlaid on the frame, verbatim; empty string if none.'),
+  onScreenText: z.string().describe('Any text overlaid on the frame, verbatim; empty string if none. Text that changes within the shot is written part by part with an arrow: "first line → next line" (never " / ").'),
   textPosition: z.enum(TEXT_POSITIONS).nullable().describe('Where the on-screen text sits; null if none.'),
   textSize: z
     .enum(TEXT_SIZES)
@@ -132,7 +136,7 @@ export const ShotSpec = z.object({
     ),
   useEndFrame: z
     .boolean()
-    .describe('replicate: true when the last frame shows something the first does not (the garment turns, a hand moves in or out), so it is redrawn too; false when only the camera pushes in, zooms or pans.'),
+    .describe('replicate: true when the last frame shows something the first does not (the garment turns, a hand moves in or out), so it is redrawn too; false when only the camera pushes in, zooms or pans; true for a pull-out that ends on parts the first frame does not show.'),
   photoMove: z.enum(PHOTO_MOVES).nullable().describe('Camera move over the photo, for photo shots.'),
   framePrompt: z
     .string()
@@ -142,10 +146,13 @@ export const ShotSpec = z.object({
   motionPrompt: z
     .string()
     .describe(
-      'replicate: for an image-to-video model that starts from that frame — what moves, how much, in what order over the shot, and the camera, as in the reference. ai: ONE small action. Empty otherwise.',
+      'replicate: for an image-to-video model that starts from that frame — what moves in the scene, how much, in what order over the shot, as in the reference. No camera here (cameraPrompt). Exactly "Nothing moves." when only the camera moves or nothing does. ai: ONE small action. Empty otherwise.',
     ),
   // Optional here: suggestions, extra scenes and plans saved before it have none.
   sameSetAs: z.number().int().nullable().optional(),
+  productChanges: z.boolean().optional(),
+  stateStart: z.string().optional(),
+  stateEnd: z.string().optional(),
   hasPerson: z.boolean().describe('True if a face is visible in the shot (hands alone do not count).'),
   overlayText: z
     .string()
@@ -171,6 +178,20 @@ export const PlannedShotModel = ShotSpec.extend({
     .describe(
       'replicate/ai: the refIndex of an EARLIER shot filmed in the same place (same background, surface, props and light), so the two are drawn as one set; null when this is the first shot in its place.',
     ),
+  cameraPrompt: z
+    .string()
+    .describe('replicate: the camera move alone, with its measured amount and timing ("A slow, steady push-in, about 12% closer over the shot."), or "Static camera.". Empty otherwise.'),
+  productChanges: z
+    .boolean()
+    .describe(
+      'replicate: true when the PRODUCT ends the shot in another state or showing another side than it starts: turned, flipped, opened, closed, unwrapped, taken out, put together, a part added or removed, filled, switched on — by itself or by a hand. False when a hand only touches, strokes or points at it, and when only the camera moves.',
+    ),
+  stateStart: z
+    .string()
+    .describe('replicate with productChanges: one sentence, the state or side of OUR product in the FIRST frame ("Its lights are off, every window dark."). Empty otherwise.'),
+  stateEnd: z
+    .string()
+    .describe('replicate with productChanges: one sentence, its state or side in the LAST frame ("Its lights are on: every window glows warm amber."). Empty otherwise.'),
   refIndex: z.number().int().describe('The reference shot this rebuilds.'),
   note: z.string().describe('One line on how this maps to the reference.'),
   advice: z
@@ -213,8 +234,13 @@ export type ClonePlanModel = z.infer<typeof ClonePlanModel>;
 export type ShotSpecT = z.infer<typeof ShotSpec>;
 /** An alternative way to build a shot (plans from before shots were copied). */
 export type ShotSuggestion = ShotSpecT & { label: string; reason: string };
-export type PlannedShot = Omit<z.infer<typeof PlannedShotModel>, 'sameSetAs'> & {
+/** As stored: the camera is joined into motionPrompt ("… Camera: …"), so an edit or a rewrite keeps one text. */
+export type PlannedShot = Omit<z.infer<typeof PlannedShotModel>, 'sameSetAs' | 'cameraPrompt' | 'productChanges' | 'stateStart' | 'stateEnd'> & {
   sameSetAs?: number | null;
+  productChanges?: boolean;
+  /** What our product looks like in the first and in the last frame, when it changes in the shot; swap itself goes to both. */
+  stateStart?: string;
+  stateEnd?: string;
   suggestions: ShotSuggestion[];
 };
 /**

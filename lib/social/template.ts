@@ -149,6 +149,7 @@ export async function saveTemplateFromProject(args: {
       endS: s.endS,
       genLength: s.genLength,
       sceneAt: src?.sceneAt ?? Math.min(s.endS - 0.05, s.startS + 0.06),
+      endFrameToVideo: s.endFrameUrl ? s.endFrameToVideo : undefined,
       sceneEndAt: s.endFrameUrl ? (src?.sceneEndAt ?? Math.max(s.startS, s.endS - 0.45)) : null,
       view: v?.view ?? (s.frameSubject || s.framePrompt),
       endView: s.endFrameUrl ? (v?.endView ?? null) : null,
@@ -238,6 +239,8 @@ export async function startFromTemplate(args: {
   textMode?: 'onscreen' | 'captions' | 'none';
   talent?: string | null;
   productFacts?: string | null;
+  /** The library product it is for. */
+  productId?: string | null;
 }): Promise<{ projectId: string }> {
   const [template] = await db.select().from(socialTemplates).where(eq(socialTemplates.id, args.templateId));
   if (!template) throw new Error('Template not found');
@@ -265,6 +268,7 @@ export async function startFromTemplate(args: {
       templateId: template.id,
       // What the user stated is a fact for the checks too (editable on the run page).
       productFacts: [args.productFacts, args.attributes, args.brief].filter(Boolean).join('\n') || null,
+      productId: args.productId ?? null,
       status: 'adapting',
     })
     .returning({ id: socialProjects.id });
@@ -289,6 +293,7 @@ export async function startFromTemplate(args: {
         productName: args.productName,
         brief: args.brief,
         attributes: args.attributes,
+        facts: args.productFacts,
         photos: args.photos.map((p) => p.url),
       });
       await voiceFromTemplate(project.id, { ...template, adKind: args.adKind ?? template.adKind, voiceId: args.voiceId ?? template.voiceId }, {

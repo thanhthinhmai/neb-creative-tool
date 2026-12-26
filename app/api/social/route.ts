@@ -14,6 +14,7 @@ import { isMock } from '@/lib/social/analyze';
 import { AD_KINDS, type AdKind } from '@/lib/voice/adapt';
 import { stampCreator } from '@/lib/library/creator';
 import { currentUser } from '@/lib/auth/server';
+import { productIdIn } from '@/lib/products/store';
 import { formIds } from '@/lib/channels/input';
 import { tagVideo } from '@/lib/channels/targets';
 import { withIdempotency } from '@/lib/api/idempotency';
@@ -119,6 +120,8 @@ async function postHandler(req: Request) {
   const photoUrls: { url: string }[] = [];
   for (const p of photos) photoUrls.push({ url: await saveProductPhoto(Buffer.from(await p.arrayBuffer()), p.name) });
 
+  // Picked in the library (/create?product=<id>): facts corrected later can go back to it.
+  const productId = await productIdIn(brand.id, form.get('productId'));
   const [project] = await db
     .insert(socialProjects)
     .values({
@@ -130,6 +133,7 @@ async function postHandler(req: Request) {
       styleId,
       adKind: AD_KINDS.includes(adKind as AdKind) ? (adKind as AdKind) : 'social',
       productFacts,
+      productId,
       talent,
       voiceId,
       // A UGC or VSL reads captions following the voice; a Social clone keeps the reference's on-screen text.

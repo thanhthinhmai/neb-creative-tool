@@ -1082,6 +1082,7 @@
                       "cut",
                       "jump",
                       "flash",
+                      "caption",
                       "black",
                       "frozen",
                       "sound"
@@ -1280,6 +1281,7 @@
             "same",
             "suggestion",
             "drop_end_frame",
+            "send_end_frame",
             "redraw_frame",
             "zoom_out"
           ]

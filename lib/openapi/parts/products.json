@@ -535,7 +535,7 @@
         },
         "facts": {
           "type": "string",
-          "maxLength": 2000
+          "maxLength": 4000
         },
         "tags": {
           "oneOf": [
@@ -561,6 +561,11 @@
             "example": "/generated/3f2a9c.jpg"
           },
           "description": "The addresses POST /api/products/photos gave; the whole list, in place of the one before."
+        },
+        "factsWere": {
+          "type": "string",
+          "description": "PATCH only, sent with facts: the facts before the edit, on a video. Then only the lines changed between the two are changed on the product, and other fields are ignored.",
+          "example": "100% cotton"
         }
       }
     },

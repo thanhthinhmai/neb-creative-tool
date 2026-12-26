@@ -262,6 +262,42 @@ function stickerLook(at: (x: number, y: number) => number[], b: { x0: number; x1
   return { textColour: '#FFFFFF', textOutline: hex(outline), ...(glow ? { textGlow: hex(glow) } : {}) };
 }
 
+/** The outline of plain white letters drawn with a black line round them. */
+export const STROKE = '#000000';
+
+/**
+ * White letters in a thin black outline on a light picture. The three colour groups miss it (the
+ * light cloth behind joins the letters' group), and the clone's bold outlined title came out thin
+ * and soft (Georgia, 2026-12-25). Read from the letters' upper and left edges, where a soft
+ * shadow — which falls down and to the right — leaves nothing dark. Only where the picture is
+ * light: on a dark one an outline cannot be told from the picture, and another shot says it.
+ */
+export function blackStroke(at: (x: number, y: number) => number[], b: { x0: number; x1: number; y0: number; y1: number }, W: number, H: number): boolean {
+  const lh = b.y1 - b.y0 + 1;
+  const near = Math.max(2, Math.round(lh * 0.14));
+  const far = Math.max(near + 2, Math.round(lh * 0.32));
+  const white = (x: number, y: number) => Math.min(...at(x, y)) >= 215;
+  // [left edges, upper edges]: both must carry the line.
+  const light = [0, 0];
+  const dark = [0, 0];
+  for (let y = Math.max(b.y0, far); y <= Math.min(b.y1, H - 1); y++) {
+    for (let x = Math.max(b.x0, far); x <= Math.min(b.x1, W - 1); x++) {
+      if (!white(x, y)) continue;
+      for (const [k, dx, dy] of [[0, -1, 0], [1, 0, -1]]) {
+        if (white(x + dx, y + dy)) continue;
+        // Past the line the picture must be light again, or there is nothing to tell the line from.
+        if (luma(at(x + dx * far, y + dy * far)) < 120) continue;
+        light[k]++;
+        let low = 255;
+        for (let d = 1; d <= near; d++) low = Math.min(low, luma(at(x + dx * d, y + dy * d)));
+        if (low < 60) dark[k]++;
+      }
+    }
+  }
+  if (process.env.TEXT_DEBUG) console.log(`[look] black line on ${dark} of ${light} light edges`);
+  return light[0] + light[1] >= 25 && [0, 1].every((k) => dark[k] >= light[k] * 0.6);
+}
+
 /**
  * The overlay's colours, from the pixels inside its OCR boxes:
  *   plate    the ring just outside the box is one flat colour (a plate bigger
@@ -293,6 +329,7 @@ export async function textLook(file: string, lines: TextLine[]): Promise<TextLoo
   if (bw * bh < 60) return null;
   const sticker = stickerLook(at, { x0, x1, y0, y1 }, W, H);
   if (sticker) return sticker;
+  if (blackStroke(at, { x0, x1, y0, y1 }, W, H)) return { textColour: '#FFFFFF', textOutline: STROKE };
   const grid: number[][] = [];
   for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) grid.push(at(x, y));
   const mean = (ps: number[][]) => [0, 1, 2].map((c) => ps.reduce((sum, q) => sum + q[c], 0) / Math.max(1, ps.length));
@@ -524,7 +561,23 @@ export async function measureOnScreenText<S extends ShotInfo>(shots: S[], detect
       out.push(s);
     }
   }
-  return oneLookPerText(out);
+  return oneCaptionLook(oneLookPerText(out));
+}
+
+/**
+ * The captions of one ad are one style, whatever each says (the user's rule): lines sitting at the same
+ * height and about the same size are unified like one text (oneLookPerText). Measured apart, the white
+ * captions of the book nook came back brown, dark grey and cream (2026-12-25). A title elsewhere, bigger,
+ * on a plate or glowing, keeps its own look.
+ */
+export function oneCaptionLook<S extends ShotInfo & TextLook>(shots: S[]): S[] {
+  const plain = shots.filter((s) => s.onScreenText?.trim() && s.textY != null && s.textHeight != null && !s.textPlate && !s.textGlow);
+  let best: S[] = [];
+  for (const c of plain) {
+    const near = plain.filter((s) => Math.abs(s.textY! - c.textY!) <= 0.03 && Math.max(s.textHeight!, c.textHeight!) <= 1.3 * Math.min(s.textHeight!, c.textHeight!));
+    if (near.length > best.length) best = near;
+  }
+  return best.length < 2 ? shots : unifyLooks(shots, [best]);
 }
 
 /** How far apart (luma, 0–255) the fills measured for one text may be before none is believed. */
@@ -544,8 +597,12 @@ export function oneLookPerText<S extends ShotInfo & TextLook>(shots: S[]): S[] {
     const key = s.onScreenText?.trim() ? normText(s.onScreenText) : '';
     if (key) groups.set(key, [...(groups.get(key) ?? []), s]);
   }
+  return unifyLooks(shots, [...groups.values()]);
+}
+
+function unifyLooks<S extends ShotInfo & TextLook>(shots: S[], groups: S[][]): S[] {
   const fix = new Map<S, Partial<S>>();
-  for (const group of groups.values()) {
+  for (const group of groups) {
     const measured = group.filter((s) => s.textY != null);
     if (measured.length < 2) continue;
     const median = (vs: number[]) => [...vs].sort((a, b) => a - b)[Math.floor(vs.length / 2)];
@@ -561,7 +618,10 @@ export function oneLookPerText<S extends ShotInfo & TextLook>(shots: S[]): S[] {
     const agree = Math.max(...lumas) - Math.min(...lumas) <= LOOK_AGREE && (plates === 0 || plates === measured.length);
     // Agreeing: the look of the shot with the median fill.
     const pick = measured[lumas.indexOf(median(lumas))];
-    const look: TextLook = agree ? { textColour: pick.textColour, textOutline: pick.textOutline, textPlate: pick.textPlate, textGlow: pick.textGlow } : {};
+    // One shot alone can take a dark thing behind the letters for their line: most of the shots must say it.
+    const strokes = measured.filter((s) => s.textOutline === STROKE);
+    const stroked = strokes.length > measured.length / 2 ? strokes[0] : null;
+    const look: TextLook = !stroked && strokes.length && plates === 0 ? {} : stroked && plates === 0 ? { textColour: stroked.textColour, textOutline: STROKE } : agree ? { textColour: pick.textColour, textOutline: pick.textOutline, textPlate: pick.textPlate, textGlow: pick.textGlow } : {};
     for (const s of group) fix.set(s, { textY: y, ...(height != null ? { textHeight: height } : {}), textColour: look.textColour, textOutline: look.textOutline, textPlate: look.textPlate, textGlow: look.textGlow } as Partial<S>);
   }
   return shots.map((s) => {

@@ -70,6 +70,8 @@ function onDeveloperRoute(key: string): boolean {
 const SEEDVIS_MODEL = process.env.GROK_SEEDVIS_MODEL || 'grok-imagine-video-1.5';
 /** The lengths Grok makes on Seedvis. */
 const SEEDVIS_LENGTHS = [6, 10, 15] as const;
+/** xAI's own API: any whole number of seconds. */
+const XAI_LENGTHS = Array.from({ length: 15 }, (_, i) => i + 1);
 
 const SEEDVIS: Service = { env: 'GROK_VIDEO_API_KEY', label: 'Grok (Seedvis)', server: serverOf, only: onDeveloperRoute };
 
@@ -180,11 +182,11 @@ export class GrokVideoProvider implements VideoProvider {
 
   /**
    * With a Seedvis key 6/10/15 s, and a clip made elsewhere is asked for the
-   * same length. Otherwise any whole number of seconds from 1 to 15; the
-   * domain's lengths all fit.
+   * same length. Otherwise any whole number of seconds from 1 to 15: a
+   * copied shot asks for just what it needs (lib/social/modelFit.ts).
    */
   get supportedLengths(): readonly number[] {
-    return hasSeedvisKey() ? SEEDVIS_LENGTHS : [4, 5, 8];
+    return hasSeedvisKey() ? SEEDVIS_LENGTHS : XAI_LENGTHS;
   }
 
   async generate(req: VideoRequest): Promise<VideoResult> {

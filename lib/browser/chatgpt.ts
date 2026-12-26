@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { Locator, Page } from 'playwright-core';
-import { accountInfo, attach, backgroundTab, BrowserBusy, busyHere, exclusive, revealWindows, type BrowserAccount } from './chrome';
+import { accountInfo, attach, backgroundTab, BrowserBusy, busyHere, exclusive, type BrowserAccount } from './chrome';
 import { knownAccounts, rememberAccount, rememberBlocked } from './known';
-import { clearNeedsLogin, markNeedsLogin, noteFailure, noteStart, noteStrike, noteSuccess, orderOrWait, restNow } from '../accounts/health';
+import { askPerson, isNeedsYou, lastingCheck, needsYouMessage, showTab } from './needsYou';
+import { clearNeedsLogin, markNeedsLogin, noteFailure, noteStart, noteStrike, noteSuccess, NEEDS_YOU_REASON, orderOrWait, restNow } from '../accounts/health';
 import { applyPriority } from '../accounts/priority';
 import { parseResetAt } from './resetTime';
 import { logSwitch } from '../accounts/events';
@@ -252,9 +253,10 @@ export async function chatgptImage(args: { prompt: string; aspectRatio: string; 
         if (signedOut) {
           await rememberAccount(account, false, null).catch(() => {});
           markNeedsLogin(id, `${accountInfo(account).name} is not signed in.`);
-          // Signed out: its window comes back on the screen for the sign-in.
-          await revealWindows(account);
         }
+        const needsYou = isNeedsYou(message);
+        // The person has to answer something in its window (shown by the job): the others work meanwhile.
+        if (needsYou) noteFailure(id, { kind: 'quota', reason: NEEDS_YOU_REASON });
         if (atLimit) {
           await rememberBlocked(account, `${accountInfo(account).name} is at its image limit: ${message.slice(34, 200)}`).catch(() => {});
           // The refusal comes before any drawing (nothing used): the account rests
@@ -264,7 +266,7 @@ export async function chatgptImage(args: { prompt: string; aspectRatio: string; 
           const resetAt = parseResetAt(message);
           noteFailure(id, resetAt ? { kind: 'rate', reason: 'image limit', resetAt } : { kind: 'quota', reason: 'image limit' });
         }
-        if (signal?.aborted || !(signedOut || atLimit)) throw err;
+        if (signal?.aborted || !(signedOut || atLimit || needsYou)) throw err;
         last = err;
         if (order.some((a) => !tried.has(a))) {
           console.warn(`[chatgpt] ${accountInfo(account).name}: ${message.slice(0, 120)} — trying the next account`);
@@ -290,6 +292,9 @@ function imageOn(
       // A tab of its own, closed afterwards: the chat stays in the history (or
       // not, when temporary) and the user's own tab is left as it was.
       const page = await backgroundTab(browser, context);
+      // Left open when it shows a sign-in or a check the person has to answer.
+      let keep = false;
+      let sent = false;
       try {
         // An upload now and then never finishes (seen once, a 4MB PNG that took
         // ~4s on other tries): the chat is opened afresh and the images attached
@@ -298,6 +303,9 @@ function imageOn(
         for (let attempt = 1; ; attempt++) {
           await page.goto(TEMPORARY ? `${HOME}?temporary-chat=true` : HOME, { waitUntil: 'domcontentloaded', timeout: 45_000 });
           await dismissNotices(page);
+          // Under Cloudflare's check the session cannot be read: that is not a sign-out.
+          const what = await lastingCheck(page);
+          if (what) throw new Error(needsYouMessage(account, what));
           if (!(await signedIn(page))) throw new Error(`${NOT_SIGNED_IN} Open Accounts and connect ${accountInfo(account).name}.`);
           composer = await firstVisible(page, COMPOSER);
           if (!args.referenceFiles.length) break;
@@ -321,6 +329,7 @@ function imageOn(
         const before = new Set((await pictures(page)).map((p) => p.src));
         const attached = new Set(await Promise.all(args.referenceFiles.map(async (f) => fingerprint(await readFile(f)))));
         await send.click();
+        sent = true;
         // The message is sent: counted for the account's pace (lib/accounts/pacing.ts).
         noteStart(`browser:${account}`);
         const sentAt = Date.now();
@@ -372,8 +381,23 @@ function imageOn(
           }
         }
         throw new Error(`ChatGPT: no image after ${Math.round(TIMEOUT_MS / 1000)}s.`);
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        const signedOut = err instanceof Error && err.message.startsWith(NOT_SIGNED_IN);
+        const what = await lastingCheck(page);
+        if (what) {
+          const asked = needsYouMessage(account, what);
+          keep = await askPerson(account, page, asked);
+          // Already sent: the error stays what it was, so no other account makes it a second time.
+          if (!sent) throw new Error(asked);
+        } else if (signedOut) {
+          keep = true;
+          // Its window comes on the screen, on this tab, for the sign-in.
+          await showTab(account, page).catch(() => {});
+        }
+        throw err;
       } finally {
-        await page.close().catch(() => {});
+        if (!keep) await page.close().catch(() => {});
         await browser.close().catch(() => {});
       }
     },

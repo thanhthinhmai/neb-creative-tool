@@ -9,10 +9,12 @@ Lưu mỗi sản phẩm một lần rồi chọn lại ở [Schedules](13-lich-t
 3. **Name**: tên sản phẩm; để trống thì app dùng tiêu đề trang.
 4. **More photos** (không bắt buộc): bấm **+ Add** để thêm ảnh trang sản phẩm không có, như mặt sau, patch, tay áo. Tối đa 8 ảnh (PNG, JPEG, WebP, 15 MB mỗi ảnh). Mọi video làm cho sản phẩm này đều dùng chúng cùng ảnh của trang, tổng cộng tối đa 10 ảnh.
 5. **Tags**: các từ cách nhau bằng dấu phẩy, ví dụ `Dodgers, Día de los Muertos`. Dùng để ghép sản phẩm với video đối thủ (xem bên dưới).
-6. **Facts** (không bắt buộc): điều người viết cần biết, như size, chất liệu, hình in. App đưa vào mỗi video làm cho sản phẩm này.
+6. **Facts** (không bắt buộc): mỗi dòng một sự thật, như chất liệu, chữ thêu hay in, những gì sản phẩm **không** có, cách mở hoặc chuyển động (ví dụ "Nắp vặn, không có vòi xịt", "Chỉ sáng màu trắng ấm"). Mọi video làm cho sản phẩm này đều theo các dòng đó: lúc lên kế hoạch, viết lời và kiểm tra (QC).
 7. Bấm **Add**.
 
 Bấm tên sản phẩm để sửa. Nút **⋯** có **Edit…**, **Open its page** và **Delete**. Ô tìm kiếm tìm theo tên, link, tag và facts.
+
+Sửa facts ngay khi làm video cũng được: ở ô **Product facts** lúc tạo, hoặc mục **QC notes** của video. Để tích **Also for this product's next videos** thì những dòng bạn đổi được lưu về sản phẩm; bỏ tích thì chỉ dùng cho video đó. Ô tích chỉ hiện khi video được làm từ sản phẩm trong thư viện (ở ô lúc tạo thì hiện sau khi bạn sửa).
 
 ## Dùng sản phẩm đã lưu
 

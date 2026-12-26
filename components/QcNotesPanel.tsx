@@ -7,6 +7,8 @@ interface Notes {
   social: boolean;
   projectId?: string;
   productFacts?: string;
+  /** The library product it is for; null when it was not picked there. */
+  libraryProduct?: string | null;
   templateId?: string | null;
   templateName?: string | null;
   templateNotes?: string;
@@ -22,9 +24,11 @@ interface Notes {
 export function QcNotesPanel({ runId }: { runId: string }) {
   const [notes, setNotes] = useState<Notes | null>(null);
   const [facts, setFacts] = useState('');
+  const [keep, setKeep] = useState(true);
   const [tplNotes, setTplNotes] = useState('');
   const [shotNotes, setShotNotes] = useState<string[]>([]);
   const [saving, setSaving] = useState<string | null>(null);
+  const [why, setWhy] = useState('');
   const [saved, setSaved] = useState<string | null>(null);
 
   useEffect(() => {
@@ -56,10 +60,11 @@ export function QcNotesPanel({ runId }: { runId: string }) {
     }).catch(() => null);
     setSaving(null);
     setSaved(res?.ok ? key : `error:${key}`);
+    if (!res?.ok) setWhy(String((await res?.json().catch(() => null))?.error ?? 'Could not save'));
   }
 
   const status = (key: string) =>
-    saving === key ? 'Saving…' : saved === key ? '✓ Saved — the next check uses it' : saved === `error:${key}` ? 'Could not save' : '';
+    saving === key ? 'Saving…' : saved === key ? '✓ Saved — the next check uses it' : saved === `error:${key}` ? why : '';
   const statusTone = (key: string) => (saved === `error:${key}` ? 'text-danger' : saved === key ? 'text-success' : 'text-ink-3');
 
   return (
@@ -95,9 +100,15 @@ export function QcNotesPanel({ runId }: { runId: string }) {
               <Textarea rows={5} value={facts} onChange={(e) => setFacts(e.target.value)} className="resize-y text-secondary" />
             </Field>
             <div className="mt-2 flex flex-wrap items-center gap-2">
-              <Button size="sm" variant="secondary" disabled={saving !== null} onClick={() => void save('facts', { productFacts: facts })}>
+              <Button size="sm" variant="secondary" disabled={saving !== null} onClick={() => void save('facts', { productFacts: facts, keepForProduct: keep })}>
                 Save
               </Button>
+              {notes.libraryProduct && (
+                <label className="flex items-center gap-1.5 text-caption text-ink-2" title={`What you change here is also changed in Products › ${notes.libraryProduct}.`}>
+                  <input type="checkbox" className="accent-[var(--color-accent)]" checked={keep} onChange={(e) => setKeep(e.target.checked)} />
+                  Also for this product&apos;s next videos
+                </label>
+              )}
               <span className={`text-caption ${statusTone('facts')}`}>{status('facts')}</span>
             </div>
           </div>

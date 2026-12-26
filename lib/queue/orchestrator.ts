@@ -23,6 +23,7 @@ import { captionStyleForProject, measureProjectCaptions } from '../social/captio
 import { makeKenBurnsClip, KENBURNS_VERSION, type PhotoMove } from '../render/kenburns';
 import { removeLetterbox } from '../render/letterbox';
 import { drawReplicaFrames, fitClipToShot } from '../social/replica';
+import { pullOutScale } from '../social/pullOut';
 import { stillShotClip } from '../social/stillClip';
 import { adRefsFor, avoidNamesFor, checkAdShotFrames, checkClip, checkFrames, checkShotFrames, qcFlags, runReference, shotWindow } from '../social/clipQc';
 import { withClipHistory } from '../social/clipHistory';
@@ -534,7 +535,7 @@ export async function generateMedia(
       // and the frame of the shot filmed in the same place, so the backdrop matches it.
       if (seg.sceneUrl) {
         const drawn = await drawReplicaFrames({
-          shot: { ...seg, sceneUrl: seg.sceneUrl, talentUrl: portrait ?? null, setUrls: setFrame && !setFrame.startsWith('mock://') ? [setFrame] : [] },
+          shot: { ...seg, sceneUrl: seg.sceneUrl, talentUrl: portrait ?? null, setUrls: setFrame && !setFrame.startsWith('mock://') ? [setFrame] : [], pullOut: await pullOutScale(seg).catch(() => null) },
           image: replicaImageProviderFor(run.imageProvider),
           aspectRatio: run.aspectRatio,
           // The shots that take this one as their set need only its start frame: let them go now,
@@ -697,10 +698,9 @@ export async function generateMedia(
   if (readAutoFixSettings().motionPlan && rows.some((r) => (r.sceneUrl || r.fitToShot) && !r.videoUrl)) {
     const risk = await assessMotion(runId, { apply: true }).catch(() => null);
     for (const r of risk?.shots ?? []) {
-      if (!r.originalMotion) continue;
       const [fresh] = await db.select().from(segmentsTable).where(eq(segmentsTable.id, r.segmentId));
       const row = rows.find((x) => x.id === r.segmentId);
-      if (fresh && row) Object.assign(row, { animationSubject: fresh.animationSubject, animationPrompt: fresh.animationPrompt });
+      if (fresh && row) Object.assign(row, { animationSubject: fresh.animationSubject, animationPrompt: fresh.animationPrompt, post: fresh.post });
     }
   }
 
@@ -817,6 +817,7 @@ export async function generateMedia(
         photos: copied ? (seg.refUrls ?? []) : (await adRefsFor(seg).catch(() => [])).filter((r) => r.role === 'product').map((r) => r.url),
         motion: seg.animationSubject || seg.animationPrompt,
         cameraFixed: Boolean(seg.cameraFixed),
+        post: seg.post,
         person: seg.shotType === 'character',
         ...(copied ? await qcReference(seg).then((r) => ({ referenceUrl: r?.url ?? null, referenceStartS: r?.startS ?? null })) : { referenceUrl: null }),
         ad: copied ? null : { styleId: seg.styleId },

@@ -17,6 +17,9 @@
 export const BRAND_FREE_SET =
   "Keep the set, but every logo, letter, team name or emblem of the brand or team of the product in image 1 that appears in the set (on banners, signs, props) becomes the matching logo of OUR product's team or brand as image 2 shows it, at the same size and place; other garments in the background carry no logos. Nothing of the product in image 1's brand may remain anywhere in the picture. ";
 
+/** What becomes our product, and its state in this one frame (lit or not, open or closed): swap alone goes to both frames of a shot. */
+export const withState = (swap: string, state?: string | null): string => (state?.trim() ? `${swap.trim()} In this picture: ${state.trim()}` : swap);
+
 /**
  * `set`: a new set for this product, in place of image 1's (the user's call: "change
  * the background to suit the product"). The composition, camera, light direction,

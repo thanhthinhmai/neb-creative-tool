@@ -804,6 +804,8 @@ export const socialProjects = pgTable('social_projects', {
   runId: uuid('run_id').references(() => runs.id, { onDelete: 'set null' }),
   /** Made from a template (socialTemplates): no analysis, the template's recipe is used. */
   templateId: uuid('template_id'),
+  /** The library product it is for (/products), when it was picked there or has its link: facts corrected on the run can go back to it. */
+  productId: uuid('product_id').references((): AnyPgColumn => products.id, { onDelete: 'set null' }),
   /**
    * What the user has confirmed about the product (a patch's side, an outline
    * or none, both sleeves…), one per line. The frame and clip checks take it

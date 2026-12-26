@@ -222,8 +222,8 @@ function ProductDialog({ item, onClose }: { item: LibraryProduct | null; onClose
         <Field label="Tags" hint="Split by commas. A clone schedule picks this product for a competitor's video whose title has one of them (case and accents ignored).">
           <Input controlSize="sm" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="Dodgers, Día de los Muertos" />
         </Field>
-        <Field label="Facts (optional)" hint="What the writer should know: sizes, material, what is printed…">
-          <Textarea rows={3} value={facts} onChange={(e) => setFacts(e.target.value)} />
+        <Field label="Facts (optional)" hint="One per line: how it is made, what it does NOT have, how it opens or moves. The plan, the words and every check of its videos follow these.">
+          <Textarea rows={5} value={facts} onChange={(e) => setFacts(e.target.value)} />
         </Field>
       </div>
     </Modal>

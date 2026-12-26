@@ -11,7 +11,10 @@ import { localPath, persistRemote, save } from '../storage';
 import { composeAnimationPrompt } from '../domain/compose';
 import { throwIfCancelled } from '../providers/cancel';
 import type { ClipPost } from './templateTypes';
+import { LIGHT_MOVES, nothingHappens, productChangesIn, productMoves, withoutCamera } from './motionText';
+import { pathFilter, pathMiss, pullsOut, type CameraPoint } from './cameraPath';
 import { addReferenceCamera } from './cameraShake';
+import { startFromEnd } from './pullOut';
 import type { Box } from './clipQcTypes';
 
 /**
@@ -58,6 +61,8 @@ export interface ReplicaShot {
    * frame is handed in as the backdrop to match.
    */
   setUrls?: string[] | null;
+  /** The camera pulls out: how much of the end frame its start covers (pullOut.ts pullOutScale). The end is drawn first and the start cut from it. */
+  pullOut?: number | null;
 }
 
 /** What a set frame is for, said after the frame's own instruction. */
@@ -78,7 +83,7 @@ export function setInstruction(first: number, count: number): string {
  * of the clip and only that stretch is kept — about 3× instead of 6–11×. Set
  * by hand on the first clones that needed it; now on every such shot.
  */
-export function actionWindow(clipSeconds: number, shotSeconds: number, hasPerson = false): ClipPost | null {
+export function actionWindow(clipSeconds: number, shotSeconds: number, hasPerson = false, endFrame = false, motion = ''): ClipPost | null {
   if (!(shotSeconds > 0)) return null;
   // A person's gestures, smile and steps read as fast-forward above ~1.3×: a
   // try-on clone squeezed 2–3× looked jerky shot after shot. Their action is
@@ -86,15 +91,92 @@ export function actionWindow(clipSeconds: number, shotSeconds: number, hasPerson
   // 1.5s floor played a 0.8s hug shot at 1.9× next to 1.0–1.2× shots, and the
   // cut-to-cut change of pace read as "now fast, now slow" (Dodgers clone,
   // 2026-10-26). A very short shot is played at most ~1.3×.
-  // Product-only shots keep the squeeze, which gives the reference's strong
-  // camera moves, unless it would pass 6×.
   if (hasPerson) {
-    const window = Math.min(clipSeconds, Math.max(MIN_PERSON_WINDOW, shotSeconds * REAL_TIME));
+    // Two actions one after the other that end in a drawn pose need a little longer: asked for 1.5 s, the
+    // model reached the pose at 1.7 s and the cut left it out (a tee pulled wide, 2026-12-25).
+    const pace = endFrame && actsInTurn(motion) ? IN_TURN_PACE : REAL_TIME;
+    const window = Math.min(clipSeconds, Math.max(MIN_PERSON_WINDOW, shotSeconds * pace));
     return window < clipSeconds - 0.05 ? { fromS: 0, toS: +window.toFixed(1), actionInWindow: true } : null;
+  }
+  // A product shot takes the first seconds of a short clip at real pace too (the
+  // user's idea, 2026-12-24): a 4 s clip played 1.5–3× faster multiplied every
+  // small tremble the model makes. Four shots made both ways, tremble (wobble.ts)
+  // squeezed → real pace: 3.56 → 1.66, 1.68 → 0.50, 3.29 → 0.97, 0.33 → 0.58,
+  // with the reference's amount of motion. Not when the clip must land on an end
+  // frame (that is at the clip's end), not under MIN_PRODUCT_WINDOW (a dense action
+  // in 0.6 s is no real pace), not on an 8 s model (Veo): untested there, and Veo
+  // planned at its real length once made the detail shots look lifeless.
+  if (!endFrame && clipSeconds < 8 && shotSeconds >= MIN_PRODUCT_WINDOW && shotSeconds * PRODUCT_PACE < clipSeconds - 0.05) {
+    return { fromS: 0, toS: +(shotSeconds * PRODUCT_PACE).toFixed(3), actionInWindow: true };
   }
   if (clipSeconds / shotSeconds <= 6) return null;
   return { fromS: 0, toS: +Math.min(clipSeconds, Math.max(2, shotSeconds * 3)).toFixed(1), actionInWindow: true };
 }
+
+/**
+ * A push-in up to this is added in the edit, along the reference's own path: the model makes 18–26% of
+ * any small percentage it is asked for, 47% where 20% was asked (Longhorns shot 3, 2026-12-24), 57% for 37%
+ * and 52% for 29% (Georgia, 2026-12-25). At 39% the lettering was still clean, small patch text slightly
+ * soft; past half, the picture is too small a cut of a 720p clip.
+ */
+export const APP_ZOOM = 0.55;
+/** The same without a measured path (an older analysis): an even ease only looks right on a small, even push. */
+const SMALL_ZOOM = 0.2;
+/** The edit may miss the reference's path by at most this share of the frame (a pan wider than the zoom leaves room for). */
+const PATH_MISS = 0.04;
+/** Zoom per second above which a push is fast: at real pace the model made it late and twice as far (one test clip, 23%/s; 16–17%/s was right). */
+const FAST_ZOOM = 0.2;
+
+/**
+ * The edit a copied shot is planned with: its window, and who makes the reference's camera
+ * move (user's decision, 2026-12-24). Planned before the clip exists, never put on a clip
+ * that came out wrong — that one is made again.
+ */
+export function shotWindow(args: { clipSeconds: number; shotSeconds: number; hasPerson?: boolean; endFrame?: boolean; camera?: ShotCamera | null; motion?: string }): ClipPost | null {
+  const { clipSeconds, shotSeconds, hasPerson = false, endFrame = false, camera } = args;
+  const window = actionWindow(clipSeconds, shotSeconds, hasPerson, endFrame, args.motion);
+  if (hasPerson || endFrame || !camera) return window;
+  // The whole push made by the edit: the clip only has to hold still, so a short shot may take its first moments too.
+  const zoomed = zoomWindow(clipSeconds, shotSeconds);
+  if (zoomed && appCanZoom(camera)) return { ...zoomed, pushIn: +camera.zoom.toFixed(3), ...(camera.path ? { pushPath: camera.path } : {}), cameraPlan: 'edit-zoom' };
+  if (!window || shotSeconds < MIN_PRODUCT_WINDOW) return window;
+  if (Math.abs(camera.zoom) / shotSeconds > FAST_ZOOM) return { ...(actionWindow(clipSeconds, shotSeconds, false, true) ?? {}), cameraPlan: 'whole-clip' };
+  return window;
+}
+
+/** The reference's measured camera, as far as the plan needs it (cameraMove.ts CameraMotion). */
+type ShotCamera = { kind?: string; zoom: number; panX: number; panY: number; uneven?: boolean; path?: CameraPoint[] };
+
+/** The first moments of a short clip at real pace, however short the shot: for a clip whose camera is locked and whose move the edit makes. */
+export function zoomWindow(clipSeconds: number, shotSeconds: number): ClipPost | null {
+  if (!(shotSeconds > 0) || clipSeconds >= 8 || shotSeconds * PRODUCT_PACE >= clipSeconds - 0.05) return null;
+  return { fromS: 0, toS: +(shotSeconds * PRODUCT_PACE).toFixed(3), actionInWindow: true };
+}
+
+/** The edit can make this push without going soft or leaving the picture. */
+function appCanZoom(camera: ShotCamera): boolean {
+  // Judged still by the measurement: the small number left is noise, not a push to add.
+  if (camera.kind === 'static' || camera.zoom < 0.015) return false;
+  if (camera.path) return camera.zoom <= APP_ZOOM && pathMiss(camera.path) <= PATH_MISS;
+  return camera.zoom <= SMALL_ZOOM && !camera.uneven && Math.max(Math.abs(camera.panX), Math.abs(camera.panY)) < 0.05;
+}
+
+/**
+ * Whether a shot with an end frame gives it to the video model. A clip that must land on it is
+ * used whole, squeezed 1.6–2.6×: every tremble is multiplied and a hand's stroke hurried
+ * (Georgia shots 1 and 2, 2026-12-25). A hand's own action on a product that stays put needs no
+ * landing picture; a product that turns, is lifted or unfolded does. The end frame is still
+ * drawn, for the review.
+ */
+export function endFrameLeads(args: { clipSeconds: number; shotSeconds: number; motion: string; hasPerson?: boolean; camera?: ShotCamera | null; /** The plan's own word for it (schema.ts productChanges); the motion's words are read only without it. */ productChanges?: boolean | null }): boolean {
+  if (args.hasPerson || !actionWindow(args.clipSeconds, args.shotSeconds)?.actionInWindow || args.shotSeconds < MIN_PRODUCT_WINDOW) return true;
+  if (args.clipSeconds / args.shotSeconds < MILD_SQUEEZE) return true;
+  if (pullsOut(args.camera)) return true;
+  if (args.productChanges != null) return args.productChanges;
+  return productChangesIn(args.motion);
+}
+/** A whole clip played up to this much faster still looks natural: the end frame stays. */
+const MILD_SQUEEZE = 1.5;
 
 /**
  * How much faster than real time a shot with a person is played (its window ÷ its length).
@@ -102,8 +184,24 @@ export function actionWindow(clipSeconds: number, shotSeconds: number, hasPerson
  * mixed with hand-cut 1.0× shots, uneven.
  */
 export const REAL_TIME = 1.0;
+/** The same for actions in turn that end in a drawn pose: people read as fast-forward above this. */
+const IN_TURN_PACE = 1.3;
+/** "First she … Then she grabs …": a second action after the first, not "then settles" or "then holds still". */
+export function actsInTurn(motion: string): boolean {
+  return motion
+    .split(/(?<=[.!?])\s+/)
+    .some((s) => /\b(?:then|after that|next|finally)\b(?!\s+(?:\w+\s+){0,2}(?:settles?|holds?|stays?|rests?|stops?|pauses?|remains?|everything|nothing)\b)/i.test(s));
+}
 /** The shortest stretch of clip a person's shot is cut from: Veo needs a moment to start moving. */
 export const MIN_PERSON_WINDOW = 0.9;
+/**
+ * How much faster than real time a product shot's window is played: 30 ÷ 24. The models make
+ * 24 frames a second and the video has 30; at exactly real time every fifth frame is a repeat,
+ * a steady stutter in a moving shot (seen frame by frame, 2026-12-24). At 1.25× each frame shows once.
+ */
+export const PRODUCT_PACE = 30 / 24;
+/** The shortest product shot taken at real pace from the start of its clip (the shortest one tested: 1.3 s). */
+export const MIN_PRODUCT_WINDOW = 1.2;
 
 /** What the talent's portrait is for, said after the frame's own instruction. */
 export function talentInstruction(imageNumber: number): string {
@@ -170,21 +268,52 @@ export function composeReplicaMotion(args: {
    * short shot that uses only the start of the clip, so it is not squeezed
    * 14× (a 0.57s shot from an 8s clip). The action must happen inside it.
    */
-  used?: { fromS?: number; toS?: number } | null;
+  used?: { fromS?: number; toS?: number; cameraPlan?: ClipPost['cameraPlan'] } | null;
 }): string {
+  const editZoom = args.used?.cameraPlan === 'edit-zoom';
   const from = args.used?.fromS ?? 0;
   const to = args.used?.toS ?? null;
   const usedSeconds = to != null && to > from ? Math.min(to, args.genSeconds) - from : args.genSeconds;
   const partial = usedSeconds < args.genSeconds - 0.05;
   const speedup = args.shotSeconds > 0 ? usedSeconds / args.shotSeconds : 1;
+  // Read as hands, and drawn into the shot (veoRisks.ts hand_held).
+  // Only the camera drifts: a hand-held hanger or steamer is just that thing.
+  const subject = args.subject
+    .trim()
+    .replace(/\bhand-?held\s+(?=(?!(?:camera|shot|feel|drift|look|phone|movement|motion|sway|shake|style|footage|framing|and|with|throughout|the|a|in|at|for|but|as|from)\b)[a-z])/gi, '')
+    .replace(/\bhand-?held\b/gi, 'slightly drifting');
+  const left = editZoom ? withoutCamera(subject) : subject;
+  // Nothing is left to happen: told all the same that "the whole action starts at once", the model invented
+  // one — a band of light sweeping over the product in 3 of 9 such clips (2026-12-25).
+  const still = editZoom && nothingHappens(left);
+  // The longer window of two actions in turn (actionWindow): done at natural pace, not slowed to fill it.
+  const inTurn = Boolean(args.hasPerson) && partial && speedup > 1.15 && actsInTurn(subject);
+  const steadyLight = (editZoom || args.cameraFixed) && !LIGHT_MOVES.test(args.subject);
   return composeAnimationPrompt({
     subject: [
-      args.subject.trim(),
-      args.cameraFixed ? 'The camera does not move: no pan, push, zoom or drift.' : '',
-      partial
+      left,
+      editZoom
+        ? 'The camera is locked off on a tripod for the whole clip: no pan, push, zoom or drift, and the framing at the end is exactly the framing at the start. ' +
+          (productMoves(left)
+            ? 'The product makes only the move named above, once and in one direction, and then stays completely still: it never turns back or away.'
+            : still
+              ? 'The product stays as good as still.'
+              : 'Only what is named above moves, everything else stays as good as still: a sway named above is a drift of a hair in one direction, never out and back.')
+        : args.cameraFixed
+          ? 'The camera does not move: no pan, push, zoom or drift.'
+          : '',
+      still ? 'This is a still photograph held on screen: every frame is the same as the first.' : '',
+      steadyLight ? 'The light is fixed studio light: its brightness, direction, highlights and shadows stay exactly as in the first frame.' : '',
+      partial && !still
         ? `Only seconds ${from.toFixed(1)}–${(from + usedSeconds).toFixed(1)} of this clip are used: the whole action starts at once and is finished inside that stretch, at a natural real-time pace, and then everything simply holds still until the clip ends.`
         : '',
-      speedup > 1.15
+      // At real pace the model pushed in 23–24% where 8–9% was asked.
+      // This line did not cure that (24–26% again on two shots, 2026-12-24); the clips made with it did not tremble.
+      partial && speedup <= PRODUCT_PACE + 0.05 && !editZoom && !args.cameraFixed && !args.hasPerson
+        ? 'The camera is on a smooth, steady rail and travels only as far as stated above; a small move stays small, and it never goes back and forth.'
+        : '',
+      inTurn ? `The actions follow each other without a pause, and the last one has fully reached its final pose by second ${(from + usedSeconds * 0.8).toFixed(1)}.` : '',
+      speedup > 1.15 && !still && !inTurn
         ? `That stretch is played ${speedup.toFixed(1)}× faster in the edit, so every movement in it must be ` +
           `${speedup.toFixed(1)}× slower and smaller than it should finally look, spread evenly over ${partial ? 'that stretch' : 'the whole clip'}.`
         : '',
@@ -397,6 +526,17 @@ export async function drawReplicaFrames(args: {
       if (attempt >= 2) throw new Error('The image model returned the reference frame unchanged (our product was never drawn in). Redraw again, or change the picture text.');
     }
   };
+  if (shot.pullOut && shot.needsEndFrame && shot.sceneEndUrl) {
+    const end = await drawChecked(shot.sceneEndUrl, shot.endFramePrompt || shot.framePrompt, shot.setUrls ?? []);
+    const start = await startFromEnd({ endUrl: end, sceneUrl: shot.sceneUrl, sceneEndUrl: shot.sceneEndUrl, instruction: shot.framePrompt, scale: shot.pullOut, image, aspectRatio, beforeCall: args.beforeCall }).catch((err) => {
+      throwIfCancelled();
+      console.warn(`[replica] pull-out: the start could not be cut from the end frame, drawing it on its own: ${err instanceof Error ? err.message : err}`);
+      return null;
+    });
+    const frameUrl = start ?? (await drawChecked(shot.sceneUrl, shot.framePrompt, [end]));
+    args.onStart?.(frameUrl);
+    return { frameUrl, endFrameUrl: end };
+  }
   // The start against the set frames of the shots around it.
   const frameUrl = await drawChecked(shot.sceneUrl, shot.framePrompt, shot.setUrls ?? []);
   args.onStart?.(frameUrl);
@@ -517,6 +657,11 @@ const FIT_VERSION = 'v5'; // v3: post recipes, longer end hold
 /** The flash's peak, as eq brightness (0.11 ≈ +28 of 255 luma). */
 const FLASH = 0.11;
 
+/** A zoom drawn at this many moments per frame, averaged: the streaks of a real fast zoom, not a double image. */
+const WHIP_SUB = 16;
+const zoomStreak = (z: string) =>
+  `zoompan=z='${z}':d=${WHIP_SUB}:fps=${30 * WHIP_SUB}:s=\${W}x\${H}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)',tmix=frames=${WHIP_SUB},select='eq(mod(n,${WHIP_SUB}),${WHIP_SUB - 1})',setpts=N/30/TB,fps=30`;
+
 /** The ffmpeg filter chain for a fitted clip: the post's stretch, played in `seconds`, with its push and fade. */
 /**
  * The setpts expression of a re-timed stretch (post.warp): each frame's time in
@@ -547,7 +692,7 @@ export function warpExpr(warp: [number, number][], fromS: number): string | null
   return expr;
 }
 
-export function fitFilter(length: number, seconds: number, post?: ClipPost | null): string {
+export function fitFilter(length: number, seconds: number, post?: ClipPost | null, aspect = 16 / 9): string {
   const from = Math.max(0, Math.min(length, post?.fromS ?? 0));
   const to = Math.max(from + 0.1, Math.min(length, post?.toS ?? length));
   const span = to - from;
@@ -564,32 +709,36 @@ export function fitFilter(length: number, seconds: number, post?: ClipPost | nul
     f.push('fps=30');
   }
   if (post?.pushIn && post.pushIn > 0) {
-    // Easing in: slow at first, as a dolly starts. Drawn at 1.8× and scaled
-    // back so the zoom does not step from pixel to pixel.
+    // Easing in: slow at first, as a dolly starts. The picture's corners are moved by parts of a
+    // pixel (perspective): zoompan steps from pixel to pixel, a fine tremble even drawn at 1.8×.
     const frames = Math.max(1, Math.round(seconds * 30) - 1);
-    f.push(
-      'scale=iw*1.8:ih*1.8:flags=lanczos',
-      `zoompan=z='1+${post.pushIn.toFixed(4)}*pow(min(on/${frames}\,1)\,1.35)':d=1:fps=30:s=\${W}x\${H}:x='iw/2-(iw/zoom/2)':y='ih*0.45-(ih/zoom*0.45)'`,
-    );
+    // Enlarged once, cleanly, before the push cuts into it: the video is delivered at 1080 anyway.
+    f.push('scale=${W}:${H}:flags=lanczos');
+    const own = pathFilter(post.pushPath, frames, aspect);
+    const out = `(1-1/(1+${post.pushIn.toFixed(4)}*pow(min(on/${frames},1),1.35)))`;
+    const [x0, x1, y0, y1] = [`W*0.5*${out}`, `W-W*0.5*${out}`, `H*0.45*${out}`, `H-H*0.55*${out}`];
+    f.push(own ?? `perspective=x0='${x0}':y0='${y0}':x1='${x1}':y1='${y0}':x2='${x0}':y2='${y1}':x3='${x1}':y3='${y1}':interpolation=cubic:sense=source:eval=frame`);
   }
   // The last frame held a moment: fps rounding can drop it, and a clip one frame short is a black frame at the cut.
   f.push('tpad=stop_mode=clone:stop_duration=0.5');
-  // A zoom/spin transition (the Longhorns reference, 2026-11-17): the clip opens
-  // ~30% larger, turned ~5° and smeared, and settles in `whipInS`; the shot
-  // before it pushes in and smears over its last `whipOutS`. Only that stretch
-  // is reworked (split, then joined back).
+  // A zoom transition, as four references draw it (Astros, 49ers ×2, Vice City; 2026-12-25): the shot
+  // before pushes in over its last `whipOutS`; the new one opens at about half size, its edges
+  // mirrored outwards, streaked by the zoom, and grows into place in `whipInS`. It used to open 30%
+  // larger and shrink, with a double image. Only that stretch is reworked (split, then joined back).
   if (post?.whipInS && post.whipInS > 0) {
     const d = post.whipInS.toFixed(3);
-    const n = Math.max(1, Math.round(post.whipInS * 30) - 1);
+    const n = Math.max(2, Math.round(post.whipInS * 30)) * WHIP_SUB;
+    // Three by three mirrored copies, cut to twice the picture: at zoom 2 it is the picture itself.
     f.push(
-      `split[wa][wb];[wa]trim=0:${d},setpts=PTS-STARTPTS,rotate=a='-0.09*pow(max(0,1-t/${d}),2)':c=none,zoompan=z='1+0.3*pow(max(0,1-on/${n}),2)':d=1:fps=30:s=\${W}x\${H}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)',gblur=sigma=4,tmix=frames=2[wa2];[wb]trim=start=${d},setpts=PTS-STARTPTS[wb2];[wa2][wb2]concat=n=2:v=1:a=0`,
+      `split[wa][wb];[wa]trim=0:${d},setpts=PTS-STARTPTS,split=3[m1][m2][m3];[m1]hflip[l];[m3]hflip[r];[l][m2][r]hstack=3,split=3[k1][k2][k3];[k1]vflip[u];[k3]vflip[v];[u][k2][v]vstack=3,crop=iw*2/3:ih*2/3,` +
+        `${zoomStreak(`2*(1-0.45*pow(max(0,1-on/${n - 1}),2))`)}[wa2];[wb]trim=start=${d},setpts=PTS-STARTPTS[wb2];[wa2][wb2]concat=n=2:v=1:a=0`,
     );
   }
   if (post?.whipOutS && post.whipOutS > 0) {
     const st = Math.max(0, seconds - post.whipOutS).toFixed(3);
-    const n = Math.max(1, Math.round(post.whipOutS * 30) - 1);
+    const n = Math.max(2, Math.round(post.whipOutS * 30)) * WHIP_SUB;
     f.push(
-      `split[oa][ob];[oa]trim=0:${st},setpts=PTS-STARTPTS[oa2];[ob]trim=start=${st},setpts=PTS-STARTPTS,zoompan=z='1+0.15*pow(min(on/${n},1),2)':d=1:fps=30:s=\${W}x\${H}:x='iw/2-(iw/zoom/2)':y='ih*0.6-(ih/zoom*0.6)',gblur=sigma=3,tmix=frames=2[ob2];[oa2][ob2]concat=n=2:v=1:a=0`,
+      `split[oa][ob];[oa]trim=0:${st},setpts=PTS-STARTPTS[oa2];[ob]trim=start=${st},setpts=PTS-STARTPTS,${zoomStreak(`1+0.3*pow(min(on/${n - 1},1),3)`)}[ob2];[oa2][ob2]concat=n=2:v=1:a=0`,
     );
   }
   // A flash transition (the Longhorns reference, 2026-11-17): +~28 luma at the cut, settling in ~0.4 s.
@@ -632,16 +781,17 @@ async function fitOnly(videoUrl: string, seconds: number, post?: ClipPost | null
   const dir = await mkdtemp(path.join(os.tmpdir(), 'social-fit-'));
   try {
     const out = path.join(dir, 'fit.mp4');
-    let vf = fitFilter(length, seconds, post);
+    let [w, h] = post?.pushIn || post?.whipInS || post?.whipOutS ? await videoSize(file) : [9, 16];
+    let vf = fitFilter(length, seconds, post, h / w);
     if (vf.includes('${W}')) {
-      const [w, h] = await videoSize(file);
+      if (post?.pushIn && Math.min(w, h) < 1080) [w, h] = [w, h].map((v) => Math.round((v * 1080) / Math.min(w, h) / 2) * 2);
       vf = vf.replaceAll('${W}', String(w)).replaceAll('${H}', String(h));
     }
     // By frame count, not -t: interpolated frames are not on an exact 1/30s grid, and -t came out two frames short.
     await ffmpeg(['-i', file, '-an', '-vf', vf, '-frames:v', String(Math.round(seconds * 30)), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '17', '-preset', 'veryfast', out]);
     // Versioned: storage reuses any file whose key matches, so a fix to how the
     // clip is fitted would otherwise keep serving the old one.
-    const key = `social-fit:${FIT_VERSION}|${videoUrl}|${seconds.toFixed(3)}${hasPost ? `|${JSON.stringify(post)}` : ''}`;
+    const key = `social-fit:${FIT_VERSION}|${videoUrl}|${seconds.toFixed(3)}${hasPost ? `|${JSON.stringify(post)}` : ''}${post?.whipInS || post?.whipOutS ? '|whip3' : ''}${post?.pushIn ? '|zoom3' : ''}`;
     return (await save({ data: await readFile(out), ext: 'mp4', key })).url;
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {});

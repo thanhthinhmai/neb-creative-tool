@@ -8,7 +8,9 @@ import { run as ffmpeg, probeDuration, FFMPEG } from '../render/ffmpeg';
 const exec = promisify(execFile);
 import { save } from '../storage';
 import { stillOf, type StillMove } from './stillShot';
+import { sharpStillAt } from './sharpStill';
 import { cameraMotionOf, type CameraMotion } from './cameraMove';
+import { endFadeOf } from './endFade';
 import { cutFramingAt, cutFramingOn, type CutFraming } from './cutFraming';
 import { describeCuts, flashInShot, frameTrack, gradualCuts, mixCuts, FPS as T_FPS, SIDE as T_SIDE, type CutTransition, type FrameTrack } from './transitions';
 
@@ -59,6 +61,8 @@ export interface DetectedShot {
    * shot and on older analyses.
    */
   framingIn?: CutFraming;
+  /** The last shot only: the video fades to black over its last seconds (lib/social/endFade.ts). */
+  fadeOutS?: number;
 }
 
 /** SOCIAL_STILLS=off: do not look for still shots. */
@@ -192,8 +196,13 @@ export async function detectShots(file: string, key: string): Promise<{ duration
       await ffmpeg(['-ss', Math.max(0, at).toFixed(3), '-i', file, '-frames:v', '1', '-vf', `scale='min(${width},iw)':-2`, '-q:v', '2', jpg]);
       return (await save({ data: await readFile(jpg), ext: 'jpg', key: `social-${name}|${at.toFixed(3)}|${key}` })).url;
     };
+    const fadeOutS = await endFadeOf(file, durationS).catch(() => null);
     for (const [index, s] of shots.entries()) {
-      const at = edgeStills(s, index > 0 ? described[index - 1] : undefined, described[index]);
+      const edge = edgeStills(s, index > 0 ? described[index - 1] : undefined, described[index]);
+      const at = {
+        first: await sharpStillAt(file, edge.first, 1, s).catch(() => edge.first),
+        last: await sharpStillAt(file, edge.last, -1, s).catch(() => edge.last),
+      };
       out.push({
         index,
         startS: s.startS,
@@ -202,6 +211,7 @@ export async function detectShots(file: string, key: string): Promise<{ duration
         firstFrameUrl: await still(at.first, `first-${index}`, 1080),
         lastFrameUrl: await still(at.last, `last-${index}`, 1080),
         ...(index > 0 && described[index - 1] ? { cutIn: described[index - 1] } : {}),
+        ...(fadeOutS && index === shots.length - 1 ? { fadeOutS } : {}),
         ...(await stillFor(file, s.startS, s.endS)),
       });
       const shot = out[out.length - 1];
@@ -212,6 +222,41 @@ export async function detectShots(file: string, key: string): Promise<{ duration
       }
     }
     return { durationS, shots: out };
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/** When our shot starts with the product already in place: seconds into the reference's shot, or null when it starts with it (settledStills). */
+export function settledStart(settledS: number | null | undefined, shotSeconds: number): number | null {
+  return !settledS || settledS <= 0.05 || settledS > LATEST_SETTLE_S || settledS > 0.4 * shotSeconds ? null : settledS;
+}
+/** The latest a settling product is waited for, seconds into the shot. */
+const LATEST_SETTLE_S = 0.8;
+
+/**
+ * Where the product swings or turns into place first (settledS, lib/social/analyze.ts), the shot's first
+ * still is taken again once it is in place. Drawn at an angle, a hanging jersey was turned by the video
+ * model on both takes, told to hang still and told to settle (Longhorns shot 6, 2026-12-24; veoRisks.ts
+ * hanging_turn: 6 of 6 before that). What is lost is a third of a second of settling.
+ */
+export async function settledStills(file: string, key: string, shots: DetectedShot[], read: { index: number; settledS?: number | null }[]): Promise<DetectedShot[]> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'social-settled-'));
+  try {
+    return await Promise.all(
+      shots.map(async (s) => {
+        const settled = settledStart(read.find((r) => r.index === s.index)?.settledS, s.endS - s.startS);
+        if (settled == null) return s;
+        const at = s.startS + settled + 0.05;
+        const jpg = path.join(dir, `${s.index}.jpg`);
+        await ffmpeg(['-ss', at.toFixed(3), '-i', file, '-frames:v', '1', '-vf', "scale='min(1080,iw)':-2", '-q:v', '2', jpg]);
+        const { url } = await save({ data: await readFile(jpg), ext: 'jpg', key: `social-first-${s.index}|${at.toFixed(3)}|${key}` });
+        return { ...s, firstFrameUrl: url };
+      }),
+    );
+  } catch (err) {
+    console.error('[social] settled still failed:', err instanceof Error ? err.message : err);
+    return shots;
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {});
   }

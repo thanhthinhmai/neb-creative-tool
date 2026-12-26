@@ -104,7 +104,7 @@ export function profileDir(account: BrowserAccount): string {
   return path.join(profilesRoot(), account);
 }
 
-const debugUrl = (account: BrowserAccount) => `http://127.0.0.1:${accountInfo(account).port}`;
+export const debugUrl = (account: BrowserAccount) => `http://127.0.0.1:${accountInfo(account).port}`;
 
 /** The id of the Chrome answering on the account's port (it changes at every start); null when none answers. */
 async function browserOnPort(account: BrowserAccount): Promise<string | null> {
@@ -327,15 +327,17 @@ export async function closeHungTabs(account: BrowserAccount): Promise<number> {
  * nothing is visible (the owner's call, 2026-11-18). Not headless: Google rates a
  * headless browser as a bot, and Flow flags accounts for less.
  */
-const OFFSCREEN = { left: -25000, top: -25000, width: 1280, height: 900 };
+export const OFFSCREEN = { left: -25000, top: -25000, width: 1280, height: 900 };
 
 /**
  * Every window of this Chrome off the screen (hide) or back in the middle of it (show).
  * `reveal`: only the windows kept off the screen come back (a window the person placed or
  * minimized on the screen is left where it is) — an account that is not signed in.
+ * Returns how many windows moved.
  */
-export async function placeWindows(browser: Browser, where: 'hide' | 'show' | 'reveal'): Promise<void> {
+export async function placeWindows(browser: Browser, where: 'hide' | 'show' | 'reveal'): Promise<number> {
   const cdp = await browser.newBrowserCDPSession();
+  let moved = 0;
   try {
     const { targetInfos } = (await cdp.send('Target.getTargets')) as { targetInfos: { targetId: string; type: string }[] };
     const windows = new Set<number>();
@@ -353,20 +355,24 @@ export async function placeWindows(browser: Browser, where: 'hide' | 'show' | 'r
       // Position and size only apply to a "normal" window.
       if (bounds.windowState !== 'normal') await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
       await cdp.send('Browser.setWindowBounds', { windowId, bounds: where === 'hide' ? OFFSCREEN : { left: 80, top: 40, width: 1280, height: 900 } });
+      moved++;
     }
   } finally {
     await cdp.detach().catch(() => {});
   }
+  return moved;
 }
 
 /**
- * Is this account signed in, by its last check? Only then are its windows kept off the
- * screen: a window that still needs a sign-in must stay where the person can see and
- * click it (the owner's call, 2026-11-21). Never checked counts as not signed in.
+ * May this account's windows be kept off the screen? Only when it is signed in by its last
+ * check: a window that still needs a sign-in must stay where the person can see and
+ * click it (the owner's call, 2026-11-21). Never checked counts as not signed in. Nor
+ * while a check waits for the person (needsYou.ts), or just after they opened it.
  */
 async function hideable(account: BrowserAccount): Promise<boolean> {
-  const { knownSignedIn } = await import('./known'); // known.ts imports this file
-  return (await knownSignedIn(account).catch(() => null)) === true;
+  const { knownAccount } = await import('./known'); // known.ts imports this file
+  const known = await knownAccount(account).catch(() => null);
+  return known?.signedIn === true && !known.blocked?.needsYou && (known.openUntil ?? 0) < Date.now();
 }
 
 /**
@@ -377,8 +383,10 @@ export async function revealWindows(account: BrowserAccount): Promise<void> {
   if (!(await chromeIsUp(account).catch(() => false))) return;
   const browser = await chromium.connectOverCDP(debugUrl(account), { timeout: 10_000 }).catch(() => null);
   if (!browser) return;
-  await placeWindows(browser, 'reveal').catch(() => {});
+  const moved = await placeWindows(browser, 'reveal').catch(() => 0);
   await browser.close().catch(() => {});
+  // Back on the screen is not enough: it would sit behind what the person is doing.
+  if (moved) await (await import('./needsYou')).raiseWindow(account);
 }
 
 /**

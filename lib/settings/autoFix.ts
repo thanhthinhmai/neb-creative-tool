@@ -194,7 +194,10 @@ export const STANDARD = {
   agentFrameGens: 2,
   agentReview: true,
   agentGens: 2,
-  fallbackOnFault: true,
+  // Only after refusals: the Omni runs' fallback, Veo 3.1 - Lite, makes 8 s clips, squeezed 3–5× into
+  // these shots, so what sways a little jerks (Longhorns b7489480, 2026-12-24: shot 4 went from 6× the
+  // reference's motion to 9.6× on it).
+  fallbackOnFault: false,
 } as const satisfies Partial<AutoFixSettings>;
 
 /** fallbackVideo value: the fallback is picked from the run's own model (fallbackFor). */

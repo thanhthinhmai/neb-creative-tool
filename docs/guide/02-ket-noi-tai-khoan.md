@@ -30,7 +30,8 @@ Sau khi kết nối, nhớ vào [Settings](/settings) › **General** chọn cá
 Lưu ý:
 
 - **Tài khoản Google phải để ngôn ngữ tiếng Anh.**
-- Lần đầu Flow có thể hiện thông báo **"Rights to use this image"** hoặc thẻ chào mừng. App không tự bấm thay bạn: bấm **Open window**, tự đọc và trả lời, rồi làm lại việc đang dở.
+- Lần đầu Flow có thể hiện thông báo **"Rights to use this image"** hoặc thẻ chào mừng. App không tự bấm thay bạn: tự đọc và trả lời trong cửa sổ Chrome, rồi làm lại việc đang dở.
+- **Cửa sổ Chrome chạy ngầm, không hiện trên màn hình.** Khi có việc chỉ bạn trả lời được (đăng nhập lại, xác minh "tôi không phải robot", thông báo của Flow), cửa sổ tự bật lên trên cùng. Trả lời xong, nó tự chạy ngầm lại sau khoảng 10 giây. ChatGPT, Grok và Muse cũng vậy. Muốn tự mở: menu **⋯** trên thẻ tài khoản → **Open window**.
 - Thêm tài khoản khác bằng **Add account** (tối đa 5). App tự dùng tài khoản còn nhiều credit nhất trước. Hai ô cùng một tài khoản Google thì không được thêm gì, vì chúng dùng chung credit.
 
 ## ChatGPT, Grok, Claude

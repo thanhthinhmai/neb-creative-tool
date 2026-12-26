@@ -175,6 +175,11 @@ export async function GET() {
         href: '/accounts',
       });
   }
+  // A check waiting in a ChatGPT, Grok or Muse window (Flow's accounts are above).
+  for (const kind of ['chatgpt', 'grok', 'meta'] as const)
+    for (const { account, known } of await knownAccounts(kind))
+      if (known?.blocked?.needsYou && !(account === 'chatgpt'))
+        issues.push({ key: `${account}-blocked`, level: 'error', text: known.blocked.message, href: '/accounts' });
   if (chatgpt?.blocked) issues.push({ key: 'chatgpt-blocked', level: 'error', text: chatgpt.blocked.message, href: '/accounts' });
 
   // Claude · plan: the windows the last call (or Check) saw.

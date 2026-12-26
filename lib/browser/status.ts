@@ -19,7 +19,8 @@ import {
 import { flowEnglish, readFlowCredits } from './flow';
 import { probeGrok } from './grok';
 import { clearNeedsLogin, markNeedsLogin } from '../accounts/health';
-import { accountsOf, knownAccount, knownSignedIn, rememberAccount, rememberCredits, type Blocked, type Credits } from './known';
+import { answered, askPerson, lastingCheck, needsYouMessage, raiseWindow, showTab, waitingTab } from './needsYou';
+import { accountsOf, knownAccount, knownSignedIn, rememberAccount, rememberCredits, rememberOpened, type Blocked, type Credits } from './known';
 
 /**
  * Whether a service's Chrome is running and signed in — what the Accounts
@@ -225,8 +226,18 @@ export async function accountStatus(service: BrowserAccount): Promise<AccountSta
       const reuse =
         info.service === 'meta' ? (context.pages().find((p) => ON_MUSE.test(p.url())) ?? context.pages().find((p) => MUSE_TAB.test(p.url()))) : undefined;
       const page = reuse ?? (await backgroundTab(browser, context));
+      let keep = Boolean(reuse);
+      // A check only the person can answer hides whether the account is signed in: shown, and the last answer kept.
+      const ask = async (what: string): Promise<AccountStatus> => {
+        keep = (await askPerson(service, page, needsYouMessage(service, what))) || keep;
+        const known = await knownAccount(service);
+        return { ...base, running: true, signedIn: known?.signedIn ?? false, email: known?.email ?? null, url: page.url(), credits: known?.credits ?? null, blocked: known?.blocked ?? null };
+      };
       try {
+        const before = await knownAccount(service);
         const { credits, ...found } = await PROBE[info.service](page);
+        const what = await lastingCheck(page);
+        if (what) return await ask(what);
         // Kept for when the browser is closed: the model picker reads it (known.ts).
         await rememberAccount(service, found.signedIn, found.email).catch(() => {});
         // Health (lib/accounts/health.ts): a signed-out window is left out of jobs until it is signed in.
@@ -234,8 +245,13 @@ export async function accountStatus(service: BrowserAccount): Promise<AccountSta
         else {
           markNeedsLogin(`browser:${service}`, `${info.name} is not signed in.`);
           // Not signed in: its window must be where the person can sign in (not off the screen).
-          await placeWindows(browser, 'reveal').catch(() => {});
+          if (await placeWindows(browser, 'reveal').catch(() => 0)) await raiseWindow(service);
         }
+        // The check in its window was answered while nobody watched (the app restarted meanwhile).
+        const wasAsked = Boolean(before?.blocked?.needsYou);
+        if (wasAsked && found.signedIn && !(await waitingTab(context, page))) await answered(service);
+        // Just signed in: the window has done its work and goes out of the way.
+        if (found.signedIn && before?.signedIn !== true) await placeWindows(browser, 'hide').catch(() => {});
         if (credits) await rememberCredits(service, credits).catch(() => {});
         const known = await knownAccount(service);
         return {
@@ -248,9 +264,11 @@ export async function accountStatus(service: BrowserAccount): Promise<AccountSta
           sameAs: await sameEmailAs(service, found.email),
         };
       } catch (err) {
+        const what = await lastingCheck(page, 5000);
+        if (what) return await ask(what);
         return { ...base, running: true, signedIn: false, email: null, url: null, error: err instanceof Error ? err.message : String(err) };
       } finally {
-        if (!reuse) await page.close().catch(() => {});
+        if (!keep) await page.close().catch(() => {});
         await browser.close().catch(() => {}); // detaches; Chrome stays open
       }
     },
@@ -275,6 +293,8 @@ export async function accountStatus(service: BrowserAccount): Promise<AccountSta
 
 /** Open the account's Chrome on its sign-in page and bring it to the front. */
 export async function connectAccount(service: BrowserAccount): Promise<void> {
+  // Signed in already ("Open window"): shown as it is, not sent to the sign-in page.
+  if (await knownSignedIn(service)) return showAccount(service);
   const signIn = SIGN_IN_URL[accountInfo(service).service];
   const wasUp = await chromeIsUp(service);
   await openChrome(service, signIn);
@@ -286,6 +306,25 @@ export async function connectAccount(service: BrowserAccount): Promise<void> {
     const page = context.pages()[0] ?? (await context.newPage());
     if (wasUp) await page.goto(signIn, { waitUntil: 'domcontentloaded' }).catch(() => {});
     await page.bringToFront();
+    await raiseWindow(service);
+  } finally {
+    await browser.close().catch(() => {});
+  }
+}
+
+/**
+ * Bring the account's window on the screen, over the others, as it is (nothing is loaded in
+ * it): on the tab that waits for the person when there is one, else on the service's page.
+ * Jobs leave it there for a while (known.ts rememberOpened), then put it away again.
+ */
+export async function showAccount(service: BrowserAccount): Promise<void> {
+  await rememberOpened(service);
+  const { browser, context } = await attach(service, { show: true });
+  try {
+    const host = new URL(BROWSER_SERVICES[accountInfo(service).service].url).host;
+    const pages = context.pages();
+    const page = (await waitingTab(context))?.page ?? pages.find((p) => p.url().includes(host)) ?? pages[0] ?? (await context.newPage());
+    await showTab(service, page);
   } finally {
     await browser.close().catch(() => {});
   }

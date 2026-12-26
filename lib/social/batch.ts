@@ -8,7 +8,7 @@ import { emitBatchDone } from '../webhooks/events';
 import { tagVideo } from '../channels/targets';
 import { visibleProjectIds } from '../channels/access';
 import { seesAll, type Viewer } from '../channels/rules';
-import { ownPhotos, withOwn } from '../products/store';
+import { libraryMatch, withOwn } from '../products/store';
 
 /**
  * One template, many products (/create/batch). Each product becomes its own
@@ -145,7 +145,7 @@ export async function processBatch(batchId: string): Promise<void> {
         let photos = item.photos;
         let productName = item.productName;
         let facts = item.facts ?? null;
-        const own = await ownPhotos(batch.brandId, [item.link, ...photos.map((p) => p.url)]);
+        const { id: productId, photos: own } = await libraryMatch(batch.brandId, [item.link, ...photos.map((p) => p.url)]);
         if (!photos.length && item.link) {
           const p = await readPage(item.link, Boolean(own.length && productName));
           photos = p.photos.map((url) => ({ url }));
@@ -170,6 +170,7 @@ export async function processBatch(batchId: string): Promise<void> {
           textMode: (['onscreen', 'captions', 'none'] as const).find((k) => k === o.textMode),
           talent: o.talent ?? null,
           productFacts: facts,
+          productId,
         });
         projectId = started.projectId;
         await db.update(socialProjects).set({ batchId, createdBy: batch.createdBy }).where(eq(socialProjects.id, projectId));
@@ -347,7 +348,8 @@ async function importItem(batch: typeof videoBatches.$inferSelect, i: number, it
       await setItem(batchId, i, { status: 'preparing', error: null });
       const { validateVideoLink } = await import('./download');
       const sourceUrl = validateVideoLink(item.videoLink ?? '');
-      const { productName, facts, photos } = await importProduct(item, await ownPhotos(batch.brandId, [item.link, ...(item.photoLinks ?? [])]));
+      const match = await libraryMatch(batch.brandId, [item.link, ...(item.photoLinks ?? [])]);
+      const { productName, facts, photos } = await importProduct(item, match.photos);
       const adKind = item.adKind ?? ((['social', 'ugc', 'vsl'] as const).find((k) => k === o.adKind) ?? 'social');
       const [project] = await db
         .insert(socialProjects)
@@ -360,6 +362,7 @@ async function importItem(batch: typeof videoBatches.$inferSelect, i: number, it
           styleId: 'hyper-realism',
           adKind,
           productFacts: facts,
+          productId: match.id,
           talent: o.talent ?? null,
           textMode: adKind === 'social' ? 'onscreen' : 'captions',
           referenceVideoUrl: '',

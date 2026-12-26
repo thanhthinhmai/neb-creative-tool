@@ -7,6 +7,7 @@ import { db } from '@/lib/db';
 import { socialTemplates } from '@/lib/db/schema';
 import { stampCreator } from '@/lib/library/creator';
 import { currentUser } from '@/lib/auth/server';
+import { productIdIn } from '@/lib/products/store';
 import { formIds } from '@/lib/channels/input';
 import { tagVideo } from '@/lib/channels/targets';
 import { withIdempotency } from '@/lib/api/idempotency';
@@ -77,6 +78,7 @@ async function postHandler(req: Request, ctx: { params: Promise<{ id: string }> 
       textMode: (['onscreen', 'captions', 'none'] as const).find((k) => k === pick('textMode')),
       talent: pick('talent'),
       productFacts: pick('productFacts'),
+      productId: await productIdIn(brand.id, form.get('productId')),
     });
     await stampCreator('project', projectId);
     // The channels it is meant for (/create's Channels field): tags on the project, carried to its run.

@@ -61,6 +61,7 @@
     "check:meta": "tsx scripts/check-meta.ts",
     "check:scrapecreators": "tsx scripts/check-scrapecreators.ts",
     "check:schedules": "tsx scripts/check-schedules.ts",
+    "check:compare": "tsx scripts/check-compare.ts",
     "check:trends": "tsx scripts/check-trends.ts",
     "check:sales": "tsx scripts/check-sales.ts"
   },

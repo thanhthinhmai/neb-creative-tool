@@ -1,3 +1,4 @@
+import type { CameraPoint } from './cameraPath';
 import type { OverlayStyle } from '../domain/captions';
 import type { StillMove } from './stillShot';
 
@@ -17,6 +18,8 @@ export interface ClipPost {
   fromS?: number;
   toS?: number;
   pushIn?: number;
+  /** The reference's own path of that push (lib/social/cameraPath.ts): its timing and where it aims. Without it: an even ease to the middle. */
+  pushPath?: CameraPoint[];
   interpolate?: boolean;
   fadeOutS?: number;
   /** A white flash at the cut: the clip opens bright and settles over this many seconds (the reference's flash transition). */
@@ -29,6 +32,12 @@ export interface ClipPost {
   whipOutS?: number;
   /** The motion prompt asks for the whole action inside fromS–toS (a very short shot), instead of over the whole clip. */
   actionInWindow?: boolean;
+  /**
+   * How the reference's measured camera move is made, decided at planning (lib/social/replica.ts shotWindow):
+   *   edit-zoom   a push-in on a still product: the clip is asked for a locked camera, pushIn adds the measured amount
+   *   whole-clip  a fast push: the whole clip is played inside the shot, no real-pace window
+   */
+  cameraPlan?: 'edit-zoom' | 'whole-clip';
   /** The reference's hand-held camera path is put on the clip (lib/social/cameraShake.ts): a selfie or phone-in-hand shot. */
   handheld?: boolean;
   /**
@@ -65,6 +74,8 @@ export interface TemplateShot {
   sceneAt: number;
   /** The moment the end frame copies, for a shot that must land somewhere (a jersey turned to its back). */
   sceneEndAt: number | null;
+  /** False: the end frame was only drawn for checking, the clip was made from the start frame. Missing (older templates) = sent. */
+  endFrameToVideo?: boolean;
   /**
    * A picture to recreate in place of the reference's frame at sceneAt /
    * sceneEndAt: the clone changed this shot (the reference's hanging jersey
