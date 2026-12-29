@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev -p 3001",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
@@ -63,6 +63,7 @@
     "check:schedules": "tsx scripts/check-schedules.ts",
     "check:compare": "tsx scripts/check-compare.ts",
     "check:trends": "tsx scripts/check-trends.ts",
+    "check:guards": "tsx scripts/check-guards.ts",
     "check:sales": "tsx scripts/check-sales.ts"
   },
   "dependencies": {

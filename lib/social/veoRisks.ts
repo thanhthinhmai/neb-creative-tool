@@ -10,7 +10,7 @@
  */
 
 export interface VeoRisk {
-  id: 'hanging_turn' | 'heavy_squeeze' | 'hand_held';
+  id: 'hanging_turn' | 'cloth_fold' | 'heavy_squeeze' | 'hand_held';
   title: string;
   problem: string;
   recipe: string;
@@ -29,6 +29,14 @@ export const PLAN_PITFALLS = `KNOWN FAILURES of the video models. Each one was p
   still, must agrees. When a full turn to the other side IS the shot's point,
   keep it, set useEndFrame, and say in advice that the model often fails this
   turn and that a hand turning the hanger half a turn is what has worked.
+- Cloth that is folded, rolled or turned over during the shot (a collar, a hem, a
+  cuff): the cloth melts from one shape into the other, or a part vanishes. One
+  collar roll was made whole, in two pieces and in three, with an end frame each
+  time, and refused every time. Keep the reference's framing and timing but not the
+  fold: the hand holds the edge still, points at the detail or slides along it, and
+  the camera move carries the shot. When the folded state is the point, framePrompt
+  shows it already folded. must agrees, and advice says what was changed and why.
+  Lifting, holding up or unfolding a whole garment is not this: it works.
 - "Hand-held" is read as hands, and they are drawn in. Write "a slight, slow
   drift" instead.
 - A camera that pulls out onto parts of the product the first frame does not
@@ -52,6 +60,30 @@ const TURNS = /\b(turn(s|ing)?|rotat\w*|swing(s|ing)?|swivel\w*|twist\w*|pivot\w
 /** The recipe that worked: a hand turns the hanger half a turn, front to back. */
 const HAND_TURN = /\bhand\b[^.]*\b(turns?|rotates?)\b[^.]*\bhanger\b|half a turn|180/i;
 
+const CLOTH = '(?:collars?|hems?|cuffs?|sleeves?|neckbands?|waistbands?|plackets?|lapels?|hoods?|fabric|cloth|jersey|shirt|garment|sweater|hoodie|jacket|scarf|blanket|towel)';
+/** Cloth being folded in the shot. Not cloth that is folded already ("a folded jersey"), a turn of the whole garment, or a camera roll. */
+const CLOTH_FOLD = [
+  // the hand rolls up the left sleeve · folding the collar down
+  new RegExp(`\\b(?:fold|folds|folding|roll|rolls|rolling|curls?|curling|flips?|flipping)(?! of\\b)(?: \\w+){0,4}? ${CLOTH}\\b`, 'i'),
+  // turns the collar down · turn the jersey inside out
+  new RegExp(`\\b(?:turn|turns|turning)(?: \\w+){1,4}? ${CLOTH} (?:over|down|inside out)\\b`, 'i'),
+  // the back of the collar slowly curls over · the fabric folds and …
+  new RegExp(`\\b${CLOTH}(?: \\w+){0,3}? (?:(?:folds|rolls|curls|flips|turns|is folded|is rolled|is flipped|is turned) (?:over|down|inside out|in on itself)|folds (?:and|as|while|toward))\\b`, 'i'),
+];
+/** "does not fold the collar", "without rolling the sleeve", "never folds". */
+const DENIED = /\b(?:not|never|no|without|nothing|nobody|don't|doesn't)\b[^.;]*$/i;
+
+/** The words that ask for cloth to be folded, rolled or turned over, or null. */
+export function clothFold(motion: string): string | null {
+  for (const sentence of motion.split(/(?<=[.;!?])\s+/)) {
+    for (const re of CLOTH_FOLD) {
+      const m = re.exec(sentence);
+      if (m && !DENIED.test(sentence.slice(0, m.index))) return m[0];
+    }
+  }
+  return null;
+}
+
 export function veoRisks(s: ShotLike): VeoRisk[] {
   const motion = s.animationSubject ?? '';
   const picture = `${s.frameSubject ?? ''} ${s.framePrompt ?? ''}`;
@@ -65,6 +97,17 @@ export function veoRisks(s: ShotLike): VeoRisk[] {
         'Veo spins a garment on a hanger through one or two full turns, edge-on, when asked for a small turn or swing — 6 of 6 takes on one jersey, Fast and Quality, whatever the wording, with or without an end frame. Lettering smears and it may invent a front.',
       recipe:
         'Restage it before paying for the clip: a bare forearm holds the hanger hook and turns it half a turn, front to back — start frame the FRONT, end frame the BACK — then holds (worked first take). Or let it hang still and add the movement with Clip edit → Push in.',
+    });
+  }
+
+  const fold = clothFold(motion);
+  if (fold) {
+    out.push({
+      id: 'cloth_fold',
+      title: 'Cloth folded or turned over by hand',
+      problem: `The motion asks for "${fold}". The model melts cloth from one shape into the other instead of folding it, or loses a part of it: one collar roll was made whole, in two pieces and in three, with an end frame each time, and refused every time.`,
+      recipe:
+        'Not a fold: the hand holds the edge still, points at the detail or slides along it, while the camera slowly moves closer. If the folded look is the point, draw the start frame already folded and let the clip only hold it.',
     });
   }
 

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { noteStart, withinLimit } from './flowStuck';
 import type { Page } from 'playwright-core';
 
 /**
@@ -122,10 +123,19 @@ export function projectOf(page: Page): string {
   return m[1];
 }
 
+/** The calls that start something: with no answer, it may be made (and charged) all the same. */
+const STARTS = new Set(['nprQif', 'eb1hJf', 'ogiZ0b', 'Z9cAtf']);
+/** Longest wait for one call's answer: an upload carries a whole picture, a start can be slow. */
+const RPC_LIMIT_MS = 60_000;
+const SLOW_RPC_LIMIT_MS = 3 * 60_000;
+const CAPTCHA_LIMIT_MS = 60_000;
+
 /** One batchexecute call from inside the page. Returns the answer's data, parsed. */
 export async function rpc<T = unknown>(page: Page, rpcid: string, args: unknown): Promise<T> {
   const sourcePath = new URL(page.url()).pathname;
-  const res = await page.evaluate(
+  const starts = STARTS.has(rpcid);
+  if (starts) noteStart(page);
+  const asked = page.evaluate(
     async ({ rpcid, inner, sourcePath }) => {
       const w = (window as unknown as { WIZ_global_data?: Record<string, string> }).WIZ_global_data;
       if (!w?.SNlM0e) return { status: 0, text: 'no WIZ_global_data on the page (signed out?)' };
@@ -141,6 +151,7 @@ export async function rpc<T = unknown>(page: Page, rpcid: string, args: unknown)
     },
     { rpcid, inner: JSON.stringify(args), sourcePath },
   );
+  const res = await withinLimit(asked, starts || rpcid === 'maseQ' ? SLOW_RPC_LIMIT_MS : RPC_LIMIT_MS, starts ? 'starting it' : rpcid === 'maseQ' ? 'uploading a frame' : `call ${rpcid}`, starts);
   if (res.status === 0) throw new FlowApiError(`Google Flow is not signed in. ${res.text}`, rpcid, null, res.text);
   if (res.status === 401 || res.status === 403) throw new FlowApiError(`Flow: ${rpcid} refused with HTTP ${res.status} (signed out, or the page is stale).`, rpcid, null, res.text.slice(0, 500));
   if (res.status !== 200) throw new FlowApiError(`Flow: generation failed — ${rpcid} HTTP ${res.status}.`, rpcid, null, res.text.slice(0, 500));
@@ -167,7 +178,7 @@ export async function rpc<T = unknown>(page: Page, rpcid: string, args: unknown)
 
 /** A fresh reCAPTCHA Enterprise token from the page (Flow's own script loads grecaptcha on the project page). */
 export async function captcha(page: Page, action: 'IMAGE_GENERATION' | 'VIDEO_GENERATION' | 'UPLOAD_IMAGE'): Promise<string> {
-  const token = await page.evaluate(
+  const asked = page.evaluate(
     async ({ key, action }) => {
       const g = (window as unknown as { grecaptcha?: { enterprise?: { ready: (f: () => void) => void; execute: (k: string, o: { action: string }) => Promise<string> } } }).grecaptcha;
       for (let i = 0; i < 40 && !g?.enterprise?.execute; i++) await new Promise((r) => setTimeout(r, 250));
@@ -178,6 +189,7 @@ export async function captcha(page: Page, action: 'IMAGE_GENERATION' | 'VIDEO_GE
     },
     { key: RECAPTCHA_KEY, action },
   );
+  const token = await withinLimit(asked, CAPTCHA_LIMIT_MS, 'the reCAPTCHA check');
   if (!token) throw new Error('Flow: the page has no reCAPTCHA (reload the Flow tab).');
   return token;
 }

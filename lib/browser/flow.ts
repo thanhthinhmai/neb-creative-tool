@@ -20,6 +20,7 @@ const flaggedRestMs = (count: number) => FLAGGED_REST_MIN[Math.min(count, FLAGGE
 import { applyPriority } from '../accounts/priority';
 import { atOnce } from '../accounts/atOnce';
 import { logSwitch } from '../accounts/events';
+import { afterStart, FlowStuck, openUnlessOver, startsOn, untilGivenUp, withinLimit } from './flowStuck';
 import { account as apiAccount, currentImageModel, generateImage, isBusy, startVideo, uploadImage, videoCost, videoState, type Media } from './flowApi';
 
 /**
@@ -93,6 +94,8 @@ export const FLOW_LOW_CREDITS = 'Flow: not enough credits left for this job.';
 export const FLOW_NOT_SIGNED_IN = 'Google Flow is not signed in.';
 const IMAGE_TIMEOUT_MS = Number(process.env.FLOW_IMAGE_TIMEOUT_MS ?? 4 * 60 * 1000);
 const VIDEO_TIMEOUT_MS = Number(process.env.FLOW_VIDEO_TIMEOUT_MS ?? 12 * 60 * 1000);
+/** A whole job, uploads, waiting and download included: past this it is given up (flowStuck.ts). Its own steps end well before. */
+const JOB_LIMIT_MS = Math.max(IMAGE_TIMEOUT_MS, VIDEO_TIMEOUT_MS) + 12 * 60 * 1000;
 const HOME = 'https://flow.google.com/';
 
 /**
@@ -108,7 +111,7 @@ export function flowEnglish(url: string): string {
 }
 
 /** The page is in English (Flow sets <html lang>). */
-const inEnglish = (page: Page) => page.evaluate(() => document.documentElement.lang.toLowerCase().startsWith('en')).catch(() => true);
+const inEnglish = (page: Page) => withinLimit(page.evaluate(() => document.documentElement.lang.toLowerCase().startsWith('en')), 30_000, 'reading the page').catch(() => true);
 const PROJECT_NAME = 'Creative Tool';
 const POLL_MS = 3000;
 
@@ -750,7 +753,7 @@ async function download(page: Page, src: string): Promise<Buffer> {
   if (/^https?:/.test(src)) {
     // Without cookies, …/asb/ media now redirects to Google's sign-in page and
     // answers 200 with HTML; that page was saved as the clip. Only media counts.
-    const res = await fetch(src).catch(() => null);
+    const res = await fetch(src, { signal: AbortSignal.timeout(3 * 60_000) }).catch(() => null);
     if (res?.ok) {
       const data = Buffer.from(await res.arrayBuffer());
       if (isMedia(data)) return data;
@@ -941,107 +944,121 @@ function prepared(account: BrowserAccount, page: Page): Promise<void> {
 /** Accounts whose Chrome is to be started afresh (flagged) once their running jobs are done. */
 const restartPending = new Set<BrowserAccount>();
 
+/** One job on one account; when its page stopped answering before anything was sent, once more on a new connection. */
 async function runOn<T>(account: BrowserAccount, signal: AbortSignal | undefined, job: (page: Page) => Promise<T>, waitMs?: number): Promise<T> {
+  try {
+    return await runOnce(account, signal, job, waitMs);
+  } catch (err) {
+    if (!(err instanceof FlowStuck) || err.paid || signal?.aborted) throw err;
+    console.warn(`[flow] ${accountInfo(account).name}: ${err.message} Trying once more.`);
+    return runOnce(account, signal, job, waitMs);
+  }
+}
+
+async function runOnce<T>(account: BrowserAccount, signal: AbortSignal | undefined, job: (page: Page) => Promise<T>, waitMs?: number): Promise<T> {
   const api = apiMode();
   const lock = <R>(fn: () => Promise<R>) =>
     api ? shared(account, flowSlots(), fn, waitMs === undefined ? undefined : { waitMs }) : exclusive(account, fn, waitMs === undefined ? undefined : { waitMs });
-  return lock(
-    async () => {
-      if (signal?.aborted) throw new Error('Cancelled by user');
-      const { page, detach } = await workPage(account);
-      pageAccount.set(page, account);
-      let restartChrome = false;
-      try {
-        if (api) {
-          await prepared(account, page);
-          const out = await job(page);
-          await rememberBlocked(account, null).catch(() => {});
-          await clearFlags(account).catch(() => {});
-          noteSuccess(`browser:${account}`);
-          clearNeedsLogin(`browser:${account}`);
-          return out;
-        }
-        await openProjectOrAsk(page, account);
-        // A notice left open by an earlier job blocks every click.
-        if (
-          await page
-            .getByText('Rights to use this image')
-            .first()
-            .isVisible()
-            .catch(() => false)
-        ) {
-          throw new Error(`${FLOW_NEEDS_CONSENT} Open the Flow window, read the "Rights to use this image" notice and answer it yourself, then retry.`);
-        }
-        await dismissNotices(page);
-        await closeSettings(page);
-        await scrollToTop(page);
-        await clearComposer(page);
-        await agentOff(page);
+  let drop: () => Promise<void> = async () => {};
+  let givenUp = false;
+  const work = async () => {
+    if (signal?.aborted) throw new Error('Cancelled by user');
+    const { page, detach } = await openUnlessOver(workPage(account), () => givenUp || Boolean(signal?.aborted));
+    drop = detach;
+    pageAccount.set(page, account);
+    let restartChrome = false;
+    const sent = startsOn(page);
+    try {
+      if (api) {
+        await prepared(account, page);
         const out = await job(page);
         await rememberBlocked(account, null).catch(() => {});
         await clearFlags(account).catch(() => {});
         noteSuccess(`browser:${account}`);
         clearNeedsLogin(`browser:${account}`);
-        await noteCredits(page, account).catch(() => {});
         return out;
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        const id = `browser:${account}`;
-        if (message.startsWith(FLOW_NEEDS_CONSENT) || isNeedsYou(message)) {
-          // It needs the account holder: the window comes on the screen, jobs go to the other accounts meanwhile.
-          await askPerson(account, page, message);
-          noteFailure(id, { kind: 'quota', reason: NEEDS_YOU_REASON });
-        }
-        // Google flagged the account ("We noticed some unusual activity"): more jobs now
-        // would look worse. Rest it 5, 10, then 30 minutes (flags in a row), and start its
-        // Chrome afresh for the next job — the page reloaded from scratch, as Flow advises.
-        if (/unusual activity/i.test(message)) {
-          const count = await rememberFlag(account).catch(() => 1);
-          const ms = flaggedRestMs(count);
-          const minutes = Math.round(ms / 60_000);
-          const note = `${accountInfo(account).name}: Flow flagged unusual activity (${count} in a row) — resting ${minutes} min, Chrome restarted. If it keeps coming back, open its Flow window and check it yourself.`;
-          await rememberBlocked(account, note).catch(() => {});
-          noteFailure(id, { kind: 'quota', reason: `Flow flagged unusual activity (${count} in a row, resting ${minutes} min)`, resetAt: Date.now() + ms, maxMs: ms });
-          restartChrome = true;
-        }
-        // Too few credits for this job: read them again (the order puts emptier accounts last)
-        // and mark it, so the next jobs try the others first. Not rested: cheaper jobs may still fit.
-        if (message.startsWith(FLOW_LOW_CREDITS)) {
-          await noteCredits(page, account, true).catch(() => null);
-          await rememberBlocked(account, message).catch(() => {});
-        }
-        if (message.startsWith(FLOW_NOT_SIGNED_IN)) {
-          await rememberAccount(account, false, null).catch(() => {});
-          markNeedsLogin(id, `${accountInfo(account).name} is not signed in.`);
-          // Signed out: its window comes on the screen, on this tab, for the sign-in.
-          await showTab(account, page).catch(() => revealWindows(account));
-        }
-        if (/Start button is disabled/.test(message)) {
-          const credits = await noteCredits(page, account, true).catch(() => null);
-          if (credits && !credits.plan && !credits.extra) {
-            const out = `${FLOW_OUT_OF_CREDITS} Add credits to ${accountInfo(account).name}'s Google account, then retry.`;
-            await rememberBlocked(account, out).catch(() => {});
-            noteFailure(`browser:${account}`, { kind: 'quota', reason: 'out of Flow and AI credits' });
-            throw new Error(out);
-          }
-        }
-        throw err;
-      } finally {
-        if (!api) await closeSettings(page).catch(() => {});
-        await detach();
-        // Flagged: this account's Chrome is closed, the next job opens it again (still inside the lock).
-        // Not while another job of this account is still running in that Chrome (a clip already
-        // started and paid for would be lost, seen 2026-11-18 on flow-3: "Target page … closed"):
-        // the last job of the account to finish closes it.
-        if (restartChrome) restartPending.add(account);
-        if (restartPending.has(account) && (!api || slotsHere(account) <= 1)) {
-          restartPending.delete(account);
-          await closeChromeNow(account).catch(() => {});
-          console.warn(`[flow] ${accountInfo(account).name}: Chrome closed after "unusual activity"; it starts afresh at the next job.`);
+      }
+      await openProjectOrAsk(page, account);
+      // A notice left open by an earlier job blocks every click.
+      if (
+        await page
+          .getByText('Rights to use this image')
+          .first()
+          .isVisible()
+          .catch(() => false)
+      ) {
+        throw new Error(`${FLOW_NEEDS_CONSENT} Open the Flow window, read the "Rights to use this image" notice and answer it yourself, then retry.`);
+      }
+      await dismissNotices(page);
+      await closeSettings(page);
+      await scrollToTop(page);
+      await clearComposer(page);
+      await agentOff(page);
+      const out = await job(page);
+      await rememberBlocked(account, null).catch(() => {});
+      await clearFlags(account).catch(() => {});
+      noteSuccess(`browser:${account}`);
+      clearNeedsLogin(`browser:${account}`);
+      await noteCredits(page, account).catch(() => {});
+      return out;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const id = `browser:${account}`;
+      if (message.startsWith(FLOW_NEEDS_CONSENT) || isNeedsYou(message)) {
+        // It needs the account holder: the window comes on the screen, jobs go to the other accounts meanwhile.
+        await askPerson(account, page, message);
+        noteFailure(id, { kind: 'quota', reason: NEEDS_YOU_REASON });
+      }
+      // Google flagged the account ("We noticed some unusual activity"): more jobs now
+      // would look worse. Rest it 5, 10, then 30 minutes (flags in a row), and start its
+      // Chrome afresh for the next job — the page reloaded from scratch, as Flow advises.
+      if (/unusual activity/i.test(message)) {
+        const count = await rememberFlag(account).catch(() => 1);
+        const ms = flaggedRestMs(count);
+        const minutes = Math.round(ms / 60_000);
+        const note = `${accountInfo(account).name}: Flow flagged unusual activity (${count} in a row) — resting ${minutes} min, Chrome restarted. If it keeps coming back, open its Flow window and check it yourself.`;
+        await rememberBlocked(account, note).catch(() => {});
+        noteFailure(id, { kind: 'quota', reason: `Flow flagged unusual activity (${count} in a row, resting ${minutes} min)`, resetAt: Date.now() + ms, maxMs: ms });
+        restartChrome = true;
+      }
+      // Too few credits for this job: read them again (the order puts emptier accounts last)
+      // and mark it, so the next jobs try the others first. Not rested: cheaper jobs may still fit.
+      if (message.startsWith(FLOW_LOW_CREDITS)) {
+        await noteCredits(page, account, true).catch(() => null);
+        await rememberBlocked(account, message).catch(() => {});
+      }
+      if (message.startsWith(FLOW_NOT_SIGNED_IN)) {
+        await rememberAccount(account, false, null).catch(() => {});
+        markNeedsLogin(id, `${accountInfo(account).name} is not signed in.`);
+        // Signed out: its window comes on the screen, on this tab, for the sign-in.
+        await showTab(account, page).catch(() => revealWindows(account));
+      }
+      if (/Start button is disabled/.test(message)) {
+        const credits = await noteCredits(page, account, true).catch(() => null);
+        if (credits && !credits.plan && !credits.extra) {
+          const out = `${FLOW_OUT_OF_CREDITS} Add credits to ${accountInfo(account).name}'s Google account, then retry.`;
+          await rememberBlocked(account, out).catch(() => {});
+          noteFailure(`browser:${account}`, { kind: 'quota', reason: 'out of Flow and AI credits' });
+          throw new Error(out);
         }
       }
-    },
-  );
+      throw afterStart(err, page, sent);
+    } finally {
+      if (!api) await closeSettings(page).catch(() => {});
+      await detach();
+      // Flagged: this account's Chrome is closed, the next job opens it again (still inside the lock).
+      // Not while another job of this account is still running in that Chrome (a clip already
+      // started and paid for would be lost, seen 2026-11-18 on flow-3: "Target page … closed"):
+      // the last job of the account to finish closes it.
+      if (restartChrome) restartPending.add(account);
+      if (restartPending.has(account) && (!api || slotsHere(account) <= 1)) {
+        restartPending.delete(account);
+        await closeChromeNow(account).catch(() => {});
+        console.warn(`[flow] ${accountInfo(account).name}: Chrome closed after "unusual activity"; it starts afresh at the next job.`);
+      }
+    }
+  };
+  return lock(() => untilGivenUp(work(), { ms: JOB_LIMIT_MS, signal, drop: () => ((givenUp = true), drop()) }));
 }
 
 // ── By API (flowApi.ts) ─────────────────────────────────────────────────────
@@ -1049,6 +1066,8 @@ async function runOn<T>(account: BrowserAccount, signal: AbortSignal | undefined
 /** Send again on "too many jobs at once" (CONCURRENT_LIMIT_REACHED): wait 30 s, up to 6 times. */
 async function busyRetry<T>(send: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   for (let i = 1; ; i++) {
+    // Every send is paid for: a stop during the uploads must not reach Flow as a new clip.
+    if (signal?.aborted) throw new Error('Cancelled by user');
     try {
       return await send();
     } catch (err) {
@@ -1163,7 +1182,9 @@ async function apiVideo(
     const data = await fetchClip(page, state.url, signal);
     return { data, ext: mediaExt(data), durationS: length };
   }
-  throw new Error(`Flow: generation failed — the clip was not done after ${Math.round(VIDEO_TIMEOUT_MS / 60_000)} minutes.`);
+  // Not "generation failed": that is Flow's own (refunded) failure, tried again by itself
+  // (providers/browser.ts RETRYABLE). This clip may still come, and is paid for.
+  throw new Error(`Flow: the clip was not done after ${Math.round(VIDEO_TIMEOUT_MS / 60_000)} minutes. It may still finish and be charged: look in the Flow window before making it again.`);
 }
 
 async function typeAndStart(page: Page, prompt: string): Promise<{ job: string; ids: Set<string>; srcs: Set<string>; at: number }> {

@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { and, eq, gt, inArray } from 'drizzle-orm';
+import { MAYBE_CHARGED } from '../browser/flowStuck';
 import { db } from '../db';
 import { jobs, projects, runs, segments, socialProjects } from '../db/schema';
 import { currentPriceSheet, type ModelChoices } from '../domain/priceSheet';
@@ -311,6 +312,8 @@ export function approachFor(fault: Fault, history: AutoFixAttempt[], s: AutoFixS
   const limit = fault.signal === 'refused' ? s.refusals : s.sameFault;
   const used = new Set(same.map((h) => h.approach));
   const seg = fault.seg;
+  // The clip may be made and charged already (lib/browser/flowStuck.ts): a person looks first.
+  if (fault.signal === 'failed' && MAYBE_CHARGED.test(fault.reason)) return null;
   const rewrites = same.filter((h) => h.approach === 'rewrite' || h.approach === 'rewrite_frame' || h.approach === 'rewrite_motion').length;
   // Only an end frame the video model gets can be dropped; the drawn frame stays for checking.
   const canDrop = Boolean(seg.endFrameUrl && seg.endFrameToVideo);
@@ -1146,7 +1149,11 @@ async function sweep(runId: string, dry: boolean, depth = 0): Promise<{ stage: S
     const provider = providerOf(mine, run.videoProvider);
     const approach = approachFor(fault, history, s, provider, fallbackDead);
     if (!approach) {
-      stop(`the same fault keeps coming back and every approach was tried (${fault.reason.slice(0, 120)})`);
+      stop(
+        fault.signal === 'failed' && MAYBE_CHARGED.test(fault.reason)
+          ? fault.reason.slice(0, 240)
+          : `the same fault keeps coming back and every approach was tried (${fault.reason.slice(0, 120)})`,
+      );
       continue;
     }
     const cost = costOf(fault, approach, run);

@@ -112,7 +112,8 @@ export function buildAss(args: {
   headline?: Headline | null;
   /**
    * Per-shot on-screen text (Social): each held for its shot, larger than the
-   * captions and placed in the lower third, with a short fade.
+   * captions and placed in the lower third. On and off at once, as platform text is: the 0.12 s
+   * fade used until 2026-12-28 showed next to references whose text stands from the first frame.
    */
   overlays?: Overlay[];
   durationS?: number;
@@ -294,7 +295,7 @@ export function buildAss(args: {
           // Restyled in the Editor: the caption look (Overlay style: font, colours, treatment,
           // opacity) and case, at the reference's measured line and letter height.
           return (
-            `Dialogue: 2,${times},Overlay,,0,0,0,,{\\q0\\fad(120,120)\\an5\\pos(${cx},${Math.round(at.y * height)})\\fs${fs}}` +
+            `Dialogue: 2,${times},Overlay,,0,0,0,,{\\q0\\an5\\pos(${cx},${Math.round(at.y * height)})\\fs${fs}}` +
             escapeText(applyCase(displayText(o.text), style.case))
           );
         }
@@ -302,7 +303,7 @@ export function buildAss(args: {
         if (plate) {
           // On the reference's plate: its box colour behind the text, the text in its colour (black by default).
           return (
-            `Dialogue: 2,${times},SocialPlate,,0,0,0,,{\\q0\\fad(120,120)\\an5\\pos(${cx},${Math.round(at.y * height)})\\fs${fs}\\1c${hexToAss(o.colour) ?? '&H000000&'}\\3c${plate}\\bord${Math.max(4, Math.round(fs * 0.28))}}` +
+            `Dialogue: 2,${times},SocialPlate,,0,0,0,,{\\q0\\an5\\pos(${cx},${Math.round(at.y * height)})\\fs${fs}\\1c${hexToAss(o.colour) ?? '&H000000&'}\\3c${plate}\\bord${Math.max(4, Math.round(fs * 0.28))}}` +
             escapeText(displayText(o.text))
           );
         }
@@ -311,7 +312,7 @@ export function buildAss(args: {
           // Two copies: the glow (a wide blurred outline, no letters) under the outlined letters.
           const title = displayText(o.text);
           const tfs = Math.round(fs * glowTitleScale(title, fs / width));
-          const place = `\\q0\\fad(120,120)\\an5\\pos(${cx},${Math.round(at.y * height)})\\fn${HEAVY_FONT}\\fs${tfs}\\fsp${(-tfs * GLOW_TITLE_TIGHTEN).toFixed(1)}\\shad0`;
+          const place = `\\q0\\an5\\pos(${cx},${Math.round(at.y * height)})\\fn${HEAVY_FONT}\\fs${tfs}\\fsp${(-tfs * GLOW_TITLE_TIGHTEN).toFixed(1)}\\shad0`;
           const words = escapeText(title);
           // Narrower margins than the look's own, which wrapped a title that glowTitleScale had fitted.
           const side = Math.round(width * 0.03);
@@ -321,12 +322,12 @@ export function buildAss(args: {
           ].join('\n');
         }
         return (
-          `Dialogue: 2,${times},Social,,0,0,0,,{\\q0\\fad(120,120)${emphasis(o)}\\an5\\pos(${cx},${Math.round(at.y * height)})\\fs${fs}${tint(o)}}` +
+          `Dialogue: 2,${times},Social,,0,0,0,,{\\q0${emphasis(o)}\\an5\\pos(${cx},${Math.round(at.y * height)})\\fs${fs}${tint(o)}}` +
           escapeText(displayText(o.text))
         );
       }
       return (
-        `Dialogue: 2,${times},Overlay,,0,0,0,,{\\q0\\fad(120,120)${placeOverlay(o)}${tint(o)}}` +
+        `Dialogue: 2,${times},Overlay,,0,0,0,,{\\q0${placeOverlay(o)}${tint(o)}}` +
         escapeText(applyCase(displayText(o.text), style.case))
       );
     });

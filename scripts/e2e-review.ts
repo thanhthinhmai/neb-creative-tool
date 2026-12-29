@@ -142,10 +142,10 @@ async function main() {
 
   // ── 4. Approve -> resume makes only the videos ───────────────────────────
   console.log('\n── approve and resume ──');
-  const approveRes = await fetch(`http://localhost:3000/api/runs/${run.id}/approve`, { method: 'POST' }).catch(() => null);
+  const approveRes = await fetch(`http://localhost:3001/api/runs/${run.id}/approve`, { method: 'POST' }).catch(() => null);
   if (approveRes) {
     check('the approve endpoint accepts it', approveRes.ok, `${approveRes.status}`);
-    const again = await fetch(`http://localhost:3000/api/runs/${run.id}/approve`, { method: 'POST' });
+    const again = await fetch(`http://localhost:3001/api/runs/${run.id}/approve`, { method: 'POST' });
     check('a second approve is refused', again.status === 409, `${again.status}`);
   } else {
     console.log('SKIP  approve endpoint (dev server not running) — approving directly');

@@ -791,7 +791,15 @@ const FrameQcModel = z.object({
     .array(z.object({ label: z.string().describe('What it is, in a few words ("back number 34", "chest patch", "label wordmark").'), box: BoxModel }))
     .describe('Up to 4 names, numbers, logos, patches or label texts of OUR product visible in OUR START frame, each with a tight box (fractions 0..1). Empty when none is visible.'),
 });
+/** With an end frame: whether one unbroken movement can lead from our start to our end (PAIR PATH). */
+const PathModel = z.object({
+  parts: z.string().describe('Each part of our product, the hand and the camera that differs between OUR START and OUR END: how it looks in each, and the movement that would take it from one to the other in the time given.'),
+  verdict: z.enum(['possible', 'doubtful', 'impossible']),
+  why: z.string().describe('The part that has no way across, or the hardest one, in one short sentence.'),
+});
+const FrameQcPairModel = FrameQcModel.extend({ path: PathModel });
 const FrameQcMustModel = FrameQcModel.extend({ must: MustResultModel });
+const FrameQcPairMustModel = FrameQcPairModel.extend({ must: MustResultModel });
 
 const FRAME_QC_SYSTEM = `
 You check AI-drawn frames for a product video before any video is made from
@@ -855,6 +863,8 @@ product photos for the product. List every defect:
                    the change the reference's end shows (the product did not
                    turn, the hand did not come in) — the end is then useless.
                    Severe when the clip would visibly jump or miss the change.
+                   A part of OUR product with no way from the start to the end
+                   is judged in PAIR PATH, not here.
 
 Severe = a viewer would notice it, or the video made from it would be wrong:
 any wrong side, wrong number or name, a missing or misplaced patch, clearly
@@ -882,6 +892,30 @@ shows only part of its letters (the "AS" of "TEXAS" at the bottom edge):
 read it as that part of the wordmark the product has there, not as other
 characters. Only a whole, uncropped letter or digit that reads wrong is a
 defect.
+
+PAIR PATH. Only when OUR END FRAME is given. The clip is one unbroken shot from
+OUR START to OUR END in the TIME given, with only what MOTION describes. Put
+the reference aside and follow each part of our product across: the collar and
+its band, sleeves, hem, openings and closures, lid or cap, every letter,
+number and patch, and the hand's grip.
+  impossible  a part has no way across: it is there in one frame and gone in the
+              other though nothing covers it and it did not leave the picture (a
+              standing collar band that has vanished, a second layer appearing);
+              cloth or an opening ends in another shape that takes folding,
+              rolling, closing or re-tying (an open neck that has become a
+              closed roll) — however much time there is, and also when MOTION
+              asks for it; something lies in front in one frame and behind in
+              the other; a letter, number or patch changes size against its
+              neighbours on the same cloth
+  doubtful    there is a way, but a part of the product has to tilt or bend the
+              other way, or the hand lets go and grips again somewhere else
+  possible    everything else: the camera moves closer, away or round, parts
+              leave or enter the picture at its edge, the hand covers or
+              uncovers something, a whole product is lifted, turned or slid, a
+              hand comes in, moves or leaves — quickly too: fast is not hard
+Cloth that simply hangs or creases a little differently is possible. That the
+reference goes through the same change does not make it possible for a video
+model.
 
 SIDES. Work out which sleeve and which side is which before calling one wrong:
 on a FRONT view the wearer's left is at image right; on a BACK view it is at
@@ -985,7 +1019,15 @@ async function pairMeasure(start: string, end: string, refStart: string, refEnd:
   };
 }
 
-/** Check a shot's drawn frames. Never throws: a check that fails says so in `error`. */
+/** The time a shot has for getting from its start frame to its end frame. */
+async function shotSeconds(shot: { runId: string; index: number }): Promise<number | null> {
+  const [s] = await db
+    .select({ startS: segments.startS, endS: segments.endS })
+    .from(segments)
+    .where(and(eq(segments.runId, shot.runId), eq(segments.index, shot.index)));
+  return s && s.endS > s.startS ? s.endS - s.startS : null;
+}
+
 /** Most product photos a run's shared block holds. */
 const RUN_PHOTOS_MAX = 6;
 const runPhotoCache = new Map<string, { at: number; urls: string[] }>();
@@ -1033,6 +1075,7 @@ async function framesFork(
   return { shared, own };
 }
 
+/** Check a shot's drawn frames. Never throws: a check that fails says so in `error`. */
 export async function checkFrames(args: {
   frameUrl: string;
   sceneUrl: string;
@@ -1049,6 +1092,8 @@ export async function checkFrames(args: {
   talentUrl?: string | null;
   /** Our frame of another shot filmed in the same place (lib/social/setFrames.ts): the backdrop must match it. */
   setUrls?: string[] | null;
+  /** How long the start takes to become the end; read from the shot when left out. */
+  seconds?: number | null;
 }): Promise<FrameQc> {
   const checkedAt = new Date().toISOString();
   // The person framed as in the reference frame (face size and place), measured: notes only.
@@ -1064,6 +1109,8 @@ export async function checkFrames(args: {
       { type: 'text', text: 'OUR FRAME (start):' },
       await imageBlock(args.frameUrl),
     ];
+    const hasEnd = Boolean(args.endFrameUrl && args.sceneEndUrl);
+    const seconds = args.seconds ?? (hasEnd && args.shot ? await shotSeconds(args.shot).catch(() => null) : null);
     if (args.endFrameUrl && args.sceneEndUrl) {
       content.push(
         { type: 'text', text: 'REFERENCE END FRAME:' },
@@ -1102,6 +1149,7 @@ export async function checkFrames(args: {
         `PICTURE (the start frame was drawn from this):\n${args.instruction}` +
         (args.endInstruction ? `\n\nEND FRAME PICTURE:\n${args.endInstruction}` : '') +
         (args.motion ? `\n\nMOTION:\n${args.motion}` : '') +
+        (hasEnd && seconds ? `\n\nTIME from the start frame to the end frame: ${seconds.toFixed(1)} s` : '') +
         (pair ? `\n\nPAIR MEASURED (grey difference 0–255): ${pair.text}` : ''),
     });
     const notes = notesText(await qcNotesFor(args.shot, 'frame'));
@@ -1115,12 +1163,12 @@ export async function checkFrames(args: {
     // The shot's contract: a frame shows the product and the person, not the motion.
     const must = await mustFor(args.shot, ['product', 'talent']).catch(() => [] as ShotMust[]);
     if (must.length) content.push({ type: 'text', text: mustText(must) });
-    const out = await structured<z.infer<typeof FrameQcMustModel>>({
+    const out = await structured<z.infer<typeof FrameQcMustModel> & { path?: z.infer<typeof PathModel> }>({
       task: 'qc-frame',
       system: FRAME_QC_SYSTEM,
       content,
       fork: forkCacheOn() && args.shot ? await framesFork(args.shot.runId, args.photos, content, photoAt, photoBlocks) : undefined,
-      format: must.length ? FrameQcMustModel : FrameQcModel,
+      format: hasEnd ? (must.length ? FrameQcPairMustModel : FrameQcPairModel) : must.length ? FrameQcMustModel : FrameQcModel,
       model: qcModel(),
     });
     const okBox = (b: { x0: number; y0: number; x1: number; y1: number } | null) =>
@@ -1136,6 +1184,12 @@ export async function checkFrames(args: {
         note: i.note,
         ...(i.kind === 'framing' ? { direction: i.direction, box: okBox(i.box), referenceBox: okBox(i.referenceBox) } : {}),
       }))];
+    // No way from our start to our end: the clip would melt or cut across the gap (two pairs a
+    // reviewer had passed by looks failed that way, 2026-12-27).
+    if (out.path && out.path.verdict !== 'possible') {
+      const severity = out.path.verdict === 'impossible' ? 'severe' : 'minor';
+      issues.push({ kind: 'pair_mismatch', severity, frame: 'end', note: `${severity === 'severe' ? 'No movement leads from our start to our end' : 'A hard movement from our start to our end'}: ${out.path.why}` });
+    }
     // An unmet contract item, on the frame it was graded on (an end frame only when there is one).
     for (const u of unmetMust(must, out.must)) {
       const frame = u.frame === 'end' && args.endFrameUrl ? 'end' : 'start';

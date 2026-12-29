@@ -21,7 +21,8 @@ import imageMark1024 from './marks/flow-image-1024.json';
  * - Veo 3.1 Lite / Fast / Quality: a small "Veo" 16–37 px in from the right, 16–26 px up
  *   from the bottom (720-pixel short side), colour ≈ 250, alpha up to 0.69.
  * - Omni 1.1 / 1.2 Flash: a grey four-point sparkle centred 120 px in from the right and
- *   the bottom, alpha ≈ 0.3; clips made with start + end frame carry a second one 29.1 / 34.5 px
+ *   the bottom, alpha 0.30 (measured again 2026-12-28, mark-remeasure.ts: the first map
+ *   read 7% weak and left a faint star on dark backdrops); clips made with start + end frame carry a second one 29.1 / 34.5 px
  *   further down-right, 6% smaller (marks/omni.json second, found by shape match:
  *   scripts/qc-arena/mark-locate.ts).
  * Marks sit the same distance from the bottom-right corner in portrait and landscape; sizes
@@ -129,35 +130,45 @@ async function frameSize(file: string): Promise<{ w: number; h: number } | null>
  * The averaged detail must match the mark's own shape (normalised correlation). A check
  * against the patch border (tried first) failed on textured wood, where the mark's core
  * was darker than the border.
+ *
+ * Detail that moves little (jersey stripes, stitching) stays in the average and drowns the
+ * match: 18 clips kept a plain star at 0.13–0.31 (untouched originals, November–December
+ * 2026). There the place tells: the shape is tried up to LOOK pixels to every side too, and a
+ * real mark matches best exactly where it belongs, clearly better than anywhere else.
  */
-async function present(src: string, dir: string, p: ReturnType<typeof place>, tag: string, image = false, c = 255): Promise<{ found: boolean; scale: number }> {
+const LOOK = 14;
+/** Frames averaged, four a second: the whole of the longest clip Flow makes. */
+const PROBE_FRAMES = 40;
+/** A weak match counts from here (clips without a mark: 0.05 at most)… */
+const WEAK = 0.09;
+/** …when it beats the best match elsewhere by this much (marked: 1.3 or more; unmarked: 1.0 at most). */
+const CLEARER = 1.2;
+
+async function present(src: string, dir: string, p: ReturnType<typeof place>, tag: string, size: { w: number; h: number }, image = false, c = 255): Promise<{ found: boolean; scale: number }> {
   const raw = path.join(dir, `probe-${tag}.gray`);
   // A still image is one 0.04 s frame: fps=4 would make none of it.
   // Grey before the crop: on 4:2:0 video ffmpeg rounds an odd crop width and position to even,
   // and the rows then come back misaligned.
-  await run(['-i', src, '-vf', `${image ? '' : 'fps=4,'}format=gray,crop=${p.w}:${p.h}:${p.x}:${p.y}`, '-frames:v', '24', '-f', 'rawvideo', raw]);
+  await run(['-i', src, '-vf', `${image ? '' : 'fps=4,'}format=gray,crop=${p.w}:${p.h}:${p.x}:${p.y}`, '-frames:v', String(PROBE_FRAMES), '-f', 'rawvideo', raw]);
   const buf = await readFile(raw);
   const n = p.w * p.h;
   const frames = Math.floor(buf.length / n);
   if (!frames) return { found: false, scale: 0 };
   const mean = new Float64Array(n);
   for (let k = 0; k < frames * n; k++) mean[k % n] += buf[k] / frames;
-  const detail = (img: ArrayLike<number>) => {
-    const o = new Float64Array(n);
-    for (let y = 1; y < p.h - 1; y++)
-      for (let x = 1; x < p.w - 1; x++) {
-        const at = y * p.w + x;
-        o[at] = img[at] - (img[at - 1] + img[at + 1] + img[at - p.w] + img[at + p.w]) / 4;
-      }
-    return o;
-  };
-  const M = detail(mean), T = detail(p.alpha);
+  const M = detail(mean, p.w, p.h), T = detail(p.alpha, p.w, p.h);
   let mt = 0, mm = 0, tt = 0;
   for (let k = 0; k < n; k++) { mt += M[k] * T[k]; mm += M[k] * M[k]; tt += T[k] * T[k]; }
   const corr = mm > 0 && tt > 0 ? mt / Math.sqrt(mm * tt) : 0;
   if (!image) {
-    if (process.env.MARK_DEBUG) console.log(`[mark] ${tag} at ${p.x},${p.y}: shape match ${corr.toFixed(2)}`);
-    return { found: corr > 0.3, scale: 1 };
+    const around = corr > 0.3 || corr < WEAK ? 0 : await matchElsewhere(src, dir, p, tag, size);
+    const found = corr > 0.3 || (corr >= WEAK && corr >= CLEARER * around);
+    if (process.env.MARK_DEBUG) console.log(`[mark] ${tag} at ${p.x},${p.y}: shape match ${corr.toFixed(2)}, elsewhere ${around.toFixed(2)} → ${found ? 'taken out' : 'left'}`);
+    if (corr > 0.3) return { found, scale: 1 };
+    // A clip cleaned before with the weaker map keeps a trace of the mark: only the trace is taken out.
+    const left = await traceOf(src, dir, p, tag, c);
+    if (left !== null && process.env.MARK_DEBUG) console.log(`[mark] ${tag}: a trace, strength ${left.toFixed(2)}`);
+    return left !== null ? { found: true, scale: left } : { found, scale: 1 };
   }
   // A still image. The edge match above missed the sparkle on light, textured pictures (sand
   // drawn with strokes: match 0.1, the mark left in plain sight, 2026-11-21 real frames) —
@@ -178,15 +189,80 @@ async function present(src: string, dir: string, p: ReturnType<typeof place>, ta
   return { found, scale };
 }
 
+/** Each pixel against its four neighbours: edges and texture, without the slow shading. */
+function detail(img: ArrayLike<number>, w: number, h: number): Float64Array {
+  const o = new Float64Array(w * h);
+  for (let y = 1; y < h - 1; y++)
+    for (let x = 1; x < w - 1; x++) {
+      const at = y * w + x;
+      o[at] = img[at] - (img[at - 1] + img[at + 1] + img[at - w] + img[at + w]) / 4;
+    }
+  return o;
+}
+
+/** The mark's best shape match 5 to LOOK pixels away from its place, in the clip's average. */
+async function matchElsewhere(src: string, dir: string, p: ReturnType<typeof place>, tag: string, size: { w: number; h: number }): Promise<number> {
+  const x0 = Math.max(0, p.x - LOOK), y0 = Math.max(0, p.y - LOOK);
+  const w = Math.min(size.w, p.x + p.w + LOOK) - x0, h = Math.min(size.h, p.y + p.h + LOOK) - y0;
+  const raw = path.join(dir, `around-${tag}.gray`);
+  await run(['-i', src, '-vf', `fps=4,format=gray,crop=${w}:${h}:${x0}:${y0}`, '-frames:v', String(PROBE_FRAMES), '-f', 'rawvideo', raw]);
+  const buf = await readFile(raw);
+  const frames = Math.floor(buf.length / (w * h));
+  const mean = new Float64Array(w * h);
+  for (let k = 0; k < frames * w * h; k++) mean[k % (w * h)] += buf[k] / frames;
+  const M = detail(mean, w, h), T = detail(p.alpha, p.w, p.h);
+  let tt = 0;
+  for (const v of T) tt += v * v;
+  let best = 0;
+  for (let y = 0; y + p.h <= h; y++)
+    for (let x = 0; x + p.w <= w; x++) {
+      if (Math.abs(x0 + x - p.x) < 5 && Math.abs(y0 + y - p.y) < 5) continue;
+      let mt = 0, mm = 0;
+      for (let j = 1; j < p.h - 1; j++)
+        for (let i = 1; i < p.w - 1; i++) {
+          const v = M[(y + j) * w + x + i];
+          mt += v * T[j * p.w + i];
+          mm += v * v;
+        }
+      if (mm > 0) best = Math.max(best, mt / Math.sqrt(mm * tt));
+    }
+  return best;
+}
+
+/**
+ * The strength of a trace of the mark left by an earlier cleaning (0.04–0.5 of the whole mark),
+ * read on the frames where the backdrop behind it is calm and dark (where a trace shows);
+ * null when there is none to read. Twelve frames a second: a clip had such a backdrop for its
+ * first moment only.
+ */
+async function traceOf(src: string, dir: string, p: ReturnType<typeof place>, tag: string, c: number): Promise<number | null> {
+  const n = p.w * p.h;
+  const raw = path.join(dir, `trace-${tag}.gray`);
+  await run(['-i', src, '-vf', `fps=12,format=gray,crop=${p.w}:${p.h}:${p.x}:${p.y}`, '-frames:v', String(PROBE_FRAMES * 3), '-f', 'rawvideo', raw]);
+  const buf = await readFile(raw);
+  const frames = Math.floor(buf.length / n);
+  const seen: { strength: number; r: number }[] = [];
+  for (let f = 0; f < frames; f++) {
+    const fit = fitMark(buf.subarray(f * n, (f + 1) * n), p);
+    const lift = c - fit.bg;
+    if (fit.noise <= 2 && lift > 150) seen.push({ strength: fit.g / lift, r: fit.r });
+  }
+  if (seen.length < 3) return null;
+  const mid = (v: number[]) => v.sort((a, b) => a - b)[v.length >> 1];
+  const strength = mid(seen.map((s) => s.strength)), r = mid(seen.map((s) => s.r));
+  if (process.env.MARK_DEBUG) console.log(`[mark] calm frames ${seen.length}, strength ${strength.toFixed(3)}, fit ${r.toFixed(2)}`);
+  return strength >= 0.04 && strength < 0.5 && r > 0.75 ? strength : null;
+}
+
 /**
  * brightness ≈ background surface (quadratic in x, y) + g·alpha over the patch, by
  * iteratively reweighted least squares: pixels far off the fit (Tukey) count less each round,
  * so an object edge crossing the patch (a glove next to the sparkle, 2026-11-21: plain least
  * squares read strength 0 and left the mark) does not decide the background. Returns g, how
  * much of the patch the mark explains (r, signed: the share of the background-only error it
- * removes, as a correlation), and the background level under the mark's centre.
+ * removes, as a correlation), the background level under the mark's centre, and how far a middling pixel is off the fit (noise).
  */
-function fitMark(img: ArrayLike<number>, p: ReturnType<typeof place>): { g: number; r: number; bg: number } {
+function fitMark(img: ArrayLike<number>, p: ReturnType<typeof place>): { g: number; r: number; bg: number; noise: number } {
   const n = p.w * p.h;
   const feats = (k: number) => {
     const x = (k % p.w) / p.w - 0.5;
@@ -213,15 +289,17 @@ function fitMark(img: ArrayLike<number>, p: ReturnType<typeof place>): { g: numb
     return img[k] - v;
   };
   let beta: number[] | null = null;
+  let noise = 0;
   for (let round = 0; round < 6; round++) {
     beta = fit(7);
-    if (!beta) return { g: 0, r: 0, bg: 128 };
+    if (!beta) return { g: 0, r: 0, bg: 128, noise: Infinity };
     const e = Array.from({ length: n }, (_, k) => resid(beta!, 7, k));
     const abs = e.map(Math.abs).sort((a, b) => a - b);
-    const scale = Math.max(1, 1.4826 * abs[Math.floor(n / 2)]) * 4.685;
+    noise = 1.4826 * abs[Math.floor(n / 2)];
+    const scale = Math.max(1, noise) * 4.685;
     for (let k = 0; k < n; k++) w[k] = Math.abs(e[k]) < scale ? (1 - (e[k] / scale) ** 2) ** 2 : 0;
   }
-  if (!beta) return { g: 0, r: 0, bg: 128 };
+  if (!beta) return { g: 0, r: 0, bg: 128, noise: Infinity };
   // The same weights, the background alone: how much error the mark term takes away.
   const bgOnly = fit(6);
   let full = 0, base = 0;
@@ -230,7 +308,7 @@ function fitMark(img: ArrayLike<number>, p: ReturnType<typeof place>): { g: numb
     if (bgOnly) base += w[k] * resid(bgOnly, 6, k) ** 2;
   }
   const share = base > 0 ? Math.max(0, 1 - full / base) : 0;
-  return { g: beta[6], r: Math.sign(beta[6]) * Math.sqrt(share), bg: beta[0] };
+  return { g: beta[6], r: Math.sign(beta[6]) * Math.sqrt(share), bg: beta[0], noise };
 }
 
 /** Gaussian elimination with partial pivoting on an augmented matrix; null when singular. */
@@ -281,7 +359,7 @@ async function takeOut(data: Buffer, ext: string, marksOf: (size: { w: number; h
       for (const [i, mark] of marks.entries()) {
         const p = place(mark, size);
         if (p.x < 0 || p.y < 0 || p.x + p.w > size.w || p.y + p.h > size.h) continue;
-        const probe = await present(src, dir, p, String(i), image, mark.c);
+        const probe = await present(src, dir, p, String(i), size, image, mark.c);
         if (!probe.found) continue;
         found++;
         for (let j = 0; j < p.h; j++)

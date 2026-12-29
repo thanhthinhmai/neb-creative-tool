@@ -47,7 +47,7 @@ docker compose up -d      # Postgres on :5433
 npm run db:migrate        # create / update the tables (numbered files in drizzle/)
 npm run seed              # create a brand with 500 credits
 
-npm run dev               # web app on :3000
+npm run dev               # web app on :3001
 npm run worker            # run worker — separate process, in a second terminal
 ```
 
