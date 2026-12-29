@@ -172,7 +172,7 @@ const OWNER: Item[] = [
  *         left drawer over the page.
  * The layout renders this next to <main> inside a `md:flex` row.
  */
-export function Sidebar({ username, role, folderView }: { username: string; role: 'owner' | 'member'; folderView?: boolean }) {
+export function Sidebar({ username, role, folderView, desktop }: { username: string; role: 'owner' | 'member'; folderView?: boolean; desktop?: boolean }) {
   const path = usePathname();
   // A folder opens as the Videos list (/videos?folder=…): it belongs to Folders in the menu.
   const navPath = folderView && path === '/videos' ? '/folders' : path;
@@ -225,7 +225,7 @@ export function Sidebar({ username, role, folderView }: { username: string; role
               </button>
             </div>
             <Nav path={navPath} role={role} />
-            <UserCard username={username} role={role} />
+            <UserCard username={username} role={role} desktop={desktop} />
           </div>
         </div>
       )}
@@ -236,7 +236,7 @@ export function Sidebar({ username, role, folderView }: { username: string; role
           <Brand />
         </div>
         <Nav path={navPath} role={role} />
-        <UserCard username={username} role={role} />
+        <UserCard username={username} role={role} desktop={desktop} />
       </aside>
     </>
   );
@@ -280,8 +280,12 @@ function Nav({ path, role }: { path: string; role: 'owner' | 'member' }) {
   );
 }
 
-/** The signed-in person: opens a small menu — change password, sign out. */
-function UserCard({ username, role }: { username: string; role: 'owner' | 'member' }) {
+/**
+ * The signed-in person: opens a small menu — change password, sign out. In the desktop app on the
+ * server computer (`desktop`) the license key signs in: no sign-out, and the password (for other
+ * computers) is set in Settings › Users, which does not ask for the current one.
+ */
+function UserCard({ username, role, desktop }: { username: string; role: 'owner' | 'member'; desktop?: boolean }) {
   const router = useRouter();
 
   async function signOut() {
@@ -299,8 +303,8 @@ function UserCard({ username, role }: { username: string; role: 'owner' | 'membe
         label="Account menu"
         className="block w-full"
         items={[
-          { label: 'Change password', icon: <Icon name="key" size={16} />, href: '/login/password' },
-          { label: 'Sign out', icon: <Icon name="logout" size={16} />, danger: true, onSelect: () => void signOut() },
+          { label: 'Change password', icon: <Icon name="key" size={16} />, href: desktop ? '/settings?tab=users' : '/login/password' },
+          !desktop && { label: 'Sign out', icon: <Icon name="logout" size={16} />, danger: true, onSelect: () => void signOut() },
         ]}
         trigger={(p) => (
           <button type="button" {...p} className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left hover:bg-subtle focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-focus">
@@ -320,7 +324,7 @@ function UserCard({ username, role }: { username: string; role: 'owner' | 'membe
 }
 
 /** The sidebar, knowing whether the Videos list is showing a folder (?folder=). */
-export function SidebarWithFolder(props: { username: string; role: 'owner' | 'member' }) {
+export function SidebarWithFolder(props: { username: string; role: 'owner' | 'member'; desktop?: boolean }) {
   const folder = useSearchParams().get('folder');
   return <Sidebar {...props} folderView={Boolean(folder)} />;
 }

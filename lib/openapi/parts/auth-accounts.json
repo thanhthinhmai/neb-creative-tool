@@ -213,6 +213,135 @@
         "security": []
       }
     },
+    "/api/auth/desktop": {
+      "post": {
+        "summary": "Sign the desktop app's window in by license",
+        "description": "For the desktop app on the server computer only. The app makes a random secret at each start, gives it to this server and sends it here; a build without license keys has none and answers 404. An empty body signs in as the oldest owner that is on (a cookie that is already an owner's is kept, and no new one is set); with no user at all, the user \"owner\" is made with a random password. { ticket: true } answers a one-time link code instead, good for one minute (GET). Not for API tokens or scripts.",
+        "operationId": "Auth_desktop",
+        "tags": [
+          "Auth"
+        ],
+        "parameters": [
+          {
+            "name": "X-CT-Desktop",
+            "in": "header",
+            "required": true,
+            "description": "The secret of the running desktop app.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "ticket": {
+                    "type": "boolean",
+                    "description": "true = answer a one-time link code instead of a session.",
+                    "example": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Signed in (ct_session cookie), or the one-time code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "ticket": {
+                      "type": "string",
+                      "description": "Only for { ticket: true }."
+                    },
+                    "user": {
+                      "type": "object",
+                      "properties": {
+                        "username": {
+                          "type": "string",
+                          "example": "owner"
+                        },
+                        "role": {
+                          "type": "string",
+                          "example": "owner"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The secret is missing or wrong.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "This install does not use sign-in by license.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No owner account is turned on.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      },
+      "get": {
+        "summary": "Open the app with a one-time link",
+        "description": "The tray's \"Open in browser\" on the server computer. A valid code signs this browser in as the owner; a used, old or missing one signs nobody in. Both go on to /.",
+        "operationId": "Auth_desktopLink",
+        "tags": [
+          "Auth"
+        ],
+        "parameters": [
+          {
+            "name": "ticket",
+            "in": "query",
+            "required": false,
+            "description": "The code from POST { ticket: true }: works once, for one minute.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "To /, with the ct_session cookie when the code was good."
+          }
+        },
+        "security": []
+      }
+    },
     "/api/auth/password": {
       "post": {
         "summary": "Change your own password",

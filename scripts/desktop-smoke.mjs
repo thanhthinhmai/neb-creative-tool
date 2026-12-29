@@ -98,6 +98,14 @@ async function checkStart({ bin }) {
     if (!port) return fail(exited ? 'the app quit while starting' : 'the app did not answer /api/health within 4 minutes');
     console.log(`✓ the app started as a team server (port ${port})`);
     await sleep(5000); // the worker settles
+    // A licensed build opens its window signed in, without a password (lib/auth/desktop.ts).
+    if (process.env.CT_LICENSE_KEY) {
+      const log = path.join(data, 'logs', 'desktop.log');
+      const signedIn = () => existsSync(log) && readFileSync(log, 'utf8').includes('sign-in by license: ok');
+      for (let i = 0; i < 15 && !signedIn(); i++) await sleep(1000);
+      if (signedIn()) console.log('✓ the license key signed the window in');
+      else fail('the license key did not sign the window in');
+    }
     spawn(bin, ['--quit'], { env, stdio: 'ignore' });
     const code = await Promise.race([done, sleep(90_000).then(() => 'timeout')]);
     if (code === 'timeout') return fail('--quit did not stop the app within 90 s');
