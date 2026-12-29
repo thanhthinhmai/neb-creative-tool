@@ -19,7 +19,7 @@ App không tự tạo ảnh hay video. Nó dùng **tài khoản AI của bạn**
 
 ## 5 bước đến video đầu tiên
 
-1. **Cài app và tạo tài khoản chủ.** Lần đầu mở app desktop: nhập license key → chọn **"This computer is the team's server"** (máy này là máy chủ) → **Start**. Trình duyệt hiện **Create the owner account**: đặt tên đăng nhập và mật khẩu (ít nhất 10 ký tự).
+1. **Cài app và nhập key.** Lần đầu mở app desktop: nhập license key → chọn **"This computer is the team's server"** (máy này là máy chủ) → **Start**. App mở thẳng với quyền chủ, không cần tạo tài khoản hay mật khẩu. (Bản web không dùng license key thì hiện **Create the owner account**: đặt tên đăng nhập và mật khẩu, ít nhất 10 ký tự.)
 2. **Kết nối tài khoản AI** ở [Account](/accounts): tối thiểu một tài khoản Google Flow (vẽ ảnh và làm clip) và Claude (lên kế hoạch, kiểm tra chất lượng). Xem [Kết nối tài khoản AI](02-ket-noi-tai-khoan.md).
 3. **Chọn dịch vụ mặc định** ở [Settings](/settings) › **General**. Bản mới cài để "Placeholders (test)": ảnh chỉ là khung xám và clip rỗng. Đổi **Images** và **Video clips** sang dịch vụ thật, ví dụ Google Flow.
 4. **Tạo video** ở [Video Ads](/create): dán link một video quảng cáo mẫu, thêm ảnh và thông tin sản phẩm, chọn giọng, bấm tạo. Xem [Tạo Video Ads](04-tao-video-ads.md).
@@ -29,7 +29,7 @@ App không tự tạo ảnh hay video. Nó dùng **tài khoản AI của bạn**
 
 - **Đóng cửa sổ không tắt app.** App vẫn chạy dưới khay hệ thống (góc màn hình), video tiếp tục được làm. Muốn tắt hẳn: chuột phải biểu tượng ở khay → **Quit**.
 - **Chủ (Owner) và thành viên (Member).** Chỉ chủ thấy trang Account và Settings. Thành viên dùng được mọi công cụ làm quảng cáo. Xem [Quản trị](10-quan-tri.md).
-- **Máy khác trong nhóm** cài app rồi chọn **"Connect to the team's server"**, dán địa chỉ máy chủ. Chủ lấy địa chỉ này ở khay → "Copy address for staff".
+- **Máy khác trong nhóm** cài app rồi chọn **"Connect to the team's server"**, dán địa chỉ máy chủ. Chủ lấy địa chỉ này ở khay → "Copy address for staff". Các máy này, và ai mở app bằng trình duyệt từ máy khác, đăng nhập bằng tài khoản chủ tạo ở **Settings** › **Users**.
 - Mọi chỗ tốn tiền hoặc credit đều ghi giá hoặc hỏi lại trước khi làm.
 
 ## Đọc tiếp

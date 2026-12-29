@@ -2,9 +2,11 @@ import type { Metadata } from 'next';
 import { Inter } from 'next/font/google';
 import './globals.css';
 import { SystemStatus } from '@/components/SystemStatus';
+import { cookies } from 'next/headers';
 import { Suspense } from 'react';
 import { Sidebar, SidebarWithFolder } from '@/components/Sidebar';
 import { UiHost } from '@/components/ui';
+import { DESKTOP_COOKIE } from '@/lib/auth/access';
 import { currentUser } from '@/lib/auth/server';
 
 // Inter, with Vietnamese glyphs: product names and copy are often Vietnamese.
@@ -28,14 +30,15 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       </html>
     );
   }
+  const desktop = (await cookies()).has(DESKTOP_COOKIE);
   return (
     <html lang="en" className={inter.variable}>
       <body className="bg-canvas text-ink antialiased">
         {/* A row from md up (sidebar + page); on a phone the sidebar is a top bar above the page. */}
         <div className="min-h-screen md:flex">
           {/* Playground and Editor are off the menu: the first is not built, and the Editor opens from a video. */}
-          <Suspense fallback={<Sidebar username={user.username} role={user.role} />}>
-            <SidebarWithFolder username={user.username} role={user.role} />
+          <Suspense fallback={<Sidebar username={user.username} role={user.role} desktop={desktop} />}>
+            <SidebarWithFolder username={user.username} role={user.role} desktop={desktop} />
           </Suspense>
           {/* A page that fills the window (the Editor, data-fill-screen) gets a column one window
               tall: the account banners above it take their room and the page the rest, instead of

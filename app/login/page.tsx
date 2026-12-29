@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import { currentUser } from '@/lib/auth/server';
 import { safeNext } from '@/lib/auth/access';
+import { desktopLoginOn } from '@/lib/auth/desktop';
 import { countUsers } from '@/lib/auth/session';
 import { LogoMark } from '@/components/ui';
 import { LoginForm } from './LoginForm';
@@ -25,6 +26,22 @@ export default async function Login({ searchParams }: { searchParams: Promise<{ 
             {setup ? 'This account owns the app: it alone sees Account and Settings and can add other people.' : 'Sign in to continue.'}
           </p>
           <LoginForm setup={setup} next={next ?? null} />
+          {!setup && (
+            <details className="mt-5 text-body text-ink-3">
+              <summary className="cursor-pointer rounded text-center hover:text-ink focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-focus">Forgot password?</summary>
+              <ul className="mt-3 list-disc space-y-1.5 pl-5">
+                <li>
+                  <b className="font-medium text-ink-2">Member:</b> ask the owner to set a new one in Settings › Users.
+                </li>
+                <li>
+                  <b className="font-medium text-ink-2">Owner:</b>{' '}
+                  {desktopLoginOn()
+                    ? 'open the app on the server computer. It opens without a password; set a new one in Settings › Users.'
+                    : 'ask another owner, or whoever runs the server.'}
+                </li>
+              </ul>
+            </details>
+          )}
         </div>
       </div>
     </div>

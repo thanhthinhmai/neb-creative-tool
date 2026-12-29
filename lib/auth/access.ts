@@ -4,12 +4,16 @@
  */
 
 export const SESSION_COOKIE = 'ct_session';
+/** Set by the desktop app in its own window on the server computer, which is always signed in (desktop/main.ts): no "Sign out" there. Shows things only, grants nothing. */
+export const DESKTOP_COOKIE = 'ct_desktop';
 
 /** Reachable without signing in. */
 export function isPublic(path: string): boolean {
   if (path === '/login' || path === '/login/forbidden') return true;
   // Sign-in itself (the rest of /api/auth — users, own password — needs a session).
   if (/^\/api\/auth\/(state|setup|login|logout)$/.test(path)) return true;
+  // The desktop app's window on the server computer: its secret, or a one-time link, is the credential (lib/auth/desktop.ts).
+  if (path === '/api/auth/desktop') return true;
   // Uptime monitors and the deploy script: up or not, nothing more.
   if (path === '/api/health') return true;
   // The desktop app renewing its license key and fetching new versions: the key / lease is the credential.

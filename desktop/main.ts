@@ -27,8 +27,9 @@
  * Everything that differs is environment: DATABASE_URL, APP_DATA_DIR,
  * APP_RESOURCES_DIR, APP_ENV_FILE, PG_BIN, BACKUP_DIR (lib/paths.ts).
  */
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, safeStorage, shell, Tray } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, safeStorage, session, shell, Tray } from 'electron';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statfsSync, statSync, writeFileSync, type WriteStream } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -36,6 +37,7 @@ import path from 'node:path';
 import { parseEnv } from 'node:util';
 import pg from 'pg';
 import { keychainGet, keychainSet } from '../lib/accounts/keychain';
+import { DESKTOP_COOKIE, safeNext, SESSION_COOKIE } from '../lib/auth/access';
 import { startEmbeddedDb, type EmbeddedDb } from '../lib/db/embedded';
 import { checkForUpdates, initUpdates, installUpdate, mirrorGitHub, mirrorLicensed, onRestartForUpdate, updateReady } from './updates';
 import {
@@ -448,9 +450,67 @@ async function migrate() {
   if (code !== 0) throw new Error(`The database update failed (logs/migrate.log). Nothing was changed after the backup.`);
 }
 
+/**
+ * Sign-in by license: on the server computer a valid key is enough. A new secret at
+ * each start, known to this process and the app server only (never the worker), signs
+ * this app's window in as the owner (lib/auth/desktop.ts). Other computers sign in.
+ */
+const LOGIN_SECRET = randomBytes(32).toString('hex');
+
+async function askSignIn(body: object, cookie?: string): Promise<Response | null> {
+  // A client, a build without licenses, days of grace without a key: the sign-in page as before.
+  if (!db || !licenseRequired() || locked || !licenseState().ok) return null;
+  try {
+    const r = await fetch(`${url}/api/auth/desktop`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-ct-desktop': LOGIN_SECRET, 'user-agent': `CreativeTool desktop ${app.getVersion()}`, ...(cookie ? { cookie } : {}) },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (r.ok) return r;
+    log('desktop', `sign-in by license: the app answered ${r.status}`);
+  } catch (e) {
+    log('desktop', `sign-in by license failed: ${e instanceof Error ? e.message : e}`);
+  }
+  return null;
+}
+
+/** The window's own session, put in its cookies; an owner's session already there is kept. */
+async function signInWindow(): Promise<boolean> {
+  const jar = session.defaultSession.cookies;
+  const [had] = await jar.get({ url, name: SESSION_COOKIE }).catch(() => []);
+  const r = await askSignIn({}, had ? `${SESSION_COOKIE}=${had.value}` : undefined);
+  if (!r) {
+    await jar.remove(url, DESKTOP_COOKIE).catch(() => {});
+    return false;
+  }
+  const token = r.headers.getSetCookie().map((c) => new RegExp(`^${SESSION_COOKIE}=([^;]+)`).exec(c)?.[1]).find(Boolean);
+  const days30 = Date.now() / 1000 + 30 * 86_400;
+  if (token) await jar.set({ url, name: SESSION_COOKIE, value: token, httpOnly: true, sameSite: 'lax', path: '/', expirationDate: days30 });
+  await jar.set({ url, name: DESKTOP_COOKIE, value: '1', sameSite: 'lax', path: '/' });
+  log('desktop', 'sign-in by license: ok');
+  return true;
+}
+
+/** The window landed on the sign-in page (its session ended while open): in again, at most once in 10 seconds. */
+let signedInAt = 0;
+async function backIn(to: string) {
+  const at = new URL(to);
+  if (!sameOrigin(to, url) || at.pathname !== '/login' || Date.now() - signedInAt < 10_000) return;
+  signedInAt = Date.now();
+  if (await signInWindow()) await win?.loadURL(new URL(safeNext(at.searchParams.get('next')), url).href).catch(() => {});
+}
+
+/** Tray › Open in browser: on the server computer, signed in through a one-time link. */
+async function openInBrowser() {
+  const r = await askSignIn({ ticket: true });
+  const ticket = r ? ((await r.json().catch(() => null)) as { ticket?: string } | null)?.ticket : null;
+  await shell.openExternal(ticket ? `${url}/api/auth/desktop?ticket=${ticket}` : url);
+}
+
 function startNext(port: number, host: string) {
   const nextBin = path.join(resources, 'node_modules', 'next', 'dist', 'bin', 'next');
-  run('next', [nextBin, DEV ? 'dev' : 'start', '-H', host, '-p', String(port)]);
+  run('next', [nextBin, DEV ? 'dev' : 'start', '-H', host, '-p', String(port)], { env: { CT_DESKTOP_LOGIN: licenseRequired() ? LOGIN_SECRET : '' } });
 }
 
 /** The import chosen in the setup window: the old web install's database, accounts and files. */
@@ -695,7 +755,6 @@ function watchMetaLogin(child: BrowserWindow) {
 
 /** Facebook pages opened in the main window by 0.2.34's Connect left a Facebook sign-in there: remove it. */
 async function forgetFacebookInMainWindow() {
-  const { session } = await import('electron');
   const jar = session.defaultSession.cookies;
   const all = await jar.get({}).catch(() => []);
   for (const c of all) {
@@ -748,7 +807,12 @@ function showWindow() {
         writeConfig({ trayHintShown: true });
       }
     });
-    void forgetFacebookInMainWindow().finally(() => void win?.loadURL(url));
+    win.webContents.on('did-navigate', (_e, to) => void backIn(to));
+    win.webContents.on('did-navigate-in-page', (_e, to) => void backIn(to));
+    void forgetFacebookInMainWindow()
+      .then(signInWindow)
+      .catch((e) => log('desktop', `sign-in by license failed: ${e instanceof Error ? e.message : e}`))
+      .finally(() => void win?.loadURL(url));
     return;
   }
   if (win.isMinimized()) win.restore();
@@ -793,7 +857,7 @@ function buildTray(staff: string[]) {
     const s = licenseState();
     items.push({ label: locked ? 'Locked: enter a license key…' : s.ok ? `License: ${s.label}…` : 'License…', click: () => void manageLicense() }, { type: 'separator' });
   }
-  items.push({ label: 'Open Creative Flow', click: showWindow }, { label: 'Open in browser', click: () => void shell.openExternal(url) });
+  items.push({ label: 'Open Creative Flow', click: showWindow }, { label: 'Open in browser', click: () => void openInBrowser() });
   if (db) {
     if (trayStaff.length) {
       items.push({ label: `Copy address for staff (${trayStaff[0]})`, click: () => clipboard.writeText(trayStaff[0]) });

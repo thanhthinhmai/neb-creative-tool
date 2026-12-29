@@ -30,6 +30,13 @@ Mọi thứ trong bài này nằm ở [Settings](/settings). Chỉ chủ app m�
 
 Menu của mỗi người: đặt lại mật khẩu, đổi vai trò, đăng xuất mọi nơi, tạm tắt, xoá. Ai cũng tự đổi được mật khẩu: bấm tên mình ở cuối menu → **Change password**.
 
+**Ai phải đăng nhập?** Mở app desktop ngay trên máy chủ (hoặc máy cài riêng) thì license key còn hiệu lực là vào thẳng với quyền chủ. Vì vậy hãy khoá màn hình máy đó khi rời đi. Máy khác nối vào máy chủ, trình duyệt trên máy khác và bản web vẫn đăng nhập bằng tên và mật khẩu.
+
+**Quên mật khẩu** (có hướng dẫn ở "Forgot password?" trên trang đăng nhập):
+
+- **Member**: nhờ chủ vào **Settings** › **Users** → menu của người đó → **Reset password**.
+- **Owner**: mở app desktop trên máy chủ, vào **Settings** › **Users** → **Reset password** ở dòng của mình; không hỏi mật khẩu cũ. Máy mới cài có sẵn chủ tên `owner`: đặt mật khẩu ở đây trước khi đăng nhập từ máy khác.
+
 ## Nhận thông báo qua Telegram
 
 **Notifications** → điền "Bot token" (tạo bằng @BotFather) và "Chat id" (lấy từ @userinfobot) → chọn sự kiện ở "Send when" (ví dụ tài khoản cần đăng nhập lại, video đã xuất) → **Save** → **Send test**. Mỗi loại thông báo gửi tối đa 1 lần/giờ.
